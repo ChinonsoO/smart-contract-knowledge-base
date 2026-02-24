@@ -1,0 +1,57 @@
+{
+  "entry_id": "business_logic/incorrect_state_transition#631",
+  "category": "business_logic",
+  "subcategory": "incorrect_state_transition",
+  "vulnerability_pattern": "Incorrect state transition when supply is zero: reward index update skips advancing the last-updated timestamp, causing retroactive accrual to be attributed to the first post-zero participant",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "First minter captures unearned historical rewards accrued during a period with zero supply (e.g., ~50% of total rewards if period half elapsed)",
+    "date": "unknown",
+    "severity": "HIGH",
+    "entry_function": "claim()",
+    "steps": [
+      "A rewards period is active (start in the past, end in the future) while totalSupply == 0, so the global reward index's lastUpdated remains at the period start.",
+      "The first user mints tokens; during mint, the reward-per-token update function short-circuits due to zero totalSupply and does not advance lastUpdated, then the user's reward snapshot is updated with no immediate payout.",
+      "After minting, totalSupply > 0 and the user has a positive balance, but lastUpdated is still stale (e.g., rewardsPeriod.start).",
+      "The user calls claim(); the reward-per-token update now runs and computes timeSinceLastUpdated from the stale lastUpdated to current time, minting/crediting rewards for the entire elapsed time to existing holders (only the first minter), allowing them to claim past rewards they did not earn."
+    ],
+    "code_snippet": "function _updateRewardsPerToken(...) internal {\n    if (_totalSupply == 0) {\n        // BUG: returns without updating rewardsPerToken_.lastUpdated\n        return;\n    }\n    // ... compute additional rewardsPerToken\n    rewardsPerToken_.lastUpdated = currentTimeOrEnd;\n}\n"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "An active rewards period exists with rewardsPeriod.start < now < rewardsPeriod.end while totalSupply == 0 (no tokens minted yet)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Some non-trivial time elapses after rewardsPeriod.start before the first mint and subsequent claim, so retroactive rewards accumulate",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "An attacker (or any user) can become the first minter and can call claim() after minting",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Reward distribution relies on a global rewards-per-token accumulator plus a lastUpdated timestamp to bound accrual to the intended interval.",
+    "If the update routine exits early when totalSupply == 0 without advancing lastUpdated, the system remains in an outdated accrual state despite time passing within an active rewards period.",
+    "When supply becomes non-zero, the next update computes elapsed time from the stale lastUpdated, effectively creating rewards for the entire prior interval and allocating them to the then-current holders.",
+    "Because only the first minter holds tokens at that moment, they receive all retroactively accrued rewards, producing an incorrect state transition from zero-supply to non-zero-supply and misattributing rewards."
+  ],
+  "metadata": {
+    "solodit_id": "631",
+    "source_link": "https://code4rena.com/reports/2021-08-yield",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T18:31:35.572755+00:00",
+    "title": "[H-02] ERC20Rewards returns wrong rewards if no tokens initially exist",
+    "impact": "HIGH"
+  }
+}

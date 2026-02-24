@@ -1,0 +1,65 @@
+{
+  "entry_id": "business_logic/incorrect_state_transition#7286",
+  "category": "business_logic",
+  "subcategory": "incorrect_state_transition",
+  "vulnerability_pattern": "Unauthorized state transition via publicly callable buyout/refinance endpoint that mints or reassigns a position to an attacker-controlled receiver, causing legitimate state transitions to revert due to ID collision and redirecting future cashflows",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Denial of service of the legitimate buyout and redirection of future interest/settlement payments to the attacker by pre-minting the expected new lien/position ID to an attacker-controlled receiver",
+    "date": "",
+    "severity": "HIGH",
+    "entry_function": "LienToken.buyoutLien",
+    "steps": [
+      "A legitimate actor prepares a buyout/refinance with specific terms that deterministically define the new position ID and submits (or intends to submit) a transaction that will mint that new position to the intended recipient.",
+      "An attacker calls the public buyout endpoint first, reusing the same encumber/lien parameters so the new position ID computes identically, but sets the receiver to the attacker address; the endpoint does not validate the incoming authorization/signatures and accepts attacker-supplied details.",
+      "The contract mints the new position ID to the attacker, replacing/burning the old position as applicable, and the attacker pays the buyout amount to satisfy required transfers.",
+      "When the legitimate actor later executes the intended buyout, the transaction reverts because the new position ID is already minted, permanently blocking the intended state transition and causing future payments/settlements tied to that position to accrue to the attacker-owned position."
+    ],
+    "code_snippet": "LienActionBuyout({\n  incoming: incomingTerms, // unused for auth/validation\n  position: position,\n  encumber: {\n    collateralId: collateralId,\n    amount: incomingTerms.lienRequest.amount,\n    receiver: msg.sender, // attacker\n    lien: { token: WETH, vault: victimVault, strategyRoot: victimRoot, collateralId: collateralId, details: attackerComputedDetails },\n    stack: stack\n  }\n})"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "The buyout/refinance entrypoint is publicly callable and does not restrict callers to authorized/registered actors for this state transition.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The new position/claim identifier is deterministically derived from provided parameters and the system prevents duplicate minting, so pre-minting by an attacker causes subsequent legitimate minting to revert (ID collision).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "The attacker can afford to pay the required buyout amount to pass transfer/owed checks and complete the unauthorized state transition.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "The attacker can front-run or otherwise execute before the legitimate buyout transaction to win the race for minting the deterministically computed new ID.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The buyout endpoint accepts a structured buyout action where the 'incoming' authorization data is not used, so signature/strategy validation can be skipped.",
+    "Minting the new lien/position uses a deterministic ID computed from the supplied lien fields, enabling an attacker to craft inputs that yield the same ID as an expected legitimate transaction.",
+    "Because the endpoint allows the caller to set the receiver, the attacker can mint the computed ID to themselves, even if the vault/strategy fields correspond to a different legitimate actor.",
+    "Once the attacker has minted the ID, the legitimate buyout reverts due to the ID already existing, resulting in an incorrect/blocked state transition and misdirection of subsequent funds to the attacker-controlled owner of the position."
+  ],
+  "metadata": {
+    "solodit_id": "7286",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Astaria-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Access Control",
+      "Business Logic",
+      "DOS"
+    ],
+    "ingested_at": "2026-02-18T18:34:48.677433+00:00",
+    "title": "VaultImplementation.buyoutLien can be DoSed by calls to LienToken.buyoutLien",
+    "impact": "HIGH"
+  }
+}

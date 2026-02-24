@@ -1,0 +1,52 @@
+{
+  "entry_id": "staking_rewards/reward_rate_manipulation#6640",
+  "category": "staking_rewards",
+  "subcategory": "reward_rate_manipulation",
+  "vulnerability_pattern": "Missing asset refund in position closure function leading to locked funds",
+  "exploit_instance": {
+    "protocol": "Blueberry",
+    "loss": "LP tokens permanently locked in contract (user funds stuck)",
+    "date": "2023-02",
+    "severity": "HIGH",
+    "entry_function": "closePosition() or closePositionFarm() -> withdrawInternal()",
+    "steps": [
+      "User opens a leveraged position in IchiVaultSpell, resulting in LP tokens held as collateral by the contract",
+      "User initiates withdrawal by calling closePosition() or closePositionFarm(), specifying amountLpWithdraw > 0 to receive LP tokens directly",
+      "Contract unwinds the position, withdraws underlying tokens from Compound, and calculates LP tokens to hold back, but omits the transfer to the user",
+      "LP tokens remain in the Spell contract balance instead of being returned to the user, resulting in permanent loss of these assets"
+    ],
+    "code_snippet": "function withdrawInternal(...) internal {\n    // ... removes collateral, withdraws from vault ...\n    doRefund(borrowToken);\n    doRefund(collToken);\n    // Missing: doRefund(address(vault));\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "User must have an active position with LP tokens collateralized in the spell contract",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Withdrawal function must be called with amountLpWithdraw parameter greater than zero",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The withdrawInternal() function handles the logic for closing positions and returning assets to users",
+    "The function parameter amountLpWithdraw explicitly indicates user intent to receive LP tokens rather than underlying assets",
+    "While the code calculates amtLPToRemove as vault.balanceOf(address(this)) - amountLpWithdraw, it never executes a transfer for the amountLpWithdraw portion to the user",
+    "The omission of doRefund(address(vault)) means the retained LP tokens accumulate in the contract balance, permanently locking user funds without recovery mechanism"
+  ],
+  "metadata": {
+    "solodit_id": "6640",
+    "source_link": "https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/151",
+    "quality_score": 5,
+    "tags": [
+      "Deposit/Reward tokens",
+      "Missing-Logic"
+    ],
+    "ingested_at": "2026-02-19T03:23:00.555432+00:00",
+    "title": "H-3: LP tokens are not sent back to withdrawing user",
+    "impact": "HIGH"
+  }
+}

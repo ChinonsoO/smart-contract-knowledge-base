@@ -1,0 +1,58 @@
+{
+  "entry_id": "business_logic/missing_validation#6936",
+  "category": "business_logic",
+  "subcategory": "missing_validation",
+  "vulnerability_pattern": "Missing bounds validation on a configurable loop-iteration/gas-guard parameter can cause premature loop termination (logic degradation) or excessive iteration leading to out-of-gas/revert, enabling denial-of-service and degraded matching behavior.",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Denial-of-service risk (transactions reverting) and degraded operational performance (entities appended to tail due to early loop exit).",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "PositionsManagerForAaveLogic (indirectly via match/unmatch functions that call updateBorrowers/updateSuppliers -> DoubleLinkedList.insertSorted)",
+    "steps": [
+      "A configurable parameter controlling the maximum search depth/iterations for a sorted linked-list insertion is set to an unsafe value (too low or too high) without proper min/max validation.",
+      "When matching/unmatching triggers updates, the system calls the sorted insertion routine that uses this parameter to bound its loop.",
+      "If the value is too low, the loop exits early and frequently appends new entries to the tail, degrading ordering and increasing future matching/unmatching costs.",
+      "If the value is too high, the insertion loop performs excessive iterations on long lists, causing transactions to run out of gas or revert, effectively DOSing match/unmatch operations."
+    ],
+    "code_snippet": "Context: PositionsManagerForAaveGettersSetters.sol#L40-L43; NDS default initialized to 20; used by MatchingEngineForAave.updateBorrowers/updateSuppliers -> DoubleLinkedList.insertSorted loop bound (missing min/max validation can cause early exit or excessive gas/revert)."
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The loop-bound parameter is mutable or settable and can be configured to an unsafe low/high value without enforced min/max bounds.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "STATE",
+      "condition": "The linked list reaches sufficient length such that the bounded search either frequently hits the bound (low value) or requires many iterations (high value) to find the correct insertion point.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "Match/unmatch/update operations are executed when network gas conditions and per-transaction gas limits make excessive iterations likely to exceed available gas, triggering reverts.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "A configurable parameter (NDS) is used as a loop bound for sorted insertion into a linked list, affecting both correctness/performance and gas usage.",
+    "No validated safe minimum or maximum is enforced, so the parameter can be set to values that break intended behavior or exceed gas constraints.",
+    "If the bound is too low, insertion terminates early and elements tend to be placed at the tail, degrading ordering and increasing subsequent processing costs.",
+    "If the bound is too high and lists are long, insertion can iterate excessively, causing match/unmatch-related transactions to revert and enabling denial-of-service via configuration.",
+    "Therefore, the core issue is missing validation of configuration bounds for a gas-sensitive loop, requiring tested min/max constraints."
+  ],
+  "metadata": {
+    "solodit_id": "6936",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Morpho-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Validation"
+    ],
+    "ingested_at": "2026-02-18T18:45:58.821364+00:00",
+    "title": "NDS min/max value should be properly validated to avoid tx to always fail/skip loop",
+    "impact": "MEDIUM"
+  }
+}

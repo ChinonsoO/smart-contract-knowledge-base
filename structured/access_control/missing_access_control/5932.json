@@ -1,0 +1,57 @@
+{
+  "entry_id": "access_control/missing_access_control#5932",
+  "category": "access_control",
+  "subcategory": "missing_access_control",
+  "vulnerability_pattern": "Banning or access revocation is only possible through a state-dependent administrative workflow that requires a resource/relationship to already exist, leaving a gap where malicious actors cannot be preemptively blocked from initial registration/entry.",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "A known-malicious node runner can register and operate until detected because they cannot be banned prior to initial smart-wallet creation; this increases monitoring burden and enables interim protocol damage.",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "registerBLSPublicKeys",
+    "steps": [
+      "Attacker-controlled EOA is known to be malicious before interacting but has no associated wallet yet (smartWalletOfNodeRunner[attacker] == address(0)).",
+      "DAO attempts to ban the attacker via the only available path (rotation/ban workflow), but calling the rotation function reverts because the wallet does not exist yet.",
+      "Attacker calls the registration function for the first time; the ban check consults a mapping that remains false, so the require passes.",
+      "Attacker proceeds to interact with the system as an unbanned participant until DAO later reacts and can ban them after wallet creation."
+    ],
+    "code_snippet": "require(isNodeRunnerBanned(msg.sender) == false, \"Node runner is banned from LSD network\");\n\naddress smartWallet = smartWalletOfNodeRunner[msg.sender];\n\nif(smartWallet == address(0)) {\n    smartWallet = smartWalletFactory.createWallet(address(this));\n    smartWalletOfNodeRunner[msg.sender] = smartWallet;\n    nodeRunnerOfSmartWallet[smartWallet] = msg.sender;\n}\n\n// Only bans via rotation when called by DAO and marked malicious:\nif (msg.sender == dao && _wasPreviousNodeRunnerMalicious) {\n    bannedNodeRunners[_current] = true;\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Banning a participant is only achievable via an admin rotation function that requires the participant's wallet to already exist; otherwise it reverts (e.g., \"Wallet does not exist\").",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Only the DAO (admin role) can set the banned flag in the existing workflow (msg.sender == dao and malicious flag set).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "The attacker must call the registration function before the DAO can successfully ban them (i.e., before wallet creation), exploiting the pre-ban window.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The registration entrypoint performs a ban check against a mapping that defaults to false for addresses not explicitly banned.",
+    "The only code path that sets the banned mapping is inside an admin-only rotation workflow.",
+    "That rotation workflow depends on prior existence of a wallet association; if no wallet exists yet, the attempt to rotate/ban reverts, preventing preemptive banning.",
+    "Therefore a known-malicious actor can pass the first-time registration ban check, create their wallet, and participate until post-facto detection and banning, creating an access-control gap."
+  ],
+  "metadata": {
+    "solodit_id": "5932",
+    "source_link": "https://code4rena.com/reports/2022-11-stakehouse",
+    "quality_score": 4,
+    "tags": [
+      "Access Control"
+    ],
+    "ingested_at": "2026-02-18T17:48:00.075197+00:00",
+    "title": "[M-24] Node runner who is already known to be malicious cannot be banned before corresponding smart wallet is created",
+    "impact": "MEDIUM"
+  }
+}

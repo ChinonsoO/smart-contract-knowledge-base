@@ -1,0 +1,61 @@
+{
+  "entry_id": "reentrancy/cross_contract_reentrancy#3627",
+  "category": "reentrancy",
+  "subcategory": "cross_contract_reentrancy",
+  "vulnerability_pattern": "External token callback before critical state update enabling cross-function reentrancy",
+  "exploit_instance": {
+    "protocol": "Buffer Finance",
+    "loss": "Theft of excess trade fees via double withdrawal",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "resolveQueuedTrades",
+    "steps": [
+      "Attacker creates queued trade with ERC777 token ensuring excess fee condition exists (revisedFee < totalFee)",
+      "Entry function triggers internal logic that transfers excess fee via ERC777 before updating isQueued state",
+      "ERC777 callback invokes cancellation function while original state remains uncommitted (isQueued == true)",
+      "Cancellation logic processes full refund based on stale active state",
+      "Original execution resumes and finalizes state, resulting in double payment to attacker"
+    ],
+    "code_snippet": "if (revisedFee < queuedTrade.totalFee) {\n    tokenX.transfer(\n        queuedTrade.user,\n        queuedTrade.totalFee - revisedFee\n    );\n}\n\nqueuedTrade.isQueued = false;"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Token implements ERC777 standard with sender/receiver hooks enabling callbacks",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Queued trade has excess fee to refund (revisedFee < totalFee) triggering the external call",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker controls the recipient address of the external token transfer",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "ERC777 tokens implement callbacks that execute on transfers, creating potential reentrancy vectors before the transfer completes",
+    "Target function violates Checks-Effects-Interactions by calling external token transfer before updating the state flag (isQueued)",
+    "The cancellation function relies on the isQueued flag to validate refund eligibility, creating a dependency on the unupdated state",
+    "Reentrancy during the transfer allows attacker to invoke cancellation logic while isQueued remains true, authorizing invalid refund",
+    "This temporal state inconsistency results in double withdrawal: excess fee from the transfer path and full refund from the cancellation path"
+  ],
+  "metadata": {
+    "solodit_id": "3627",
+    "source_link": "https://github.com/sherlock-audit/2022-11-buffer-judging/issues/130",
+    "quality_score": 5,
+    "tags": [
+      "CEI",
+      "ERC777",
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:26:30.772878+00:00",
+    "title": "M-1: resolveQueuedTrades() ERC777 re-enter to steal funds",
+    "impact": "MEDIUM"
+  }
+}

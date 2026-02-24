@@ -1,0 +1,64 @@
+{
+  "entry_id": "reentrancy/read_only_reentrancy#13182",
+  "category": "reentrancy",
+  "subcategory": "read_only_reentrancy",
+  "vulnerability_pattern": "read-only reentrancy via state inconsistency during external calls",
+  "exploit_instance": {
+    "protocol": "EigenLayer",
+    "loss": "Share pricing manipulation (potential)",
+    "date": "Audit Finding",
+    "severity": "MEDIUM",
+    "entry_function": "withdraw",
+    "steps": [
+      "Attacker initiates withdrawal through StrategyManager, triggering StrategyBase.withdraw() with attacker as recipient",
+      "Contract decrements totalShares (burns shares) then calls token.safeTransfer() which invokes attacker-controlled callback hook before updating token balance",
+      "Attacker reenters sharesToUnderlyingView() during the callback window while totalShares is decreased but _tokenBalance() remains unchanged",
+      "View function returns inflated underlying amount due to stale balance and reduced share supply, which attacker exploits in external protocols relying on this pricing data"
+    ],
+    "code_snippet": "function sharesToUnderlyingView(uint256 amountShares) public view virtual override returns (uint256) {\n    if (totalShares == 0) {\n        return amountShares;\n    } else {\n        return (_tokenBalance() * amountShares) / totalShares;\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Token contract implements callback mechanism (e.g., ERC777, hooks) executed before internal balance state update",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Contract state temporarily inconsistent between shares accounting (updated) and underlying token balance (stale) during external call execution",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must be the recipient of the token transfer to receive the reentrancy callback",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "External protocols rely on the manipulated view function for pricing, oracle data, or critical state-dependent logic",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "External token transfer occurs between two state changes (shares decremented but underlying balance not yet updated), creating a reentrancy window",
+    "Single-contract reentrancy guards on StrategyManager prevent direct state-changing reentrancy but do not protect cross-contract read-only reentrancy into StrategyBase view functions",
+    "View function reads stale token balance (unchanged) and updated totalShares (decremented), calculating an incorrect and inflated share-to-underlying conversion ratio",
+    "Attacker exploits this temporary state inconsistency to manipulate price oracles or extract value from external protocols that query these view functions during the transaction"
+  ],
+  "metadata": {
+    "solodit_id": "13182",
+    "source_link": "https://consensys.net/diligence/audits/2023/03/eigenlabs-eigenlayer/",
+    "quality_score": 4,
+    "tags": [
+      "Read-only Reentrancy",
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T03:04:33.945198+00:00",
+    "title": "Potential Reentrancy Into Strategies",
+    "impact": "MEDIUM"
+  }
+}

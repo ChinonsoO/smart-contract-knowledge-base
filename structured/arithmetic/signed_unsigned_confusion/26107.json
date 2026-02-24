@@ -1,0 +1,57 @@
+{
+  "entry_id": "arithmetic/signed_unsigned_confusion#26107",
+  "category": "arithmetic",
+  "subcategory": "signed_unsigned_confusion",
+  "vulnerability_pattern": "Signed/unsigned confusion when casting negative arithmetic results (int256) to unsigned integers (uint256/uint128) without negation or range checks, causing overflow reverts and denial of service.",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Denial of service: core execution paths revert due to overflow during SafeCast to uint128, preventing normal operation of multiple external entrypoints.",
+    "date": "2023-05",
+    "severity": "MEDIUM",
+    "entry_function": "anyExecute() / _manageGasOut()",
+    "steps": [
+      "Trigger a swap path that performs an exact-input style swap where the pool returns negative deltas for one of the token amounts (int256 < 0).",
+      "In the gas swap helper, the returned signed amount is cast directly to uint256 without negating the negative value.",
+      "The resulting huge uint256 value is then converted via SafeCast to uint128, which reverts on overflow, bubbling up and reverting the parent flow (e.g., anyExecute or gas management), causing persistent DoS for affected functions."
+    ],
+    "code_snippet": "try IUniswapV3Pool(poolAddress).swap(\n    address(this),\n    zeroForOneOnInflow,\n    int256(_amount),\n    sqrtPriceLimitX96,\n    abi.encode(SwapCallbackData({tokenIn: gasTokenGlobalAddress}))\n) returns (int256 amount0, int256 amount1) {\n    // Missing negation before casting signed to unsigned\n    return uint256(zeroForOneOnInflow ? amount1 : amount0);\n} catch (bytes memory) {\n    _forceRevert();\n    return 0;\n}\n\n// Later: overflow-reverting downcast\n_userFeeInfo.depositedGas = _gasSwapIn(...).toUint128();"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The execution path must reach a gas swap helper whose return value is subsequently downcast with a checked conversion (e.g., SafeCast to uint128).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "The swap must be of a kind where the pool returns a negative signed delta for the selected output amount (common for exact-input swaps in constant product style pools with signed deltas).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Caller must be able to invoke a public/external function that ultimately calls the gas swap path (directly or via a router/executor role, depending on deployment).",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The pool swap function returns signed token deltas (int256), where exact-input swaps produce a negative value for the amount received on one side.",
+    "The affected helper functions cast the signed return directly to uint256 without applying the required negation to convert a negative delta into a positive received amount.",
+    "Casting a negative int256 to uint256 yields a very large unsigned integer (two's complement interpretation), not a small positive amount.",
+    "A subsequent checked downcast (toUint128) reverts because the large uint256 exceeds the uint128 range, reverting higher-level execution and causing denial of service across entrypoints that rely on this gas management flow."
+  ],
+  "metadata": {
+    "solodit_id": "26107",
+    "source_link": "https://code4rena.com/reports/2023-05-maia",
+    "quality_score": 5,
+    "tags": [
+      "DOS",
+      "Signed/Unsigned"
+    ],
+    "ingested_at": "2026-02-18T18:15:31.163994+00:00",
+    "title": "[M-38] DoS of `RootBridgeAgent` due to missing negation of return values for `UniswapV3Pool.swap()`",
+    "impact": "MEDIUM"
+  }
+}

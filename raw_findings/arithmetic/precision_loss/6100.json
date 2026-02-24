@@ -1,0 +1,144 @@
+{
+  "assignment": {
+    "category": "arithmetic",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "arithmetic.precision_loss"
+    ],
+    "subcategory": "precision_loss"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\nThe `price()` function is expected to return the price of one fractional tokens, represented in base tokens, to 18 decimals of precision. This is laid out clearly in the comments:\n\n`/// @notice The current price of one fractional token in base tokens with 18 decimals of precision.`<br>\n`/// @dev Calculated by dividing the base token reserves by the fractional token reserves.`<br>\n`/// @return price The price of one fractional token in base tokens * 1e18.`<br>\n\n\nHowever, the formula incorrectly calculates the price to be represented in whatever number of decimals the base token is in. Since there are many common base tokens (such as USDC) that will have fewer than 18 decimals, this will create a large mismatch between expected prices and the prices that result from the function.\n\n### Proof of Concept\n\nPrices are calculated with the following formula, where `ONE = 1e18`:\n\n```solidity\nreturn (_baseTokenReserves() * ONE) / fractionalTokenReserves();\n```\n\nWe know that `fractionalTokenReserves` will always be represented in 18 decimals. This means that the `ONE` and the\n`fractionalTokenReserves` will cancel each other out, and we are left with the `baseTokenReserves` number of decimals for the final price.\n\nAs an example:\n\n*   We have `$1000` USDC in reserves, which at 6 decimals is 1e9\n*   We have 1000 fractional tokens in reserve, which at 18 decimals is 1e21\n*   The price calculation is `1e9 * 1e18 / 1e21 = 1e6`\n*   While the value should be 1 token, the 1e6 will be interpreted as just 1/1e12 tokens if we expect the price to be in 1e18\n\n### Recommended Mitigation Steps\n\nThe formula should use the decimals value of the `baseToken` to ensure that the decimals of the resulting price ends up with 18 decimals as expected:\n\n```solidity\nreturn (_baseTokenReserves() * 10 ** (36 - ERC20(baseToken).decimals()) / fractionalTokenReserves();\n```\n\nThis will multiple `baseTokenReserves` by 1e18, and then additionally by the gap between 1e18 and its own decimals count, which will result in the correct decimals value for the outputted price.\n\n**[outdoteth (Caviar) confirmed and commented](https://github.com/code-423n4/2022-12-caviar-findings/issues/141#issuecomment-1373910029):**\n > Fixed in: https://github.com/outdoteth/caviar/pull/5\n> \n> Always ensure that the exponent is 18 greater than the denominator. \n\n\n\n***\n\n",
+    "contest_id": "193",
+    "contest_link": "https://code4rena.com/contests/2022-12-caviar-contest",
+    "contest_prize_txt": "$36,500 USDC",
+    "finders_count": 11,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 4,
+    "github_link": "https://github.com/code-423n4/2022-12-caviar-findings/issues/141",
+    "id": "6100",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "8olidity"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "yixxas"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "cozzetti"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "cryptostellar5"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ladboy233"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "koxuan"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xmuxyz"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Tricko"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ktg"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "CRYP70"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "obront"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Decimals"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "76",
+    "protocol_name": "Caviar",
+    "protocols_protocol": {
+      "name": "Caviar",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Indexes"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-02-price-will-not-always-be-18-decimals-as-expected-and-outlined-in-the-comments-code4rena-caviar-caviar-contest-git",
+    "source_link": "https://code4rena.com/reports/2022-12-caviar",
+    "sponsor_link": "https://twitter.com/caviarAMM",
+    "sponsor_name": "Caviar",
+    "summary": "\nThis bug report is about an incorrect calculation of the price in the `price()` function of the Pair.sol source code. The function is expected to return the price of one fractional token in base tokens with 18 decimals of precision, but instead it returns a price with the number of decimals of the base token, which is usually fewer than 18. This creates a mismatch between expected prices and the prices that result from the function.\n\nThe incorrect formula used in the code is `return (_baseTokenReserves() * ONE) / fractionalTokenReserves();`, where `ONE = 1e18`. Since `fractionalTokenReserves` is always represented in 18 decimals, the `ONE` and the `fractionalTokenReserves` cancel each other out, and the final price is represented in the number of decimals of the `baseTokenReserves`. As an example, if the `baseTokenReserves` is $1000 USDC (1e9) and the `fractionalTokenReserves` is 1000 tokens (1e21), the price calculation is `1e9 * 1e18 / 1e21 = 1e6`, while the value should be 1 token. \n\nThe recommended mitigation step is to use the decimals value of the `baseToken` in the formula to ensure that the decimals of the resulting price ends up with 18 decimals as expected: `return (_baseTokenReserves() * 10 ** (36 - ERC20(baseToken).decimals()) / fractionalTokenReserves();`. This will multiple `baseTokenReserves` by 1e18, and then additionally by the gap between 1e18 and its own decimals count, which will result in the correct decimals value for the outputted price.",
+    "title": "[M-02] Price will not always be 18 decimals, as expected and outlined in the comments"
+  }
+}

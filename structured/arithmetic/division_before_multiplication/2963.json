@@ -1,0 +1,50 @@
+{
+  "entry_id": "arithmetic/division_before_multiplication#2963",
+  "category": "arithmetic",
+  "subcategory": "division_before_multiplication",
+  "vulnerability_pattern": "Fee/ratio computation uses a reciprocal form with integer division (division-before-multiplication / premature division), introducing systematic rounding bias that undercharges compared to the intended linear formula.",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Protocol fee under-collection due to imprecise discounted fee formula (e.g., ~43 charged instead of 45 on amount=1000 with 5% fee and 10% discount).",
+    "date": "2022",
+    "severity": "MEDIUM",
+    "entry_function": "JBPayoutRedemptionPaymentTerminal._feeAmount(uint256,uint256,uint256)",
+    "steps": [
+      "Call the fee calculation with a nonzero fee and nonzero feeDiscount such that the discounted fee is fractional in rational terms (e.g., fee=5, feeDiscount=10, MAX_FEE_DISCOUNT=100).",
+      "Let the implementation compute the fee using the reciprocal-style formula: amount - (amount * MAX_FEE) / (discountedFee + MAX_FEE), which is sensitive to integer rounding in the division.",
+      "Observe that the returned fee amount is smaller than the intended proportional fee (amount * discountedFee / MAX_FEE), causing systematic underpayment of fees across affected operations."
+    ],
+    "code_snippet": "function _feeAmount(\n    uint256 _amount,\n    uint256 _fee,\n    uint256 _feeDiscount\n  ) internal pure returns (uint256) {\n    // Calculate the discounted fee.\n    uint256 _discountedFee = _fee -\n      PRBMath.mulDiv(_fee, _feeDiscount, JBConstants.MAX_FEE_DISCOUNT);\n\n    // The amount of tokens from the `_amount` to pay as a fee.\n    return\n      _amount - PRBMath.mulDiv(_amount, JBConstants.MAX_FEE, _discountedFee + JBConstants.MAX_FEE);\n  }"
+  },
+  "constraints": [
+    {
+      "type": "ECONOMIC",
+      "condition": "A nonzero base fee must be applied and the discounted fee must be less than the base fee (i.e., feeDiscount > 0) so that the discounted fee path is exercised and rounding can reduce collected fees.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The computation is pure/deterministic and depends only on input parameters and constants; no on-chain state changes are needed to trigger the undercharge.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The implementation computes a discounted fee rate correctly, but then derives the fee amount via a reciprocal-style expression that subtracts a quotient from the original amount.",
+    "This form effectively computes amount * discountedFee / (discountedFee + MAX_FEE) (up to algebraic transformation), which is not equivalent to the intended amount * discountedFee / MAX_FEE for fee extraction.",
+    "Because Solidity integer arithmetic rounds toward zero, the division inside mulDiv and the reciprocal form introduce a consistent downward bias in the resulting fee amount.",
+    "Using the direct proportional formula (mulDiv(amount, discountedFee, MAX_FEE)) preserves the intended rate application and avoids under-collection caused by division-before-multiplication structure."
+  ],
+  "metadata": {
+    "solodit_id": "2963",
+    "source_link": "https://code4rena.com/reports/2022-07-juicebox",
+    "quality_score": 4,
+    "tags": [
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T17:53:39.765827+00:00",
+    "title": "[M-05] Discounted fee calculation is imprecise and calculates less fees than anticipated",
+    "impact": "MEDIUM"
+  }
+}

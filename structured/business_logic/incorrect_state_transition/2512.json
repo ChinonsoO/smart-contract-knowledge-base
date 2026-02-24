@@ -1,0 +1,58 @@
+{
+  "entry_id": "business_logic/incorrect_state_transition#2512",
+  "category": "business_logic",
+  "subcategory": "incorrect_state_transition",
+  "vulnerability_pattern": "Incorrect state transition where an accounting variable tracking unrepaid assets is decremented on order fill/cancel events rather than on actual repayment/reconciliation, causing pool solvency metrics to become inconsistent and enabling mispriced deposits/withdrawals",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Users can receive materially less underlying on withdrawal (example: ~20 WETH shortfall for a 50% LP withdrawing after scrub), due to understated pool underlyingBalance derived from an incorrectly reduced outstanding amount",
+    "date": "2022-05",
+    "severity": "MEDIUM",
+    "entry_function": "BathPair.scrubStrategistTrade() -> handleStratOrderAtID()",
+    "steps": [
+      "Liquidity providers deposit into a pool; accounting starts consistent (underlyingBalance = balanceOf + outstandingAmount, outstandingAmount = 0).",
+      "A privileged actor places orders that escrow underlying; outstandingAmount increases and balanceOf decreases while underlyingBalance remains constant.",
+      "An order gets filled such that the pool receives non-underlying assets pending rebalance, but the underlying tokens are still not repaid to the pool.",
+      "The privileged actor calls the scrub function which routes through order handling logic and reduces outstandingAmount via removeFilledTradeAmount even though underlying repayment has not occurred.",
+      "Subsequent withdrawals (and deposits) use the now-understated underlyingBalance, causing withdrawing users to receive too little underlying (and/or depositors to receive mispriced shares)."
+    ],
+    "code_snippet": "function handleStratOrderAtID(uint256 id) internal {\n    StrategistTrade memory info = strategistTrades[id];\n    ...\n    uint256 askDelta = info.askPayAmt - offer1.pay_amt;\n    ...\n    if (info.askId != 0) {\n        if (askDelta > 0) {\n            IBathToken(bathAssetAddress).removeFilledTradeAmount(askDelta);\n            if (askDelta != info.askPayAmt) {\n                IBathToken(bathAssetAddress).cancel(info.askId, info.askPayAmt.sub(askDelta));\n            }\n        } else {\n            IBathToken(bathAssetAddress).cancel(info.askId, info.askPayAmt);\n        }\n    }\n}\n\nfunction removeFilledTradeAmount(uint256 amt) external onlyPair {\n    outstandingAmount = outstandingAmount.sub(amt);\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Caller must be an authorized strategist/pair component able to trigger scrubbing/order-handling paths that call removeFilledTradeAmount.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "There must exist an outstanding amount previously incremented from escrowed underlying, and at least one order state where a fill/cancel can occur without underlying repayment (e.g., proceeds are in non-underlying pending rebalance).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Withdrawal/deposit must occur after the incorrect decrement of outstandingAmount and before a later rebalance that would actually restore underlying (if it ever occurs).",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The system defines outstandingAmount as underlying removed from the pool and not yet repaid; it should only decrease when underlying is replenished.",
+    "Order fill events can route non-underlying assets to the pool while the missing underlying has not been returned, so decreasing outstandingAmount at fill time is not a valid repayment signal.",
+    "The scrub/order handling path calls removeFilledTradeAmount(askDelta), directly decrementing outstandingAmount based on orderbook deltas, creating an incorrect state transition for the accounting variable.",
+    "Because underlyingBalance is computed from (balanceOf + outstandingAmount), the premature decrement understates underlyingBalance and causes downstream functions (withdraw/deposit) to misprice share value and payout amounts, producing user losses until a real rebalance occurs."
+  ],
+  "metadata": {
+    "solodit_id": "2512",
+    "source_link": "https://code4rena.com/reports/2022-05-rubicon",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T18:26:57.377790+00:00",
+    "title": "[M-15] Outstanding Amount Of A Pool Reduced Although Tokens Are Not Repaid",
+    "impact": "MEDIUM"
+  }
+}

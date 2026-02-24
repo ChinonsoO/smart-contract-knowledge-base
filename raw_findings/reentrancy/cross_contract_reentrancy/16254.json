@@ -1,0 +1,134 @@
+{
+  "assignment": {
+    "category": "reentrancy",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "reentrancy.cross_contract_reentrancy"
+    ],
+    "subcategory": "cross_contract_reentrancy"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\n<https://github.com/code-423n4/2023-04-caviar/blob/main/src/PrivatePool.sol#L268>\n\n<https://github.com/code-423n4/2023-04-caviar/blob/main/src/EthRouter.sol#L140-L143>\n\n### Impact\n\nUsers that submit single or bulk Buy orders through `EthRouter.sol` can have their excess eth stolen by a malicious royalty recipient.\n\n### Proof of Concept\n\n**Introduction**\n\nThe `buy(...)` function in `PrivatePool.sol` refunds excess ether back to `EthRouter.sol` and\nthen pays a royalty amount to a royalty recipient. The order is the following:\n\n```solidity\n// refund any excess ETH to the caller\nif (msg.value > netInputAmount) msg.sender.safeTransferETH(msg.value - netInputAmount);\n```\n\n```solidity\nif (payRoyalties) {\n    ...\nelse {\n    recipient.safeTransferETH(royaltyFee);\n}\n```\n\nThis turns out to be dangerous since now `buy(...)` in `EthRouter.sol` can be reentered from the fallback function of a royalty recipient. In the fallback function the attacker would call `buy` in the `EthRouter.sol` with an empty `Buy[] buys calldata`, `deadline=0` and `payRoyalties = false` which will skip the `for` loop in `buy(...)`, since `buys` is empty, and would reach the following block of code:\n\n```solidity\n// refund any surplus ETH to the caller\nif (address(this).balance > 0) {\n    msg.sender.safeTransferETH(address(this).balance);\n}\n```\n\nSince now `msg.sender` is the royalty recipient he would receive all the ether that is currently residing in `EthRouter.sol` while the original `buy(...)` triggered by the user hasn't yet finished.\n\nBefore supplying a PoC implementation in Foundry, there are a few caveats to be noted.\n\nFirstly, this issue can be more easily reproduced by assuming that the malicious royalty recipient would come either from a single `Buy` order consisting of a single `tokenId` or multiple `Buy` orders where the `tokenId` with the malicious royalty recipient is the last `tokenId` in the array of the last `Buy` order. \n\nIn the case of the `tokenId` associated with the malicious royalty recipient being positioned NOT in last place in the `tokenIds[]` array in the last `Buy` order we would have to write a `fallback` function that after collecting all the ether in `EthRouter.sol` somehow extracts information of how much ether would be needed to successfully complete the rest of the `buy(...)` invocations (that will be called on the rest of the `tokenIds[]`) and sends that ether back to `EthRouter.sol` so that the whole transaction doesn't revert due to `EthRouter.sol` being out of funds. In the presented PoC implementation it is assumed that `tokenIds` has a single token or the malicious royalty recipient is associated with the last `tokenId` in the last `Buy` if there are multiple `Buy` orders. In the case where `tokenId` is positioned not in last place a more sophisticated approach would be needed to steal the excess eth that involves inspecting the `EthRouter.buy(...)` while it resides in the transaction mempool and front-running a transaction that configures a `fallback()` function in the royalty recipient that would send the necessary amount of the stolen excess eth back to `EthRouter.sol` so that `buy(...)` doesn't revert.\n\n**PoC implementation**\n\nSee warden's [original submission](https://github.com/code-423n4/2023-04-caviar-findings/issues/569) for full details.\n\n**Note on severity**\n\nA severity rating of \"High\" was chosen due to the following:\n\n1.  Although the current state of the NFT market mostly has adopted NFTs that have royalty payments directly to the creator, the authors of Caviar have acknowledged the ERC-2981 standard and it is assumed they are aware that `royaltyInfo` returns an arbitrary royalty recipient address.\n\n2.  The PoC implementation in this report uses an already existing NFT project  - Pixels1024 - deployed on the Polygon network that shows a use case where users are responsible for the creation of a given NFT from a collection and therefore the user-creator is assigned as a royalty recipient.\n\n3.  It is possible that future projects adopting ERC-2981 could have novel and complex interactions between who creates and who receives royalties in a given collection, therefore, extra caution should be a priority when handling `royaltyInfo` requests and the current implementation is shown to have \u0430 notable vulnerability.\n\n### Tools Used\n1.  Foundry\n2.  ERC-2981 specification - <https://eips.ethereum.org/EIPS/eip-2981>\n3.  1024 Pixels NFT - [repo](https://github.com/michaelliao/1024pixels/blob/master/contracts/1024pixels.sol); [polygon](https://polygonscan.com/address/0x1024accd05fa01adbb74502dbddd8e430d610c53);\n\n### Recommended Mitigation Steps\n\nRework `buy` in `EthRouter.sol` and `PrivatePool.sol`. Use reentrancy guard.\n\n**[outdoteth (Caviar) acknowledged via duplicate issue `#752`](https://github.com/code-423n4/2023-04-caviar-findings/issues/752#issuecomment-1518072836)** \n\n**[Alex the Entreprenerd (judge) decreased severity to Medium](https://github.com/code-423n4/2023-04-caviar-findings/issues/569#issuecomment-1529069612)**\n\n\n\n***\n\n",
+    "contest_id": "230",
+    "contest_link": "https://code4rena.com/contests/2023-04-caviar-private-pools",
+    "contest_prize_txt": "$47,000 USDC",
+    "finders_count": 9,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 5,
+    "github_link": "https://github.com/code-423n4/2023-04-caviar-findings/issues/569",
+    "id": "16254",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "philogy"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "sashik_eth"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Ruhum"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Voyvoda"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xRobocop"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Evo"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "teawaterwire"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Kenshin"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "giovannidisiena"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Reentrancy"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "76",
+    "protocol_name": "Caviar",
+    "protocols_protocol": {
+      "name": "Caviar",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Indexes"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "m-09-malicious-royalty-recipient-can-steal-excess-eth-from-buy-orders-code4rena-caviar-caviar-private-pools-git",
+    "source_link": "https://code4rena.com/reports/2023-04-caviar",
+    "sponsor_link": "https://twitter.com/caviarAMM",
+    "sponsor_name": "Caviar",
+    "summary": "\nA bug report has been identified in the code of Caviar, a project that uses ERC-2981. This bug could allow a malicious royalty recipient to steal excess ETH from users that submit single or bulk Buy orders through `EthRouter.sol`. The bug can be reproduced by assuming that the malicious royalty recipient would come either from a single `Buy` order consisting of a single `tokenId` or multiple `Buy` orders where the `tokenId` with the malicious royalty recipient is the last `tokenId` in the array of the last `Buy` order. A proof of concept implementation has been provided and the severity rating of the bug has been rated as high due to the potential of complex interactions between who creates and who receives royalties in a given collection. The tools used to identify the bug were manual inspection, Foundry, the ERC-2981 specification, and the 1024 Pixels NFT. The recommended mitigation steps are to rework `buy` in `EthRouter.sol` and `PrivatePool.sol` and use reentrancy guard.",
+    "title": "[M-09] Malicious royalty recipient can steal excess eth from buy orders"
+  }
+}

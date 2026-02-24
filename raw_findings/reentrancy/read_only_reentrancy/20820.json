@@ -1,0 +1,68 @@
+{
+  "assignment": {
+    "category": "reentrancy",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "reentrancy.read_only_reentrancy"
+    ],
+    "subcategory": "read_only_reentrancy"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\n<https://github.com/AngleProtocol/angle-transmuter/blob/9707ee4ed3d221e02dcfcd2ebaa4b4d38d280936/contracts/transmuter/facets/Swapper.sol#L206> <br><https://github.com/AngleProtocol/angle-transmuter/blob/9707ee4ed3d221e02dcfcd2ebaa4b4d38d280936/contracts/transmuter/facets/Redeemer.sol#L131> <br><https://github.com/AngleProtocol/angle-transmuter/blob/9707ee4ed3d221e02dcfcd2ebaa4b4d38d280936/contracts/savings/SavingsVest.sol#L110>\n\nThe agToken might be minted wrongly as rewards due to the reentrancy attack.\n\n### Proof of Concept\n\nThere are `redeem/swap` logics in the `transmuter` contract and all functions don't have a `nonReentrant` modifier.\n\nSo the typical reentrancy attack is possible during `redeem/swap` as I mentioned in my other report.\n\nBut besides that, the read-only reentrancy attack is possible from the `SavingsVest` contract, and the agToken might be minted/burnt incorrectly like this.\n\n1.  The [collatRatio](https://github.com/AngleProtocol/angle-transmuter/blob/9707ee4ed3d221e02dcfcd2ebaa4b4d38d280936/contracts/savings/SavingsVest.sol#L108) is `BASE_9(100%)` now and Alice starts a swap from collateral to agToken in `Swapper` contract.\n2.  In `_swap()`, it mints the agToken after depositing the collaterals.\n\n```solidity\n    if (mint) {\n        uint128 changeAmount = (amountOut.mulDiv(BASE_27, ts.normalizer, Math.Rounding.Up)).toUint128();\n        // The amount of stablecoins issued from a collateral are not stored as absolute variables, but\n        // as variables normalized by a `normalizer`\n        collatInfo.normalizedStables += uint216(changeAmount);\n        ts.normalizedStables += changeAmount;\n        if (permitData.length > 0) {\n            PERMIT_2.functionCall(permitData);\n        } else if (collatInfo.isManaged > 0)\n            IERC20(tokenIn).safeTransferFrom(\n                msg.sender,\n                LibManager.transferRecipient(collatInfo.managerData.config),\n                amountIn\n            );\n        else IERC20(tokenIn).safeTransferFrom(msg.sender, address(this), amountIn); //@audit reentrancy\n        if (collatInfo.isManaged > 0) {\n            LibManager.invest(amountIn, collatInfo.managerData.config);\n        }\n        IAgToken(tokenOut).mint(to, amountOut);\n    }\n```\n\nAfter depositing the collaterals, Alice might have a hook in the case of ERC777 tokens before the agToken is minted.\n\n3.  Then Alice calls `SavingsVest.accrue()` inside the hook and [getCollateralRatio()](https://github.com/AngleProtocol/angle-transmuter/blob/9707ee4ed3d221e02dcfcd2ebaa4b4d38d280936/contracts/savings/SavingsVest.sol#L108) will return the incorrect ratio as the agToken isn't minted yet.\n4.  So `collatRatio` will be [larger than the real value](https://github.com/AngleProtocol/angle-transmuter/blob/9707ee4ed3d221e02dcfcd2ebaa4b4d38d280936/contracts/transmuter/libraries/LibGetters.sol#L87) and additional rewards would be minted if `collatRatio > BASE_9 + BASE_6`.\n\nThen Alice would get more rewards from the `SavingsVest`.\n\n### Recommended Mitigation Steps\n\nRecommend adding the `nonReentrant` modifer to [getCollateralRatio()](https://github.com/AngleProtocol/angle-transmuter/blob/9707ee4ed3d221e02dcfcd2ebaa4b4d38d280936/contracts/transmuter/facets/Getters.sol#L78) as well as `redeem()/swap()` functions.\n\n**[Picodes (Angle) confirmed and commented](https://github.com/code-423n4/2023-06-angle-findings/issues/30#issuecomment-1628624214):**\n > So the assumption is that there is an accepted collateral `ERC777`, which is really unlikely as there is no credible candidate and it would bring additional risk. But the scenario is valid.\n\n**[Angle mitigated](https://github.com/code-423n4/2023-07-angle-mitigation/blob/main/README.md#mitigations-to-be-reviewed):**\n> PR: https://github.com/AngleProtocol/angle-transmuter/commit/864c1c47cb550f8e337244f0f70409a171a4e671<br>\n> Adds a reentrancy guard to several functions.\n\n**Status:** Mitigation confirmed. Full details in reports from [Lambda](https://github.com/code-423n4/2023-07-angle-mitigation-findings/issues/10), [auditor0517](https://github.com/code-423n4/2023-07-angle-mitigation-findings/issues/27), and [Jeiwan](https://github.com/code-423n4/2023-07-angle-mitigation-findings/issues/18).\n\n\n\n***\n\n",
+    "contest_id": "255",
+    "contest_link": "https://code4rena.com/reports/2022-01-dev-test-repo",
+    "contest_prize_txt": "$52,500 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 4,
+    "github_link": "https://github.com/code-423n4/2023-06-angle-findings/issues/30",
+    "id": "20820",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "auditor0517"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Read-only Reentrancy"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "ERC777"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "934",
+    "protocol_name": "Angle Protocol",
+    "protocols_protocol": {
+      "name": "Angle Protocol",
+      "protocols_protocolcategoryscore": []
+    },
+    "quality_score": 4.5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-03-read-only-reentrancy-is-possible-code4rena-angle-protocol-angle-protocol-invitational-git",
+    "source_link": "https://code4rena.com/reports/2022-01-dev-test-repo",
+    "sponsor_link": "",
+    "sponsor_name": "Angle Protocol",
+    "summary": "\nA bug was reported in the Angle Protocol's Transmuter Contract, which allows for the minting of agToken as rewards. This bug could be exploited by a reentrancy attack, which could cause the agToken to be minted incorrectly. \n\nThe bug is caused by the lack of a nonReentrant modifier in the `redeem/swap` logics in the `transmuter` contract. A read-only reentrancy attack is possible from the `SavingsVest` contract, which could result in the incorrect minting of agToken. \n\nThe attack would work as follows: Alice starts a swap from collateral to agToken in the `Swapper` contract. After depositing the collaterals, Alice could have a hook in the case of ERC777 tokens before the agToken is minted. Alice then calls `SavingsVest.accrue()` inside the hook and `getCollateralRatio()` will return the incorrect ratio as the agToken isn't minted yet. This would result in the `collatRatio` being larger than the real value, resulting in additional rewards being minted. \n\nThe recommended mitigation step is to add the `nonReentrant` modifer to `getCollateralRatio()` as well as `redeem()/swap()` functions. This has been confirmed by Picodes (Angle) and mitigated in a PR, which adds a reentrancy guard to several functions.",
+    "title": "[M-03] Read-only reentrancy is possible"
+  }
+}

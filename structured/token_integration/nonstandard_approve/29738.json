@@ -1,0 +1,58 @@
+{
+  "entry_id": "token_integration/nonstandard_approve#29738",
+  "category": "token_integration",
+  "subcategory": "nonstandard_approve",
+  "vulnerability_pattern": "cross_chain_nft_approval_state_persistence",
+  "exploit_instance": {
+    "protocol": "stake.link",
+    "loss": "Theft of bridged reSDL lock (NFT)",
+    "date": "2023-12",
+    "severity": "HIGH",
+    "entry_function": "handleOutgoingRESDL",
+    "steps": [
+      "Attacker approves their alt account for the reSDL lock NFT on the source chain",
+      "Attacker bridges the lock to another chain (burning/locking it on source), which deletes ownership but fails to clear the approval mapping",
+      "Victim receives the lock on destination chain and later bridges it back to the source chain with the same token ID",
+      "Attacker's alt account uses the lingering approval to transfer the lock from victim back to the attacker"
+    ],
+    "code_snippet": "function handleOutgoingRESDL(address _sender, uint256 _lockId, address _sdlReceiver) external onlyCCIPController onlyLockOwner(_lockId, _sender) returns (Lock memory) { Lock memory lock = locks[_lockId]; delete locks[_lockId].amount; delete lockOwners[_lockId]; balances[_sender] -= 1; // Missing: delete tokenApprovals[_lockId]; uint256 totalAmount = lock.amount + lock.boostAmount; effectiveBalances[_sender] -= totalAmount; effectiveBalances[ccipController] += totalAmount; sdlToken.safeTransfer(_sdlReceiver, lock.amount); emit OutgoingRESDL(_sender, _lockId); return lock; }"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Token approval mapping persists in storage after token ownership is deleted during bridge operation",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker previously owned the token and set approval for an alternate address before bridging",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Victim must bridge the token back to the original chain where stale approval remains active",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "ERC721 tokens maintain approval state in a mapping indexed by tokenId separate from ownership",
+    "Cross-chain bridging operations typically destroy or lock tokens on the source chain but may not clear all associated auxiliary state",
+    "If the approval is not explicitly deleted during the bridge-out operation, it remains valid in storage for that tokenId",
+    "When the token is later bridged back to the source chain with the same tokenId, the stale approval grants the previously approved address unauthorized rights to transfer the token from the new owner"
+  ],
+  "metadata": {
+    "solodit_id": "29738",
+    "source_link": "https://github.com/Cyfrin/2023-12-stake-link",
+    "quality_score": 5,
+    "tags": [
+      "Approve",
+      "Cross Chain"
+    ],
+    "ingested_at": "2026-02-19T03:39:26.564671+00:00",
+    "title": "A user can steal an already transfered and bridged reSDL lock because of approval",
+    "impact": "HIGH"
+  }
+}

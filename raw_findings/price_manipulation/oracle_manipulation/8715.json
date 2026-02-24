@@ -1,0 +1,93 @@
+{
+  "assignment": {
+    "category": "price_manipulation",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "price_manipulation.oracle_manipulation"
+    ],
+    "subcategory": "oracle_manipulation"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2023-03-olympus-judging/issues/1 \n\n## Found by \n0x52\n\n## Summary\n\nBLVaultLido added a mechanism to siphon off all wstETH obtained from mismatched pool and oracle prices. This was implemented to fix the problem that the vault could be manipulated to the attackers gain. This mitigation however does not fully address the issue and the same issue is still exploitable by sandwiching oracle update.\n\n## Vulnerability Detail\n\n[BLVaultLido.sol#L232-L240](https://github.com/sherlock-audit/2023-03-olympus/blob/main/sherlock-olympus/src/policies/BoostedLiquidity/BLVaultLido.sol#L232-L240)\n\n        uint256 wstethOhmPrice = manager.getTknOhmPrice();\n        uint256 expectedWstethAmountOut = (ohmAmountOut * wstethOhmPrice) / _OHM_DECIMALS;\n\n        // Take any arbs relative to the oracle price for the Treasury and return the rest to the owner\n        uint256 wstethToReturn = wstethAmountOut > expectedWstethAmountOut\n            ? expectedWstethAmountOut\n            : wstethAmountOut;\n        if (wstethAmountOut > wstethToReturn)\n            wsteth.safeTransfer(TRSRY(), wstethAmountOut - wstethToReturn);\n\nIn the above lines we can see that the current oracle price is used to calculate the expected amount of wstETH to return to the user. In theory this should prevent the attack but an attacker can side step this sandwiching the oracle update.\n\nExample:\n\nThe POC is very similar to before except now it's composed of two transactions sandwiching the oracle update. Chainlink oracles have a tolerance threshold of 0.5% before updating so we will use that as our example value. The current price is assumed to be 0.995 wstETH/OHM. The oracle price (which is about to be updated) is currently 1:1\n\n    Transaction 1:\n    \n    Balances before attack (0.995:1)\n    Liquidity: 79.8 OHM 80.2 wstETH\n    Adversary: 20 wstETH\n    \n    Swap OHM so that pool price matches pre-update oracle price:\n    Liquidity: 80 OHM 80 wstETH\n    Adversary: -0.2 OHM 20.2 wstETH\n    \n    Balances after adversary has deposited to the pool:\n    Liquidity: 100 OHM 100 wstETH\n    Adversary: -0.2 OHM 0.2 wstETH\n    \n    Balances after adversary sells wstETH for OHM (0.5% movement in price):\n    Liquidity: 99.748 OHM 100.252 wstETH\n    Adversary: 0.052 OHM -0.052 wstETH\n    \n    Sandwiched Oracle Update:\n    \n    Oracle updates price of wstETH to 0.995 OHM. Since the attacker already sold wstETH to balance \n    the pool to the post-update price they will be able to withdraw the full amount of wstETH.\n    \n    Transaction 2:\n    \n    Balances after adversary removes their liquidity:\n    Liquidity: 79.798 OHM 80.202 wstETH\n    Adversary: 0.052 OHM 19.998 wstETH\n    \n    Balances after selling profited OHM:\n    Liquidity: 79.849 OHM 80.152 wstETH\n    Adversary: 20.05 wstETH\n\nAs shown above it's still profitable to exploit the vault by sandwiching the oracle updates. With each oracle update the pool can be repeatedly attacked causing large losses.\n\n## Impact\n\nVault will be attacked repeatedly for large losses\n\n## Code Snippet\n\nhttps://github.com/sherlock-audit/2023-03-olympus/blob/main/sherlock-olympus/src/policies/BoostedLiquidity/BLVaultLido.sol#L203-L256\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nTo prevent this I would recommend locking the user into the vault for some minimum amount of time (i.e. 24 hours)\n\n## Discussion\n\n**0xLienid**\n\nThis is kind of similar to #029 in terms of underlying cause (knowledge of oracle update price)\n\n**0xLienid**\n\nFix Implementation: https://github.com/0xLienid/sherlock-olympus/pull/3/files",
+    "contest_id": "60",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/60",
+    "contest_prize_txt": "10000 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 4,
+    "github_link": "https://github.com/sherlock-audit/2023-03-olympus-judging/issues/1",
+    "id": "8715",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "0x52"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Oracle"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Sandwich Attack"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "12",
+    "protocol_name": "Olympus Update",
+    "protocols_protocol": {
+      "name": "Olympus Update",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "h-1-adversary-can-sandwich-oracle-updates-to-exploit-vault-sherlock-olympus-olympus-update-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Olympus",
+    "summary": "\nThis bug report is about the vulnerability found in the BLVaultLido code of the Olympus protocol, which is an Ethereum-based DeFi protocol. The vulnerability allows an adversary to exploit the vault by sandwiching the oracle update and siphon off all the wstETH obtained from mismatched pool and oracle prices. This was implemented to fix the problem that the vault could be manipulated to the attackers gain, but it does not fully address the issue. \n\nThe vulnerability is detailed in the BLVaultLido.sol#L232-L240 code snippet. It is explained with an example that shows how the attack is profitable for the attacker. The impact of this vulnerability is that the vault will be attacked repeatedly for large losses.\n\nThe bug was found by 0x52 and was detected using manual review. The recommendation given is to lock the user into the vault for some minimum amount of time (i.e. 24 hours). Additionally, a fix implementation was provided by 0xLienid.",
+    "title": "H-1: Adversary can sandwich oracle updates to exploit vault"
+  }
+}

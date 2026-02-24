@@ -1,0 +1,63 @@
+{
+  "entry_id": "business_logic/incorrect_accounting#6911",
+  "category": "business_logic",
+  "subcategory": "incorrect_accounting",
+  "vulnerability_pattern": "Incorrect solvency/accounting due to using stale interest/accrual indexes when valuing positions, causing liquidation/withdraw/borrow decisions to be made on outdated collateral or debt figures",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Unwarranted liquidation or denial/allowance of withdraw/borrow due to miscomputed debtValue/maxDebtValue from stale P2P indexes; potential user value loss via liquidation penalties and forced position changes",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "liquidate (also affects withdraw and borrow via _isLiquidatable)",
+    "steps": [
+      "A user holds most collateral in a peer-to-peer balance for some asset while also having other collateral/borrow positions.",
+      "The relevant market is inactive so the peer-to-peer indexes are not updated while underlying reference indexes move materially.",
+      "A liquidator (or any caller) triggers a function that relies on the solvency check (_isLiquidatable) without first updating peer-to-peer indexes.",
+      "The system computes debtValue > maxDebtValue using stale indexes, concluding the user is liquidatable (or blocking/allowing withdraw/borrow incorrectly), and executes liquidation (or returns the wrong decision)."
+    ],
+    "code_snippet": "MorphoUtils._isLiquidatable iterates user markets and compares debtValue > maxDebtValue, but peer-to-peer indexes for a token can be stale if updateP2PIndexes is not called prior to liquidate/withdraw/borrow in PositionsManager."
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "User has a majority of collateral (or meaningful position weight) in peer-to-peer balances for at least one market included in the solvency loop",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Peer-to-peer indexes for one or more relevant markets are stale because the market has not been used recently and updateP2PIndexes is not invoked before the solvency check",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Underlying reference indexes / interest rates move enough between updates that the stale index meaningfully changes computed collateral value or debt value relative to the liquidation threshold",
+      "required": false,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "An external actor can call the liquidation entrypoint (or user calls withdraw/borrow) without any enforced pre-update of peer-to-peer indexes inside the entry function",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "_isLiquidatable determines solvency by looping over supplied/borrowed tokens and checking whether computed debtValue exceeds maxDebtValue.",
+    "Peer-to-peer accounting depends on indexes that can become stale when markets are inactive, even if underlying reference indexes have changed significantly.",
+    "If the solvency computation reads stale peer-to-peer indexes, it can misprice collateral/debt and flip the liquidation decision (or incorrectly gate withdraw/borrow).",
+    "Because liquidate/withdraw/borrow rely on _isLiquidatable without guaranteed index refresh, a caller can trigger actions based on outdated accounting, leading to incorrect liquidation or incorrect permissioning."
+  ],
+  "metadata": {
+    "solodit_id": "6911",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/MorphoV1-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T18:23:44.665960+00:00",
+    "title": "In Compound implementation, P2P indexes can be stale",
+    "impact": "MEDIUM"
+  }
+}

@@ -1,0 +1,66 @@
+{
+  "entry_id": "dos/griefing#30541",
+  "category": "dos",
+  "subcategory": "griefing",
+  "vulnerability_pattern": "Callback Hook Griefing via Malicious Token Receiver",
+  "exploit_instance": {
+    "protocol": "reNFT",
+    "loss": "Temporary freezing of renter payment in escrow; denial of payment access",
+    "date": "2024-01",
+    "severity": "MEDIUM",
+    "entry_function": "stopRent",
+    "steps": [
+      "Lender deploys malicious smart contract wallet implementing conditional reversion in onERC721Received or onERC1155BatchReceived callback functions",
+      "Lender creates PAY order offering NFT and payment token to entice renter participation",
+      "Renter fulfills order, receiving NFT into their rental safe while payment tokens lock in protocol escrow",
+      "Upon rental expiration, renter invokes stopRent to return NFT and claim escrowed payment",
+      "NFT transfer via safeTransferFrom triggers lender's malicious callback which reverts or returns invalid magic bytes",
+      "Transaction reverts, preventing payment release to renter while NFT remains in renter's safe, allowing lender to ransom payment release"
+    ],
+    "code_snippet": "ERC721.safeTransferFrom(from, to, tokenId) or ERC1155.safeTransferFrom(from, to, id, amount, data) within reclaimRentalOrder() reverting when 'to' is malicious contract"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Lender address must be a smart contract capable of implementing ERC721/ERC1155 receiver hook interfaces",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Lender must control the receiver callback implementation to conditionally revert based on mutable state",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Token retrieval mechanism must use safeTransferFrom variants that invoke receiver callbacks",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Order type must be PAY where lender pays renter, creating incentive to freeze payments",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "ERC721 and ERC1155 safeTransferFrom functions mandate that recipient contracts implement onERC721Received or onERC1155Received hooks returning specific magic bytes4 values",
+    "If the recipient contract reverts or returns invalid magic values, the safeTransferFrom operation atomically fails",
+    "The rental stop mechanism couples NFT return to lender with payment release to renter in a single atomic transaction",
+    "A malicious lender can exploit this coupling by reverting the NFT transfer callback, which cascades to revert the entire stopRent transaction",
+    "This griefs the renter by freezing their rightful payment in escrow while the lender retains the ability to release it unilaterally later, enabling ransom scenarios"
+  ],
+  "metadata": {
+    "solodit_id": "30541",
+    "source_link": "https://code4rena.com/reports/2024-01-renft",
+    "quality_score": 4,
+    "tags": [
+      "Grief Attack"
+    ],
+    "ingested_at": "2026-02-18T23:37:06.476892+00:00",
+    "title": "[M-14] Lender of a PAY order lending can grief renter of the payment",
+    "impact": "MEDIUM"
+  }
+}

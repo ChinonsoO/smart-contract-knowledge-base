@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="timing" subcategory="timestamp_dependence">
+  <vulnerability category="timing" subcategory="timestamp_dependence">
+    <pattern>Cross-chain timestamp validation mismatch</pattern>
+    <exploit>
+      <protocol>Renzo</protocol>
+      <loss>Denial of service for price updates; valid cross-chain messages incorrectly revert due to timestamp validation failure</loss>
+      <date>2024</date>
+      <severity>MEDIUM</severity>
+      <entry_function>xRenzoBridge::_updatePrice</entry_function>
+      <steps>
+        <step index="1">L1 bridge captures block.timestamp and encodes it with price data when initiating cross-chain message</step>
+        <step index="2">Cross-chain messaging protocol relays payload containing L1 timestamp to L2</step>
+        <step index="3">L2 bridge receives message and validates timestamp against local block.timestamp to reject future dates</step>
+        <step index="4">Due to independent L1/L2 clocks and sequencer timestamp adjustments, L2 block.timestamp may be less than L1 timestamp causing valid updates to revert</step>
+      </steps>
+      <code_snippet>if (_timestamp &gt; block.timestamp) {
+    revert InvalidTimestamp(_timestamp);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">L1 and L2 block timestamps operate on independent clocks without strict synchronization guarantees</precondition>
+      <precondition type="state" level="REQUIRED">Cross-chain message payload includes L1 block.timestamp for validation on L2</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">L2 sequencer can adjust timestamps within bounded tolerance windows (e.g., 24 hours past, 1 hour future)</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The contract assumes temporal consistency between L1 and L2 block timestamps for validation logic</step>
+      <step index="2">In rollup architectures, L2 timestamps are set by the sequencer independently and may lag behind L1</step>
+      <step index="3">When L1 timestamp exceeds the current L2 timestamp, the future-date check incorrectly triggers</step>
+      <step index="4">This results in rejection of legitimate price updates, breaking oracle availability during clock divergence periods</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>33501</solodit_id>
+      <source_link>https://code4rena.com/reports/2024-04-renzo</source_link>
+      <quality_score>5</quality_score>
+      <tags>Timing, block.number vs block.timestamp</tags>
+      <ingested_at>2026-02-19T03:28:48.472920+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

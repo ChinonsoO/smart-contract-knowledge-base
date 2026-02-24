@@ -1,0 +1,88 @@
+{
+  "assignment": {
+    "category": "business_logic",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "business_logic.incorrect_accounting"
+    ],
+    "subcategory": "incorrect_accounting"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\n### Lines of code\n\n<br><https://github.com/code-423n4/2023-05-maia/blob/54a45beb1428d85999da3f721f923cbf36ee3d35/src/ulysses-omnichain/RootBridgeAgent.sol#L823> <br><https://github.com/code-423n4/2023-05-maia/blob/54a45beb1428d85999da3f721f923cbf36ee3d35/src/ulysses-omnichain/BranchBridgeAgent.sol#L1044>\n\n### Proof of Concept\n\n    // on root chain\n    function _payExecutionGas(uint128 _depositedGas, uint128 _gasToBridgeOut, uint256 _initialGas, uint24 _fromChain) internal {\n        ......\n        uint256 availableGas = _depositedGas - _gasToBridgeOut;\n        uint256 minExecCost = tx.gasprice * (MIN_EXECUTION_OVERHEAD + _initialGas - gasleft());\n\n        if (minExecCost > availableGas) {\n            _forceRevert();\n            return;\n        }\n\n        _replenishGas(minExecCost);\n\n        //Account for excess gas\n        accumulatedFees += availableGas - minExecCost;\n    }\n\n    // on branch chain\n    function _payFallbackGas(uint32 _depositNonce, uint256 _initialGas) internal virtual {\n        ......\n        IPort(localPortAddress).withdraw(address(this), address(wrappedNativeToken), minExecCost);\n        wrappedNativeToken.withdraw(minExecCost);\n        _replenishGas(minExecCost);\n    }\n\nAs above, when paying execution gas on the root chain, the excessive gas is added to `accumulatedFees`. So theoretically, all deposited gas is used up and no gas has been reserved for `anyFallback` on the branch chain. The withdrawl in `_payFallbackGas` on the branch chain will cause insolvency:\n\n    // on branch chain\n    function _payExecutionGas(address _recipient, uint256 _initialGas) internal virtual {\n        ......\n        uint256 gasLeft = gasleft();\n        uint256 minExecCost = tx.gasprice * (MIN_EXECUTION_OVERHEAD + _initialGas - gasLeft);\n\n        if (minExecCost > gasRemaining) {\n            _forceRevert();\n            return;\n        }\n\n        _replenishGas(minExecCost);\n\n        //Transfer gas remaining to recipient\n        SafeTransferLib.safeTransferETH(_recipient, gasRemaining - minExecCost);\n        ......\n        }\n    }\n\n    // on root chain\n    function _payFallbackGas(uint32 _settlementNonce, uint256 _initialGas) internal virtual {\n        uint256 gasLeft = gasleft();\n        uint256 minExecCost = tx.gasprice * (MIN_FALLBACK_RESERVE + _initialGas - gasLeft);\n\n        if (minExecCost > getSettlement[_settlementNonce].gasToBridgeOut) {\n            _forceRevert();\n            return;\n        }\n\n        getSettlement[_settlementNonce].gasToBridgeOut -= minExecCost.toUint128();\n    }\n\nAs above, when paying execution gas on the branch chain, the excessive gas has be sent to the recipent. So therotically, all deposited gas is used up and no gas has been reserved for `anyFallback` on the root chain. `_payFallbackGas` does not `_replenishGas`, which will cause insolvency of the gas budget in `AnycallConfig`.\n\n### Recommended Mitigation Steps\n\nDeduct `fallback` gas from deposited gas.\n\n### Assessed type\n\nContext\n\n**[0xBugsy (Maia) confirmed](https://github.com/code-423n4/2023-05-maia-findings/issues/313#issuecomment-1654301154)**\n\n**[Trust (judge) decreased severity to Medium](https://github.com/code-423n4/2023-05-maia-findings/issues/313#issuecomment-1655692181)**\n\n**[xuwinnie (warden) commented](https://github.com/code-423n4/2023-05-maia-findings/issues/313#issuecomment-1655754684):**\n > Hey, I believe this is not a dup of [#786](https://github.com/code-423n4/2023-05-maia-findings/issues/786). This issue is mainly about accounting logic. I have described two scenes:\n> 1. Execute on `root` and `fallback` on branch: insolvency of the port's weth balance.\n> 2. Execute on `branch` and `fallback` on root: insolvency of the budget.\n>  \n> Even though fix from #786 is applied, the accounting logic is still incorrect. If the port's balance is reduced, it comes to scene 1: insolvency of the port's balance.\n>\n>  And this issue will cause insolvency of h-weth, so I think it reaches high.\n\n**[0xBugsy (Maia) commented](https://github.com/code-423n4/2023-05-maia-findings/issues/313#issuecomment-1655877017):**\n > > As above, when paying execution gas on the root chain, the excessive gas is added to `accumulatedFees`. So theoretically, all deposited gas is used up and no gas has been reserved for `anyFallback` on the branch chain. The withdrawal in `_payFallbackGas` on the branch chain will cause insolvency.\n> \n> 1. This isn't accurate. `fallback` gas for a call from the Root -> Branch is enforced and allocated in `_manageGasOut`, not `_payExecutionGas`, so the proposed fix will not lead to `hToken` insolvency on the Root. Although, the proposed fix should have the added detail that the balance should be obtained from `bridgeToRoot` and not a withdrawal. This can only be done once per failed deposit state, meaning it would need to be set to true and `FALLBACK_RESERVE` replenished to be deducted again.\n> \n> > As above, when paying execution gas on the branch chain, the excessive gas has be sent to the recipent. So theoretically, all deposited gas is used up and no gas has been reserved for `anyFallback` on the root chain. `_payFallbackGas` does not `_replenishGas`, which will cause insolvency of the gas budget in `AnycallConfig`.\n> \n> 2. This is also invalid since `MIN_FALLBACK_RESERVE` is enforced for keeping deposited gas in the Branch Port and gas is replenished upon `_payFallbackGas` withdrawing from the Port in an appropriate manner.\n> \n> I believe this was marked as a duplicate, owing to the fact that in 1. you described a situation in #786, where a error exists and proposed the same appropriate fix.\n\n**[xuwinnie (warden) commented](https://github.com/code-423n4/2023-05-maia-findings/issues/313#issuecomment-1656470345):**\n> Thanks for explaining @0xBugsy. To make my point clearer, I'll give an example:\n>\n> Suppose a user calls `retrieveDeposit` and deposited 20 unit gas. `depositedGas` is 20 and `gasToBridgeOut(remoteExecutionGas)` is `0`. On the root chain, the whole process does not involve `_manageGasOut`. In `_payExecutionGas`, suppose 12 unit is replenished and then 8 unit is added to `accumulatedFees`. On the branch chain, `fallback` costs 14 gas, and then 14 units are withdrawn from the port and replenished. Overall: 20 units in, 34 units out.\n>\n> As you mentioned, I believe `_manageGasOut` should be used to manage `fallback` gas, but it seems to be only managing remote execution gas. I'm not sure I've understood everything correctly, if I misunderstood something, please tell me.\n\n**[0xBugsy (Maia) commented](https://github.com/code-423n4/2023-05-maia-findings/issues/313#issuecomment-1656676212):**\n > I believe you are not considering the fact that `Fallback` Gas is reserved every time a remote call is initiated. So if in your scenario you are calling `retrieveDeposit`, this means that the deposit already has `fallback` gas reserved in the origin branch. We are also sure that `fallback` is yet to be triggered, so this balance has not been double spent. This is enforced directly in the callout functions in branches, whereas in the Root, this is enforced in the `_manageGasOut` where gas minimum is checked and assets are converted to destination chain gas.\n> \n> Hope this made it clearer!\n\n**[0xBugsy (Maia) commented](https://github.com/code-423n4/2023-05-maia-findings/issues/313#issuecomment-1656676910):**\n > We recognize the audit's findings on Anycall Gas Management. These will not be rectified due to the upcoming migration of this section to LayerZero.\n\n**[xuwinnie (warden) commented](https://github.com/code-423n4/2023-05-maia-findings/issues/313#issuecomment-1656714298):**\n > Hey @Trust @0xBugsy - sorry for delaying the judging process but I still need to add something.\n>> \"that deposit already has `fallback` gas reserved in the origin branch. We are also sure that `fallback` is yet to be triggered, so this balance has not been double spent.\"\n> This is not true. The balance is double spent. Let's suppose the user deposited this gas in a tx on the branch. On the root chain, although tx fails and `anyExecute` returns false, gas is still charged (since it is not `forceReverted`). So double spending occurs (on root `anyExecute` and branch `anyFallback`).\n\n**[0xBugsy (Maia) commented](https://github.com/code-423n4/2023-05-maia-findings/issues/313#issuecomment-1656723672):**\n > I believe there may have been some language barrier in our communication but what I now believe has happened is: \n> \n> 1. You disclosed everything that was covered in detail in #786.\n> 2. Added the fact, that opposed to what #786 claims, porting the Branch functioning is not enough since once initiating a cross-chain call. We should always deduct the chain's `FALLBACK_RESERVE` from the deposited gas (in the root deduct branch `fallback` reserve gas units and in branch `reverse`), which would mean the solution put forward in #786 is not 100% accurate complete .\n> \n> By the way, this was not at all made obvious in the issue took some reading between the lines, but happy we got to some understanding. Obviously, do correct me if my interpretation of what was said is incorrect in any way.\n\n**[xuwinnie (warden) commented](https://github.com/code-423n4/2023-05-maia-findings/issues/313#issuecomment-1656726800):**\n > @0xBugsy - Yeah, this is what I want to say. I'm sorry if my previous expression is not clear enough!\n\n**[xuwinnie (warden) commented](https://github.com/code-423n4/2023-05-maia-findings/issues/313#issuecomment-1656729258):**\n > Hi @Trust - to conclude, the core issue I described here is double spending of deposited gas which will lead to insolvency of the port's weth. I believe none of 786 or its dups has mentioned it. Thanks for your attention!\n\n**[Trust (judge) commented](https://github.com/code-423n4/2023-05-maia-findings/issues/313#issuecomment-1656744312):**\n > Upon further inspection, the warden has uncovered a different root cause than previously dupped submissions. The risks associated are deemed of Medium severity.\n\n***\n\n",
+    "contest_id": "242",
+    "contest_link": "https://code4rena.com/reports/2023-05-maia",
+    "contest_prize_txt": "$300,500 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 5,
+    "github_link": "https://github.com/code-423n4/2023-05-maia-findings/issues/313",
+    "id": "26100",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "xuwinnie"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Business Logic"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "922",
+    "protocol_name": "Maia DAO Ecosystem",
+    "protocols_protocol": {
+      "name": "Maia DAO Ecosystem",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 202630.75
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 202630.75
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquidity manager"
+          },
+          "score": 202630.75
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Staking Pool"
+          },
+          "score": 202630.75
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-31-incorrect-accounting-logic-for-fallback-gas-will-lead-to-insolvency-code4rena-maia-dao-ecosystem-maia-dao-ecosystem-git",
+    "source_link": "https://code4rena.com/reports/2023-05-maia",
+    "sponsor_link": "",
+    "sponsor_name": "Maia DAO Ecosystem",
+    "summary": "\nThis bug report is about an issue with the gas management in Anycall, a cross-chain protocol. It was found that when paying execution gas on the root chain, the excessive gas is added to `accumulatedFees`, which means all deposited gas is used up and no gas has been reserved for `anyFallback` on the branch chain. The withdrawl in `_payFallbackGas` on the branch chain will cause insolvency. On the other hand, when paying execution gas on the branch chain, the excessive gas has been sent to the recipient, leading to no gas being reserved for `anyFallback` on the root chain. This will cause insolvency of the gas budget in `AnycallConfig`.\n\nThe recommended mitigation steps are to deduct `fallback` gas from deposited gas. The bug was confirmed by 0xBugsy (Maia) and the severity was decreased to medium by Trust (judge). \n\nThe warden, xuwinnie, then added an example to make her point clearer. She explained that when a user calls `retrieveDeposit` and deposited 20 unit gas, `depositedGas` is 20 and `gasToBridgeOut(remoteExecutionGas)` is `0`. On the root chain, the whole process does not involve `_manageGasOut`. In `_payExecutionGas`, 12 units are replenished and then 8 units are added to `accumulatedFees`. On the branch chain, `fallback` costs 14 gas, and then 14 units are withdrawn from the port and replenished. Overall, 20 units in, 34 units out.\n\n0xBugsy (Maia) then explained that `Fallback` Gas is reserved every time a remote call is initiated and that this is enforced directly in the callout functions in branches, whereas in the Root, this is enforced in the `_manageGasOut` where gas minimum is checked and assets are converted to destination chain gas.\n\nHowever, xuwinnie (warden) then added that this is not true as the balance is double spent. She gave another example to explain her point, which 0xBugsy (Maia) accepted. \n\nFinally, Trust (judge) concluded that the warden had uncovered a different root cause than previously dupped submissions and the risks associated are deemed of Medium severity. \n\nTherefore",
+    "title": "[M-31] Incorrect accounting logic for `fallback` gas will lead to insolvency"
+  }
+}

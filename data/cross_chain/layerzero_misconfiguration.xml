@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="cross_chain" subcategory="layerzero_misconfiguration">
+  <vulnerability category="cross_chain" subcategory="layerzero_misconfiguration">
+    <pattern>Cross-chain native asset delivery without receiver hook invocation due to empty message payload, leaving funds stranded in the destination contract and later drainable via arbitrary downstream calls funded by that stranded balance.</pattern>
+    <exploit>
+      <protocol>Sherlock (Tapioca / mTOFT rebalancing)</protocol>
+      <loss>All rebalanced native ETH can be stolen (drained from destination mTOFT contract balance).</loss>
+      <date>2024-02</date>
+      <severity>HIGH</severity>
+      <entry_function>Balancer.sol: routerETH.swapETH{value: msg.value + _amount}(_dstChainId, payable(this), abi.encodePacked(dstOft), _amount, minAmount)</entry_function>
+      <steps>
+        <step index="1">Trigger a rebalance of an omnichain token vault that uses a native-asset bridge path which calls a bridge router function that always forwards an empty payload.</step>
+        <step index="2">On the destination chain, the bridge credits native ETH to the destination contract address via the pool swap, but skips calling the receiver hook because payload length is zero, so deposit/forwarding logic is never executed.</step>
+        <step index="3">ETH accumulates as a raw balance on the destination contract (stranded funds not moved into the intended vault/accounting).</step>
+        <step index="4">Call a function on the destination contract that can spend the contract's native balance to pay cross-chain messaging options (e.g., a native gas drop/airdrop option), causing the stranded ETH to be transferred out to the attacker-controlled address.</step>
+      </steps>
+      <code_snippet>routerETH.swapETH{value: valueAmount}(..., _amount, _computeMinAmount(_amount, _slippage));
+// routerETH uses StargateRouter.swap(..., _toAddress, bytes(&quot;&quot;)) so payload is empty
+// Stargate Router only calls sgReceive if (_payload.length &gt; 0)
+if (_payload.length &gt; 0) { IStargateReceiver(_to).sgReceive(...); }</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">The bridged asset is native (e.g., ETH) such that the destination contract can end up holding a raw native balance if the receiver hook is not invoked to forward/deposit it.</precondition>
+      <precondition type="state" level="REQUIRED">The bridge/router path used for rebalancing delivers the swap with an empty payload, resulting in receiver hook execution being skipped on the destination.</precondition>
+      <precondition type="access" level="REQUIRED">An attacker can invoke a destination-chain function that can spend the contract's native balance to fund cross-chain send fees/options (e.g., native drop), without needing privileged access to withdraw ETH directly.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The rebalance flow uses a native-asset router call that ultimately performs a Stargate swap with an empty payload intended for EOAs.</step>
+      <step index="2">On the destination, Stargate's swapRemote transfers funds to the destination address, but conditionally calls the receiver hook only when payload length is non-zero.</step>
+      <step index="3">Because the payload is empty, the destination contract's sgReceive is never called, so the intended depositNative/forwarding into the vault does not occur and ETH remains as an unaccounted contract balance.</step>
+      <step index="4">Once ETH is stranded, any externally callable path that can spend contract native balance for messaging fees/options can be abused to transfer that ETH out (e.g., configuring a native gas drop option to the attacker).</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>31060</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>LayerZero</tags>
+      <ingested_at>2026-02-18T18:57:24.900101+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="cross_chain" subcategory="layerzero_misconfiguration">
+    <pattern>Cross-chain messaging misconfiguration where destination execution gas parameters (e.g., base gas and per-byte gas) are derived from source/global settings instead of destination chain-specific configuration, leading to underfunded delivery, message execution reverts, and assets stuck in an intermediate state.</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>NFT/asset transfer can become permanently stuck (limbo) due to LayerZero delivery underpricing causing destination receive handler to revert; may also stall the messaging channel.</loss>
+      <date>2022-10</date>
+      <severity>HIGH</severity>
+      <entry_function>LayerZeroModule.send(uint256,uint256,uint32,address,uint256,bytes)</entry_function>
+      <steps>
+        <step index="1">Configure or encounter differing destination-chain gas requirements versus source/global parameters (baseGas and gasPerByte differ across chains).</step>
+        <step index="2">Initiate a cross-chain message/NFT bridge that uses LayerZero; the sender encodes adapter parameters using global `_baseGas()` + `payload.length * _gasPerByte()` instead of destination-specific values.</step>
+        <step index="3">LayerZero relayer quotes/charges insufficient delivery gas for the destination chain due to the miscomputed adapter parameter.</step>
+        <step index="4">On the destination chain, the LayerZero receive path (`lzReceive`/triggered handler) runs out of gas or reverts; the protocol does not handle this failure path to emit an event or recover, leaving the NFT stuck and potentially blocking the channel.</step>
+      </steps>
+      <code_snippet>function send(
+  uint256, /* gasLimit*/
+  uint256, /* gasPrice*/
+  uint32 toChain,
+  address msgSender,
+  uint256 msgValue,
+  bytes calldata crossChainPayload
+) external payable {
+  require(msg.sender == address(_operator()), &quot;HOLOGRAPH: operator only call&quot;);
+  LayerZeroOverrides lZEndpoint;
+  assembly {
+    lZEndpoint := sload(_lZEndpointSlot)
+  }
+  // need to recalculate the gas amounts for LZ to deliver message
+  lZEndpoint.send{value: msgValue}(
+    uint16(_interfaces().getChainId(ChainIdType.HOLOGRAPH, uint256(toChain), ChainIdType.LAYERZERO)),
+    abi.encodePacked(address(this), address(this)),
+    crossChainPayload,
+    payable(msgSender),
+    address(this),
+    abi.encodePacked(uint16(1), uint256(_baseGas() + (crossChainPayload.length * _gasPerByte())))
+  );
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Source/global gas parameters (`_baseGas`, `_gasPerByte`) are not maintained per-destination chain (or are stale/mismatched) while destination chain actual costs differ.</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">The message is sent with fees based on the miscomputed adapter parameter; delivery is underpriced so the relayer provides insufficient gas on the destination.</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">Destination chain opcode/gas schedule or LayerZero relayer config differs at the time of execution (e.g., EVM differences or config changes), making previously valid global parameters invalid.</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Only the operator can call `send`, but any normal bridging flow that routes through the operator can still trigger the faulty gas encoding.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The adapter parameter encodes a gas amount computed as `_baseGas() + payloadLength * _gasPerByte()`.</step>
+      <step index="2">These getters are described as global, while LayerZero destination configuration is chain-specific (DstConfig keyed by chain ID).</step>
+      <step index="3">If destination gas constants differ from the global/source values, the encoded gas can be too low or excessively high.</step>
+      <step index="4">Too-low gas causes the destination receive handler to revert, and the finding states the code does not handle failed `lzReceive` to emit a failure event or recover, leaving assets stuck and potentially stalling the channel.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5588</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-10-holograph</source_link>
+      <quality_score>5</quality_score>
+      <tags>Gas Limit, LayerZero</tags>
+      <ingested_at>2026-02-18T18:57:40.102543+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

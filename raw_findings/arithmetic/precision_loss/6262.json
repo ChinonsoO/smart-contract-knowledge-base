@@ -1,0 +1,124 @@
+{
+  "assignment": {
+    "category": "arithmetic",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "arithmetic.precision_loss"
+    ],
+    "subcategory": "precision_loss"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2023-01-uxd-judging/issues/402 \n\n## Found by \nberndartmueller, yixxas, HollaDieWaldfee, Bahurum, rvierdiiev, duc, peanuts\n\n## Summary\nFunction `vault.deposit` and `vault.withdraw` of vault in contract `PerpDepository` need to be passed with the amount in raw decimal of tokens (is different from 18 in case using USDC, WBTC, ... as base and quote tokens). But some calls miss the conversion of decimals from 18 to token's decimal, and pass wrong decimals into them.\n## Vulnerability Detail\n* Function `vault.deposit` need to be passed the param amount in token's decimal (as same as `vault.withdraw`). You can see at function `_depositAsset` in contract PerpDepository.\n```solidity=\nfunction _depositAsset(uint256 amount) private {\n    netAssetDeposits += amount;\n    \n    IERC20(assetToken).approve(address(vault), amount);\n    vault.deposit(assetToken, amount);\n}\n```\n* But there are some calls of `vault.deposit` and `vault.withdraw` that passed the amount in the wrong decimal (18 decimal).\nLet's see function `_rebalanceNegativePnlWithSwap` in contract PerpDepository:\n```solidity=\nfunction _rebalanceNegativePnlWithSwap(\n    uint256 amount,\n    uint256 amountOutMinimum,\n    uint160 sqrtPriceLimitX96,\n    uint24 swapPoolFee,\n    address account\n) private returns (uint256, uint256) {\n    ...\n    (uint256 baseAmount, uint256 quoteAmount) = _placePerpOrder(\n        normalizedAmount,\n        isShort,\n        amountIsInput,\n        sqrtPriceLimitX96\n    );\n    vault.withdraw(assetToken, baseAmount); \n    \n    ...\n    \n    vault.deposit(quoteToken, quoteAmount);\n\n    emit Rebalanced(baseAmount, quoteAmount, shortFall);\n    return (baseAmount, quoteAmount);\n}\n```\nBecause function `_placePerpOrder` returns in decimal 18 (confirmed with sponsor WarTech), this calls pass `baseAmount` and `quoteAmount` in decimal 18, inconsistent with the above call. It leads to vault using the wrong decimal when depositing and withdrawing tokens.\n* There is  another case that use `vault.withdraw` with the wrong decimal (same as this case) in function `_rebalanceNegativePnlLite`:\n```solidity=\n//function _rebalanceNegativePnlLite, contract PerpDepository\n...\n\n(uint256 baseAmount, uint256 quoteAmount) = _placePerpOrder(\n    normalizedAmount,\n    isShort,\n    amountIsInput,\n    sqrtPriceLimitX96\n);\nvault.withdraw(assetToken, baseAmount);\n\n...\n```\n## Impact\nBecause of calling `vault.deposit` and `vault.withdraw` with the wrong decimal of the param amount, the protocol can lose a lot of funds. And some functionalities of the protocol can be broken cause it can revert by not enough allowance when calling these functions.\n## Code Snippet\nhttps://github.com/sherlock-audit/2023-01-uxd/blob/main/contracts/integrations/perp/PerpDepository.sol#L498\nhttps://github.com/sherlock-audit/2023-01-uxd/blob/main/contracts/integrations/perp/PerpDepository.sol#L524\nhttps://github.com/sherlock-audit/2023-01-uxd/blob/main/contracts/integrations/perp/PerpDepository.sol#L638\n## Tool used\n\nManual Review\n\n## Recommendation\nShould convert the param `amount` from token's decimal to decimal 18 before `vault.deposit` and `vault.withdraw`.\n\n## Discussion\n\n**WarTech9**\n\n~~`amount` is always in the unit of the token being deposited so no normalization required.~~\n\n**hrishibhat**\n\n@WarTech9 just confirming that your comment is applicable to all the duplicates  tagged here. Right?\n\n**WarTech9**\n\nAfter further review this issue is valid. `quoteAmount` should be converted to `quoteDecimals` before `vault.deposit()` in `_rebalanceNegativePnlWithSwap()`\n\n**WarTech9**\n\nIssue exists in `_rebalanceNegativePnlWithSwap()` before `vault.deposit()`. Need to convert from 18 decimals to 6 for USDC.\nIssue does not exist in `_rebalanceNegativePnlLite` where amount returned by `_placePerpOrder()` is already in 18 decimals. So no conversion required before `vault.withdraw()`.",
+    "contest_id": "33",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/33",
+    "contest_prize_txt": "50000 USDC",
+    "finders_count": 7,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 4,
+    "github_link": "https://github.com/sherlock-audit/2023-01-uxd-judging/issues/402",
+    "id": "6262",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "duc"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "HollaDieWaldfee"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Bahurum"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "yixxas"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "berndartmueller"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "peanuts"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "rvierdiiev"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Decimals"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "58",
+    "protocol_name": "UXD Protocol",
+    "protocols_protocol": {
+      "name": "UXD Protocol",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Derivatives"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield Aggregator"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "m-4-deposit-and-withdraw-to-the-vault-with-the-wrong-decimals-of-amount-in-contract-perpdepository-sherlock-uxd-uxd-protocol-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "UXD",
+    "summary": "\nThis bug report is about the function `vault.deposit` and `vault.withdraw` of vault in contract `PerpDepository` which need to be passed with the amount in raw decimal of tokens (which is different from 18 in case using USDC, WBTC, ... as base and quote tokens). However, some calls miss the conversion of decimals from 18 to token's decimal, and pass wrong decimals into them. This results in the protocol losing a lot of funds and some functionalities of the protocol being broken due to not enough allowance when calling these functions.\n\nThe issue has been found by berndartmueller, yixxas, HollaDieWaldfee, Bahurum, rvierdiiev, duc, and peanuts. It exists in `_rebalanceNegativePnlWithSwap()` before `vault.deposit()` and needs to be converted from 18 decimals to 6 for USDC. The issue does not exist in `_rebalanceNegativePnlLite` where amount returned by `_placePerpOrder()` is already in 18 decimals. So no conversion required before `vault.withdraw()`.\n\nThe code snippets for the issue can be found at https://github.com/sherlock-audit/2023-01-uxd/blob/main/contracts/integrations/perp/PerpDepository.sol#L498, https://github.com/sherlock-audit/2023-01-uxd/blob/main/contracts/integrations/perp/PerpDepository.sol#L524, and https://github.com/sherlock-audit/2023-01-uxd/blob/main/contracts/integrations/perp/PerpDepository.sol#L638. The tool used to identify the issue is Manual Review.\n\nThe recommendation to fix the issue is to convert the param `amount` from token's decimal to decimal 18 before `vault.deposit` and `vault.withdraw`.",
+    "title": "M-4: Deposit and withdraw to the vault with the wrong decimals of amount in contract `PerpDepository`"
+  }
+}

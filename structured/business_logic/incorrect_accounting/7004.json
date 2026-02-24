@@ -1,0 +1,62 @@
+{
+  "entry_id": "business_logic/incorrect_accounting#7004",
+  "category": "business_logic",
+  "subcategory": "incorrect_accounting",
+  "vulnerability_pattern": "Coverage reserves can be consumed to satisfy an accounting invariant (minimum growth/maximum decrease constraint) rather than only to offset genuine loss events, causing incorrect reserve usage and misstated performance.",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Coverage fund ETH may be pulled during non-slashing periods to meet a mandatory growth bound, reducing reserves available for actual slashing reimbursement timing and distorting accounting of fees vs. subsidy (reserve drawdown).",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "setConsensusLayerData",
+    "steps": [
+      "System updates consensus-layer totals via the accounting update entrypoint while execution-layer fees are low or insufficient.",
+      "The max-increase/max-difference check treats the bound as a required growth target and computes a shortfall versus the new validator total balance.",
+      "The contract pulls ETH from the coverage reserve to fill the shortfall, even though no slashing loss occurred, thereby subsidizing share-price stability with reserves."
+    ],
+    "code_snippet": "if (((_maxIncrease + previousValidatorTotalBalance) - executionLayerFees) > _validatorTotalBalance) {\n    coverageFunds = _pullCoverageFunds(\n        ((_maxIncrease + previousValidatorTotalBalance) - executionLayerFees) - _validatorTotalBalance\n    );\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Caller must be authorized to invoke the accounting update that can trigger reserve pulling (i.e., can call the consensus-layer data update path).",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "STATE",
+      "condition": "Coverage reserve contract must hold sufficient ETH balance and be pullable by the core system (pull function succeeds for the computed amount).",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Execution-layer fees and/or other revenue are low enough that the bound calculation produces a positive shortfall, making the conditional true.",
+      "required": false,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "Update occurs during a period without an actual slashing-induced loss (or before reimbursement is received), so reserve usage is not aligned with intended emergency purpose.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The reserve is intended to cover unexpected losses (e.g., slashing) and be drawn down only to offset those losses and stabilize share price during recovery.",
+    "The implemented condition compares post-state totals against a computed bound using `_maxIncrease` and `executionLayerFees`, effectively enforcing a minimum outcome rather than only capping changes.",
+    "When fees are insufficient, the logic computes a deficit and pulls from the reserve to satisfy the bound, even if no loss event occurred, creating incorrect accounting (fees vs. subsidy) and depleting reserves.",
+    "A safer trigger is to pull reserves only when there is a net decrease beyond fees (i.e., evidence of loss), aligning reserve usage with purpose and reducing unintended depletion; the recommendation gates pulling on `previousValidatorTotalBalance > _validatorTotalBalance + executionLayerFees`."
+  ],
+  "metadata": {
+    "solodit_id": "7004",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/LiquidCollective2-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T18:24:10.088807+00:00",
+    "title": "Coverage funds might be pulled not only for the purpose of covering slashing losses",
+    "impact": "MEDIUM"
+  }
+}

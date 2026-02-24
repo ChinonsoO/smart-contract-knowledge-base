@@ -1,0 +1,57 @@
+{
+  "entry_id": "business_logic/incorrect_accounting#6211",
+  "category": "business_logic",
+  "subcategory": "incorrect_accounting",
+  "vulnerability_pattern": "Fee accounting charged from contract balance instead of caller due to using transfer rather than transferFrom",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Denial of service when a swap fee is set (revert due to insufficient underlying in the contract), and potential unintended transfer of any underlying tokens accidentally held by the contract to the fee recipient",
+    "date": "",
+    "severity": "MEDIUM",
+    "entry_function": "buyAndReduceDebt",
+    "steps": [
+      "Caller invokes buyAndReduceDebt with swapFeeBips > 0 and swapFeeTo set",
+      "Function computes fee and attempts to pay it using underlying.transfer(swapFeeTo, feeAmount) from the contract balance",
+      "Because the contract is not designed to hold underlying tokens, the transfer fails/reverts (or, if the contract holds underlying accidentally, it transfers those tokens out to swapFeeTo)",
+      "Debt reduction/burn path cannot proceed as intended when the fee payment reverts, breaking expected accounting (fee should be borne by caller)"
+    ],
+    "code_snippet": "if (hasFee) {\n    underlying.transfer(params.swapFeeTo, amountIn * params.swapFeeBips / BIPS_ONE);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "swapFeeBips is set to a non-zero value (hasFee == true)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Payer contract holds insufficient underlying balance to cover feeAmount, causing underlying.transfer to revert",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "STATE",
+      "condition": "If the contract holds underlying tokens (e.g., mistakenly sent), those tokens can be transferred out to swapFeeTo when fee is applied",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The swap fee is described as a fee collected from the caller, implying the caller should be debited for it.",
+    "The implementation uses underlying.transfer(...) which moves tokens from the contract\u2019s own balance, not from msg.sender.",
+    "Because the contract is not intended to custody underlying, attempting to pay a fee from its balance commonly results in a revert when any non-zero fee is configured.",
+    "If the contract ever has an underlying balance (e.g., accidental transfers), the same logic can drain that balance to the fee recipient, making fee payment depend on and consume contract-held funds."
+  ],
+  "metadata": {
+    "solodit_id": "6211",
+    "source_link": "https://code4rena.com/reports/2022-12-backed",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T18:21:36.490829+00:00",
+    "title": "[M-06] PaprController pays swap fee in buyAndReduceDebt, not user",
+    "impact": "MEDIUM"
+  }
+}

@@ -1,0 +1,99 @@
+{
+  "assignment": {
+    "category": "reentrancy",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "reentrancy.cross_function_reentrancy"
+    ],
+    "subcategory": "cross_function_reentrancy"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2023-02-hats-judging/issues/124 \n\n## Found by \ncducrest-brainbot, unforgiven\n\n## Summary\nto prevent reentrancy during the safe's `execTransaction()` function call code use `_guardEntries` and increase it in the `checkTransaction()` and decrease it in the `checkAfterExecution()`. but the logic is wrong and code won't underflow in the `checkAfterExecution()` if attacker perform reentrancy during the `execTransaction()`\n\n## Vulnerability Detail\nThis is some part of the `checkTransaction()` and `checkAfterExecution()` code:\n```solidity\n    function checkTransaction(\n        address to,\n        uint256 value,\n        bytes calldata data,\n        Enum.Operation operation,\n        uint256 safeTxGas,\n        uint256 baseGas,\n        uint256 gasPrice,\n        address gasToken,\n        address payable refundReceiver,\n        bytes memory signatures,\n        address // msgSender\n    ) external override {\n        if (msg.sender != address(safe)) revert NotCalledFromSafe();\n\n        uint256 safeOwnerCount = safe.getOwners().length;\n        // uint256 validSignerCount = _countValidSigners(safe.getOwners());\n\n        // ensure that safe threshold is correct\n        reconcileSignerCount();\n\n        if (safeOwnerCount < minThreshold) {\n            revert BelowMinThreshold(minThreshold, safeOwnerCount);\n        }\n\n        // get the tx hash; view function\n        bytes32 txHash = safe.getTransactionHash(\n            // Transaction info\n            to,\n            value,\n            data,\n            operation,\n            safeTxGas,\n            // Payment info\n            baseGas,\n            gasPrice,\n            gasToken,\n            refundReceiver,\n            // Signature info\n            // We subtract 1 since nonce was just incremented in the parent function call\n            safe.nonce() - 1 // view function\n        );\n\n        uint256 validSigCount = countValidSignatures(txHash, signatures, signatures.length / 65);\n\n        unchecked {\n            ++_guardEntries;\n        }\n    }\n\n    /// @notice Post-flight check to prevent `safe` signers from removing this contract guard, changing any modules, or changing the threshold\n    /// @dev Modified from https://github.com/gnosis/zodiac-guard-mod/blob/988ebc7b71e352f121a0be5f6ae37e79e47a4541/contracts/ModGuard.sol#L86\n    function checkAfterExecution(bytes32, bool) external override {\n        if (msg.sender != address(safe)) revert NotCalledFromSafe();\n\n        // leave checked to catch underflows triggered by re-erntry attempts\n        --_guardEntries;\n    }\n```\nas you can see code increase the value of the `_guardEntries` in the `checkTransaction()` which is called before the transaction execution and decrease its value in the `checkAfterExecution` which is called after transaction execution. this won't protect against reentrancy during the safe's `execTransaction()` call. attacker can perform this actions:\n1. Transaction1 which has valid number of signers and set the value of the guard to 0x0. and call `safe.execTransaction(Transaction2)`.\n2.  Transaction2 which reset the value of the guard to the HSG address.\n3. now by calling `Tsafe.execTransaction(Transaction1)` code would first call `checkTransaction()` and would see the number of the signers is correct and then increase the value of the `_guardEntiries` to 1 and then code in safe would execute the Transaction1 which would set the guard to 0x0 and execute the Transaction2 in safe.\n4. because guard is 0x0 code would execute the Transaction2 and then during that code would re-set the value of the guard to the HSG address.\n5. now `checkAfterExecution()` would get exeucted and would see that guard value is correct and would decrease the `_guardEntiries`\n\nthe attack is possible by changing the value of the `threshhold` in the safe. because code would perform two increase and one decrease during the reentrancy so the underflow won't happen.\n\n\n## Impact\nit's possible to set guard or threshold during the execTransaction() and execute another malicious transaction which resets guard and threshold\n\n## Code Snippet\nhttps://github.com/Hats-Protocol/hats-zodiac/blob/9455cc0957762f5dbbd8e62063d970199109b977/src/HatsSignerGateBase.sol#L507-L540\n\nhttps://github.com/Hats-Protocol/hats-zodiac/blob/9455cc0957762f5dbbd8e62063d970199109b977/src/HatsSignerGateBase.sol#L500-L503\n\nhttps://github.com/safe-global/safe-contracts/blob/cb22537c89ea4187f4ad141ab2e1abf15b27416b/contracts/Safe.sol#L172-L174\n\n\n## Tool used\nManual Review\n\n## Recommendation\nset the value of the guard to 1 and decrease in the `checkTransaction()` and increase in the `checkAfterExecution()`.",
+    "contest_id": "48",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/48",
+    "contest_prize_txt": "25000 USDC",
+    "finders_count": 2,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 4,
+    "github_link": "https://github.com/sherlock-audit/2023-02-hats-judging/issues/124",
+    "id": "6721",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "unforgiven"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "cducrest-brainbot"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Reentrancy"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "22",
+    "protocol_name": "Hats",
+    "protocols_protocol": {
+      "name": "Hats",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Staking Pool"
+          },
+          "score": 1
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Bridge"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Launchpad"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-1-attacker-can-perform-malicious-transactions-in-the-safe-because-reentrancy-is-not-implemented-correctly-in-the-checktransaction-and-checkafterexecution-function-in-hsg-sherlock-hats-hats-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Hats",
+    "summary": "\nThis bug report is about a vulnerability in the HSG (Hats Signer Gate) contract that allows malicious transactions to be performed in the safe. The vulnerability lies in the code logic of the checkTransaction() and checkAfterExecution() functions, which are responsible for preventing reentrancy during the safe's execTransaction() function call. When the attacker performs reentrancy during the execTransaction(), the code won't underflow in the checkAfterExecution(), thus allowing the attacker to set the guard or threshold during the execTransaction() and execute another malicious transaction which resets guard and threshold.\n\nManual review was used to identify this vulnerability. The recommended solution is to set the value of the guard to 1 and decrease it in the checkTransaction() and increase it in the checkAfterExecution(). This will prevent the attacker from changing the value of the guard or threshold during the execTransaction().",
+    "title": "M-1: attacker can perform malicious transactions in the safe because reentrancy is not implemented correctly in the checkTransaction() and checkAfterExecution() function in HSG"
+  }
+}

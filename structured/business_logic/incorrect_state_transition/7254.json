@@ -1,0 +1,65 @@
+{
+  "entry_id": "business_logic/incorrect_state_transition#7254",
+  "category": "business_logic",
+  "subcategory": "incorrect_state_transition",
+  "vulnerability_pattern": "Incorrect state transition where identifier reuse (ring-buffer modulo indexing) allows a previously authorized party to retain control over a future logical asset instance, because approvals/ownership checks do not distinguish minted vs unminted/burned states for IDs that collide under modulo mapping.",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Attacker steals victim's newly minted order NFT (via pre-set approval on a future colliding tokenId) and cancels the order to withdraw/claim the victim's deposited tokens.",
+    "date": "unknown",
+    "severity": "HIGH",
+    "entry_function": "OrderNFT.approve (pre-approval of a future tokenId) followed by OrderNFT.transferFrom and OrderBook.cancel",
+    "steps": [
+      "Attacker creates an order and receives an OrderNFT with an orderIndex that maps to a ring-buffer slot via modulo (_MAX_ORDER).",
+      "Attacker crafts a different tokenId representing orderIndex + k * _MAX_ORDER (a future colliding index) and sets approval for that future tokenId to an attacker-controlled address.",
+      "Attacker cancels/burns the current order NFT, but the approval for the future colliding tokenId is not cleared because it is keyed by tokenId and mint does not reset it.",
+      "After enough orders are placed to wrap the ring buffer, a victim mints the future colliding tokenId and becomes its owner, but the attacker-controlled approval is still active.",
+      "Attacker uses the stale approval to transfer the victim's NFT and then cancels the victim's order to claim the underlying tokens."
+    ],
+    "code_snippet": "function _getOrder(OrderKey calldata orderKey) internal view returns (Order storage) {\n    return _getQueue(orderKey.isBid, orderKey.priceIndex).orders[orderKey.orderIndex & _MAX_ORDER_M];\n}\n\n// Exploit core:\n// 1) approve(attacker2, futureTokenId)\n// 2) victim later mints futureTokenId after index wrap\n// 3) attacker2 transferFrom(victim, attacker, futureTokenId)\n// 4) attacker cancels to withdraw victimOrderSize"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Order identifiers are effectively reused due to ring-buffer modulo indexing (orderIndex & (_MAX_ORDER-1)), so multiple logical orders share the same queue slot across time.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The system allows setting approvals for tokenIds that are not currently minted, and those approvals are not cleared upon a later mint of that tokenId (or equivalent validity gating is missing).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker can call NFT approval/transfer mechanisms and can cancel an order when holding the corresponding NFT (or otherwise being recognized as the order owner).",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "Sufficient time/transactions occur to wrap the ring buffer so that a future orderIndex collides with a previously targeted tokenId (orderIndex + k * _MAX_ORDER).",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Order ownership/lookup derives from a modulo-mapped index into a ring buffer, so distinct chronological orderIndex values can reference the same storage slot and thus the same perceived 'order' position over time.",
+    "NFT tokenIds can be crafted for future indices that will later collide under modulo; if approvals are stored by tokenId and not cleared on mint, pre-approvals can persist across the mint boundary.",
+    "When the ring buffer wraps, a victim's newly minted tokenId can match one that the attacker previously approved to themselves, enabling unauthorized transfer despite the victim being the current owner.",
+    "After stealing the NFT, the attacker can invoke order cancellation/withdrawal paths tied to NFT ownership, causing an incorrect state transition from 'victim owns active order' to 'attacker withdraws victim funds'."
+  ],
+  "metadata": {
+    "solodit_id": "7254",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Clober-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Don't update state",
+      "Ownership"
+    ],
+    "ingested_at": "2026-02-18T18:34:29.283189+00:00",
+    "title": "OrderNFT theft due to controlling future and past tokens of same order index",
+    "impact": "HIGH"
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "entry_id": "business_logic/missing_logic#6641",
+  "category": "business_logic",
+  "subcategory": "missing_logic",
+  "vulnerability_pattern": "Interest accrual only applied to the active asset in a multi-asset position, leaving other liabilities stale and causing risk/liquidation checks to run on under-accrued debt",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Positions can bypass liquidation gating due to understated total debt, allowing further operations that worsen solvency and increase bad-debt/liquidation exposure for the system",
+    "date": "2023-02",
+    "severity": "HIGH",
+    "entry_function": "execute",
+    "steps": [
+      "Open a position with multiple debt tokens so the position's liquidation check depends on the aggregate debt across tokens.",
+      "Call an action (e.g., borrow/repay/lend/withdrawLend) that triggers interest accrual via `poke(token)` only for the token directly involved in the action, leaving other debt tokens unaccrued.",
+      "Let time pass so that unpoked debt tokens would have accrued additional interest, but their `totalDebt` remains stale in storage.",
+      "Invoke `execute`, which checks `isLiquidatable` using a loop over all position debt tokens but relies on stale `bank.totalDebt` for the unpoked tokens, causing the position to be treated as not liquidatable and the operation to proceed when it should revert."
+    ],
+    "code_snippet": "In `execute`, liquidation is checked using position debt computed over all debt tokens, but interest accrual is only triggered for the action token:\n- Liquidation check in execute: https://github.com/sherlock-audit/2023-02-blueberry/blob/main/contracts/BlueBerryBank.sol#L607\n- Action pokes only one token (borrow example): https://github.com/sherlock-audit/2023-02-blueberry/blob/main/contracts/BlueBerryBank.sol#L709-L715\n- Position debt uses `bank.totalDebt` while looping all tokens: https://github.com/sherlock-audit/2023-02-blueberry/blob/main/contracts/BlueBerryBank.sol#L451-L475"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The position must have multiple outstanding debt tokens such that liquidation/risk depends on aggregated debt across tokens.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Sufficient time must pass for interest to accrue on at least one non-active debt token without being poked/accrued before the liquidation check.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Caller must be able to invoke `execute` with an action that only accrues interest for a single token (e.g., borrow/repay/lend/withdrawLend) on their position.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Liquidation gating occurs at the end of the main execution flow and should revert if a position is liquidatable.",
+    "The liquidation decision uses a risk computation that depends on the position's total debt across all debt tokens.",
+    "Debt per token is derived from stored totals (e.g., `totalDebt`) that require an explicit accrual trigger to reflect time-based interest growth.",
+    "Only the token involved in the immediate action is accrued via a single `poke(token)`, so other debt tokens remain stale and understated.",
+    "Understated aggregate debt can push the computed risk below the liquidation threshold, letting actions proceed while the position is effectively liquidatable."
+  ],
+  "metadata": {
+    "solodit_id": "6641",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Deposit/Reward tokens",
+      "Missing-Logic"
+    ],
+    "ingested_at": "2026-02-18T18:37:24.051273+00:00",
+    "title": "H-4: Fail to accrue interests on multiple token positions",
+    "impact": "HIGH"
+  }
+}

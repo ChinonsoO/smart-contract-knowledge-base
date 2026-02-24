@@ -1,0 +1,58 @@
+{
+  "entry_id": "price_manipulation/oracle_stale_price#6970",
+  "category": "price_manipulation",
+  "subcategory": "oracle_stale_price",
+  "vulnerability_pattern": "oracle_staleness_threshold_mismatch",
+  "exploit_instance": {
+    "protocol": "LOOKSRARE",
+    "loss": "Missed exchange opportunities and transaction reverts due to false positive stale price detection",
+    "date": "N/A",
+    "severity": "MEDIUM",
+    "entry_function": "priceRecencyValidation",
+    "steps": [
+      "Chainlink oracle updates floor price with 24-hour heartbeat frequency",
+      "User submits exchange transaction after 1 hour but before next oracle update",
+      "Contract checks if price timestamp is within 3600 second maxLatency window",
+      "Validation fails because elapsed time exceeds maxLatency but is within oracle heartbeat",
+      "Transaction reverts with PriceNotRecentEnough error preventing valid trade execution"
+    ],
+    "code_snippet": "require(block.timestamp - updatedAt <= maxLatency, \"PriceNotRecentEnough\"); // maxLatency=3600, oracleHeartbeat=86400"
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "Transaction occurs after maxLatency (3600s) but before next oracle heartbeat (86400s)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Oracle lastUpdateTimestamp indicates staleness relative to contract threshold but not relative to oracle design",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Both trading parties are willing to execute exchange at the current oracle price",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The strategy contract enforces a maximum price staleness limit (maxLatency) of 3600 seconds",
+    "The referenced Chainlink price feeds operate on a 24-hour (86400 second) update heartbeat",
+    "This configuration mismatch causes prices to be rejected as stale during 23 of 24 hours despite being valid by oracle standards",
+    "The resulting frequent reverts cause denial of service for legitimate exchange operations between willing parties"
+  ],
+  "metadata": {
+    "solodit_id": "6970",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/LooksRare-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Stale Price"
+    ],
+    "ingested_at": "2026-02-19T02:07:45.550683+00:00",
+    "title": "StrategyFloorFromChainlink will often revert due to stale prices",
+    "impact": "MEDIUM"
+  }
+}

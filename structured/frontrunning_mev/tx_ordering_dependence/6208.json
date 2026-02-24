@@ -1,0 +1,64 @@
+{
+  "entry_id": "frontrunning_mev/tx_ordering_dependence#6208",
+  "category": "frontrunning_mev",
+  "subcategory": "tx_ordering_dependence",
+  "vulnerability_pattern": "Front-running exact debt repayment with minimal partial payment causing arithmetic underflow",
+  "exploit_instance": {
+    "protocol": "Backed Protocol",
+    "loss": "Denial of service / Griefing (users blocked from repaying debt)",
+    "date": "N/A",
+    "severity": "MEDIUM",
+    "entry_function": "reduceDebt",
+    "steps": [
+      "User submits transaction to repay exact full debt amount calculated from current on-chain state",
+      "Attacker observes transaction in mempool and front-runs with minimal repayment (1 wei) on behalf of the user",
+      "User's debt balance is reduced by the minimal amount, making the original repayment amount exceed the new balance",
+      "User's transaction executes, subtracting the stale full amount from the reduced balance, triggering an underflow revert"
+    ],
+    "code_snippet": "_vaultInfo[account][asset].debt = uint200(_vaultInfo[account][asset].debt - amount);"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Any address can invoke debt repayment on behalf of any account (permissive payer)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "User's repayment amount equals their current exact debt balance (full repayment)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Cost of minimal repayment (1 wei) is negligible compared to attack impact",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attacker can observe and front-run victim's transaction in the mempool",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The protocol permits permissionless repayment of debt on behalf of arbitrary accounts, allowing third parties to modify a user's debt balance",
+    "Debt reduction uses strict arithmetic subtraction without validating that the requested amount does not exceed the current balance",
+    "When a user calculates an exact repayment amount based on pre-transaction state, that value becomes stale if any intermediate repayment occurs",
+    "An attacker can front-run the user's transaction with a minimal repayment, reducing the balance below the user's intended repayment amount",
+    "The subsequent execution of the user's transaction attempts to subtract the original (now excessive) amount from the reduced balance, causing an underflow revert and griefing the user"
+  ],
+  "metadata": {
+    "solodit_id": "6208",
+    "source_link": "https://code4rena.com/reports/2022-12-backed",
+    "quality_score": 5,
+    "tags": [
+      "Front-Running"
+    ],
+    "ingested_at": "2026-02-19T00:34:02.161225+00:00",
+    "title": "[M-03] Grieving attack by failing user\u2019s transactions",
+    "impact": "MEDIUM"
+  }
+}

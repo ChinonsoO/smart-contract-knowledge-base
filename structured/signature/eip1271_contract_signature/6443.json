@@ -1,0 +1,59 @@
+{
+  "entry_id": "signature/eip1271_contract_signature#6443",
+  "category": "signature",
+  "subcategory": "eip1271_contract_signature",
+  "vulnerability_pattern": "Missing authorization check in EIP-1271 signature validation allowing arbitrary contract addresses to act as valid signers",
+  "exploit_instance": {
+    "protocol": "Biconomy",
+    "loss": "Theft of all funds and proxy destruction, or implementation takeover locking out legitimate owners",
+    "date": "2023-01",
+    "severity": "HIGH",
+    "entry_function": "execTransaction",
+    "steps": [
+      "Attacker deploys a malicious contract that always returns EIP1271_MAGIC_VALUE from isValidSignature regardless of input",
+      "Attacker crafts a signature with v=0 (EIP-1271 indicator) and embeds the malicious contract address as the signer in the r field",
+      "Attacker calls execTransaction with arbitrary transaction data targeting the smart wallet",
+      "The checkSignatures function extracts the signer address from the signature and validates the EIP-1271 signature without verifying the signer is the wallet owner",
+      "The transaction executes successfully, allowing delegatecall to selfdestruct or upgradeImplementation to malicious code"
+    ],
+    "code_snippet": "if(v == 0) {\n    _signer = address(uint160(uint256(r)));\n    require(uint256(s) >= uint256(1) * 65, \"BSA021\");\n    require(uint256(s) + 32 <= signatures.length, \"BSA022\");\n    assembly {\n        contractSignatureLen := mload(add(add(signatures, s), 0x20))\n    }\n    require(uint256(s) + 32 + contractSignatureLen <= signatures.length, \"BSA023\");\n    require(ISignatureValidator(_signer).isValidSignature(data, contractSignature) == EIP1271_MAGIC_VALUE, \"BSA024\");\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must be able to call the transaction execution entry point (e.g., execTransaction)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Smart wallet must implement EIP-1271 support with v=0 signature type",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Smart wallet holds funds or has upgradeable implementation for maximum impact",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "EIP-1271 allows smart contracts to validate signatures by implementing isValidSignature that returns a specific magic value",
+    "The vulnerable code uses v=0 to trigger EIP-1271 validation and extracts the signer contract address directly from user-provided signature bytes",
+    "The implementation fails to verify that the extracted signer address matches the authorized owner or a whitelisted validator",
+    "An attacker can specify any contract address as the signer, including one that unconditionally returns the EIP-1271 magic value",
+    "This bypasses the entire authentication mechanism, granting arbitrary transaction execution privileges to the attacker"
+  ],
+  "metadata": {
+    "solodit_id": "6443",
+    "source_link": "https://code4rena.com/reports/2023-01-biconomy",
+    "quality_score": 5,
+    "tags": [
+      "EIP-1271"
+    ],
+    "ingested_at": "2026-02-19T03:08:54.850665+00:00",
+    "title": "[H-04] Arbitrary transactions possible due to insufficient signature validation",
+    "impact": "HIGH"
+  }
+}

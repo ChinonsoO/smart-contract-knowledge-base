@@ -1,0 +1,62 @@
+{
+  "entry_id": "dos/griefing#8854",
+  "category": "dos",
+  "subcategory": "griefing",
+  "vulnerability_pattern": "Unbounded iteration over user-owned token arrays causing gas exhaustion",
+  "exploit_instance": {
+    "protocol": "RabbitHole",
+    "loss": "Transaction fees (gas griefing), potential permanent lock of unclaimed rewards requiring token burn",
+    "date": "2023-01",
+    "severity": "MEDIUM",
+    "entry_function": "claim",
+    "steps": [
+      "Attacker accumulates a large number of quest receipt tokens (or victim accumulates them over time)",
+      "Attacker transfers tokens to victim to inflate their token balance (griefing vector)",
+      "Victim invokes claim function which calls getOwnedTokenIdsOfQuest to retrieve all owned tokens",
+      "Function iterates through entire token balance to filter quest-specific tokens",
+      "Gas cost of unbounded loop exceeds block gas limit causing transaction revert",
+      "Victim loses transaction fees and is unable to claim rewards without burning tokens"
+    ],
+    "code_snippet": "uint balance = balanceOf(claimingAddress_);\nfor (uint i = 0; i < balance; i++) {\n    uint tokenId = tokenOfOwnerByIndex(claimingAddress_, i);\n    if (keccak256(bytes(questIdForTokenId[tokenId])) == keccak256(bytes(questId_))) {\n        tokenIdsForQuest[j] = tokenId;\n        j++;\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Victim must own a large number of ERC721 tokens such that iteration cost exceeds gas limits",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must be able to transfer tokens to victim address (for griefing variant)",
+      "required": false,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Gas cost of iterating through the token array must exceed the block gas limit or transaction gas limit",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The claim function retrieves all token IDs owned by the caller using getOwnedTokenIdsOfQuest",
+    "This retrieval process iterates over the entire ERC721 balance of the user to filter tokens by quest ID",
+    "The gas consumption scales linearly with the number of tokens owned by the user (O(n) complexity)",
+    "A griefer can send already-claimed tokens to the victim to artificially inflate the iteration count",
+    "Legitimate users who accumulate many tokens over time will naturally encounter the same gas limit",
+    "When the cumulative gas cost of the loop exceeds available gas, the transaction reverts causing loss of fees and denial of service"
+  ],
+  "metadata": {
+    "solodit_id": "8854",
+    "source_link": "https://code4rena.com/reports/2023-01-rabbithole",
+    "quality_score": 5,
+    "tags": [
+      "DOS",
+      "Denial-Of-Service"
+    ],
+    "ingested_at": "2026-02-18T23:46:42.051291+00:00",
+    "title": "[M-03] DOS risk if enough tokens are minted in Quest.claim can lead, at least, to transaction fee lost",
+    "impact": "MEDIUM"
+  }
+}

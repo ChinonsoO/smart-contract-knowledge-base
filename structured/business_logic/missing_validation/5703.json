@@ -1,0 +1,56 @@
+{
+  "entry_id": "business_logic/missing_validation#5703",
+  "category": "business_logic",
+  "subcategory": "missing_validation",
+  "vulnerability_pattern": "Caching external oracle bounds or configuration at initialization without re-validating on each use, causing stale validation checks when the upstream oracle implementation is upgraded or rotated",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Denial of service / functional breakage: priceLiquidity() may revert or return invalid results after the oracle proxy updates its underlying aggregator with different min/max bounds",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "priceLiquidity()",
+    "steps": [
+      "A contract reads oracle aggregator limits (minAnswer/maxAnswer) once during construction and stores them as immutable validation bounds.",
+      "The oracle proxy later updates/rotates its underlying aggregator (owner confirms a new aggregator), changing the true minAnswer/maxAnswer bounds.",
+      "Subsequent calls to the business-logic function that fetches latestRoundData() continue validating against the stale stored bounds, causing bound-check reverts (or incorrect acceptance/rejection) and making the function unusable."
+    ],
+    "code_snippet": "In constructor: `aggregator = priceFeed.aggregator(); tokenMinPrice = aggregator.minAnswer(); tokenMaxPrice = aggregator.maxAnswer();` then later: `oraclePrice = getOraclePrice(priceFeed, tokenMaxPrice, tokenMinPrice);` with `require(signedPrice < _maxPrice)` / `require(signedPrice > _minPrice)`. Meanwhile, the oracle proxy can change `aggregator()` via `confirmAggregator()` -> `setAggregator()`."
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Oracle proxy/price feed owner (or governance) must be able to update the underlying aggregator address (e.g., via confirmAggregator/setAggregator)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The stored minAnswer/maxAnswer bounds are only set at deployment/constructor and are not refreshed before calling getOraclePrice",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The new aggregator's minAnswer/maxAnswer differ such that a legitimate signedPrice can violate the stale bounds, triggering the bound-check require statements",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The function enforces business-logic validation using oracle bounds (min/max) passed into getOraclePrice().",
+    "Those bounds are derived from the current underlying aggregator during construction and then remain fixed in contract storage.",
+    "The oracle is a proxy whose `aggregator()` can be changed by an authorized party, so the original bounds may no longer match the active aggregator's bounds after an update.",
+    "When the active aggregator changes, continuing to validate using cached bounds can cause priceLiquidity() to revert (DoS) or behave incorrectly, so bounds must be re-fetched/validated against the current aggregator each call."
+  ],
+  "metadata": {
+    "solodit_id": "5703",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Change Validation"
+    ],
+    "ingested_at": "2026-02-18T18:43:07.500485+00:00",
+    "title": "M-11: priceLiquidity() may not work if PriceFeed.aggregator() is updated",
+    "impact": "MEDIUM"
+  }
+}

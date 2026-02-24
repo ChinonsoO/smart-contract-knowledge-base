@@ -1,0 +1,64 @@
+{
+  "entry_id": "cross_chain/incomplete_bridge_validation#7053",
+  "category": "cross_chain",
+  "subcategory": "incomplete_bridge_validation",
+  "vulnerability_pattern": "Bridge destination validation uses the wrong chain-id namespace (EVM chainid vs bridge-specific chain id), causing incorrect same-chain checks and misrouting; recipient/address encoding assumes EVM format, so transfers to non-EVM destinations can become unrecoverable.",
+  "exploit_instance": {
+    "protocol": "LiFi (Wormhole integration, Spearbit audit)",
+    "loss": "User funds can be bridged to an unintended chain or to an incompatible (non-EVM) destination format, potentially becoming unrecoverable/locked.",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "_startBridge",
+    "steps": [
+      "An attacker or careless user directly calls the bridging contract (bypassing any UI/API validation) and supplies a destination chain id value that is valid in the bridge's chain-id namespace but mismatched with EVM `block.chainid` semantics.",
+      "The contract performs an incorrect same-network check (`block.chainid == toChainId`) and fails to prevent an unintended route (or incorrectly permits a route that should be blocked).",
+      "The recipient is encoded as an EVM address (`bytes32(uint256(uint160(recipient)))`), which is incompatible for non-EVM destination chains; the bridge forwards the message/transfer using this malformed recipient representation.",
+      "Assets arrive on the wrong chain or cannot be claimed by the intended recipient on the destination, resulting in permanent loss or funds stuck in the bridging flow."
+    ],
+    "code_snippet": "function _startBridge(WormholeData memory _wormholeData) private {\n    if (block.chainid == _wormholeData.toChainId) revert CannotBridgeToSameNetwork();\n}\n\nbytes32(uint256(uint160(_wormholeData.recipient)))"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Caller can directly interact with the bridging contract without relying on off-chain UI/API chain-id and recipient validation.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Destination chain identifiers provided to the contract are expected to be bridge-specific chain IDs, but the contract compares them against EVM `block.chainid` without a translation/mapping.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Bridging to a non-EVM destination (or any destination requiring non-EVM address formats) is possible at the protocol level, but the contract encodes the recipient as an EVM address cast to bytes32.",
+      "required": false,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "A non-trivial amount is bridged such that misrouting or unclaimable delivery results in meaningful loss to the user.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Bridge protocols often use their own chain-id namespaces that do not match EVM `block.chainid` values, so direct equality checks can be semantically incorrect.",
+    "Using an incorrect chain-id comparison can cause the contract to mis-validate destination selection (e.g., fail to detect same-network bridging or misinterpret the target), enabling misrouting when inputs come from direct contract calls.",
+    "Encoding the recipient as an EVM `address` cast to `bytes32` implicitly assumes the destination supports EVM-style 20-byte addresses; non-EVM chains require different address representations, leading to unclaimable transfers.",
+    "Because bridge transfers are typically irreversible once executed, misrouting or malformed recipient encoding can make funds unrecoverable, matching the described loss scenario and medium severity."
+  ],
+  "metadata": {
+    "solodit_id": "7053",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/LIFI-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Chain ID",
+      "Wormhole"
+    ],
+    "ingested_at": "2026-02-18T18:56:54.840774+00:00",
+    "title": "Wormhole bridge chain IDs are different than EVM chain IDs",
+    "impact": "MEDIUM"
+  }
+}

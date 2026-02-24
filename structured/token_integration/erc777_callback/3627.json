@@ -1,0 +1,69 @@
+{
+  "entry_id": "token_integration/erc777_callback#3627",
+  "category": "token_integration",
+  "subcategory": "erc777_callback",
+  "vulnerability_pattern": "ERC777 Reentrancy via Callback before State Update",
+  "exploit_instance": {
+    "protocol": "Buffer Finance",
+    "loss": "Double refund / Token theft",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "resolveQueuedTrades",
+    "steps": [
+      "Attacker initializes a queued trade using an ERC777 token (e.g., SUSHI) as the payment asset",
+      "Keeper invokes resolveQueuedTrades() which internally calls _openQueuedTrade() to process the queue",
+      "During execution, if revisedFee < totalFee, the contract transfers the excess fee back to the attacker before updating the queued state flag",
+      "The ERC777 token's receiver hook triggers on the transfer, allowing the attacker to reenter the contract",
+      "Attacker calls cancelQueuedTrade() during the callback; since isQueued remains true, the cancellation succeeds and refunds the full totalFee",
+      "Execution returns to _openQueuedTrade() which sets isQueued = false, completing the trade opening",
+      "Attacker receives both the partial refund from the trade resolution and the full refund from the cancellation, extracting excess tokens from the contract"
+    ],
+    "code_snippet": "function _openQueuedTrade(uint256 queueId, uint256 price) internal {\n    ...\n    if (revisedFee < queuedTrade.totalFee) {\n        tokenX.transfer(\n            queuedTrade.user,\n            queuedTrade.totalFee - revisedFee\n        );\n    }\n    queuedTrade.isQueued = false;\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Token must implement ERC777 standard with receiver callback hooks",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Trade state must remain 'queued' during the external token transfer",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must have an active queued trade position eligible for cancellation",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Revised fee must be less than total fee to trigger a refund transfer",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Identify that _openQueuedTrade performs an external call to tokenX.transfer() before updating the queuedTrade.isQueued state variable",
+    "Recognize that ERC777 tokens execute a callback hook (tokensReceived) on the recipient during transfers",
+    "Deduce that the attacker can implement a malicious tokensReceived hook to reenter the BufferRouter contract",
+    "Observe that cancelQueuedTrade() checks if isQueued is true to authorize refunds; since the state update hasn't occurred, this check passes during reentrancy",
+    "Conclude that the attacker receives both the partial refund from the trade resolution and the full refund from the cancellation, resulting in stolen funds"
+  ],
+  "metadata": {
+    "solodit_id": "3627",
+    "source_link": "https://github.com/sherlock-audit/2022-11-buffer-judging/issues/130",
+    "quality_score": 5,
+    "tags": [
+      "CEI",
+      "ERC777",
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T03:31:31.586932+00:00",
+    "title": "M-1: resolveQueuedTrades() ERC777 re-enter to steal funds",
+    "impact": "MEDIUM"
+  }
+}

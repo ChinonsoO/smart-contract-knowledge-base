@@ -1,0 +1,58 @@
+{
+  "entry_id": "business_logic/state_update_ordering#6295",
+  "category": "business_logic",
+  "subcategory": "state_update_ordering",
+  "vulnerability_pattern": "State update ordering omission where a function mutates balances but skips a required terminal-state transition (e.g., insolvency/bankruptcy flagging), leaving accounting inconsistent with economic reality",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Future depositors receive fewer LPs than expected due to LP dilution from an unflagged bankrupt bucket (value transfer from new depositors to existing LP holders)",
+    "date": "2023-01",
+    "severity": "HIGH",
+    "entry_function": "moveQuoteToken()",
+    "steps": [
+      "Choose a source bucket where collateral is zero and LP supply is non-zero (bucketCollateral == 0 && lpsRemaining != 0).",
+      "Call moveQuoteToken() to move enough quote tokens out of the source bucket so its remaining quote becomes zero (unscaledRemaining == 0).",
+      "Because moveQuoteToken() omits the bankruptcy check, the bucket is not marked bankrupt and LP supply is not reset.",
+      "Later, a new user deposits into the bucket and receives fewer LP tokens than expected because the stale LP supply remains, effectively diluting the depositor."
+    ],
+    "code_snippet": "if (removeParams.bucketCollateral == 0 && unscaledRemaining == 0 && lpsRemaining != 0) {\n\temit BucketBankruptcy(params_.index, lpsRemaining);\n\tbucket.lps            = 0;\n\tbucket.bankruptcyTime = block.timestamp;\n} else {\n\tbucket.lps = lpsRemaining;\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Source bucket ends the move with bucketCollateral == 0, unscaledRemaining == 0, and lpsRemaining != 0 (i.e., should be considered bankrupt).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "moveQuoteToken() can remove all quote tokens from the source bucket (the moved amount equals the bucket's remaining quote).",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "There exists a later depositor who deposits after the unflagged bankrupt state and receives LP based on incorrect accounting, causing dilution.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The system has a defined terminal-state transition for buckets: when collateral is zero, quote is zero, but LP supply is non-zero, the bucket must be marked bankrupt and LP reset.",
+    "removeQuoteToken() performs this transition via an explicit conditional that emits an event, zeroes LP, and sets bankruptcyTime.",
+    "moveQuoteToken() has the same effect on the source bucket\u2019s quote balance as removeQuoteToken(), but omits the bankruptcy conditional, so state is left inconsistent.",
+    "Leaving a bankrupt bucket unflagged preserves stale LP supply, so subsequent deposits mint fewer LP than they should, transferring value from new depositors to existing LP holders."
+  ],
+  "metadata": {
+    "solodit_id": "6295",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 4,
+    "tags": [
+      "Don't update state",
+      "Validation"
+    ],
+    "ingested_at": "2026-02-18T18:50:06.446204+00:00",
+    "title": "H-9: `moveQuoteToken()` can cause bucket to go bankrupt but it is not reflected in the accounting",
+    "impact": "HIGH"
+  }
+}

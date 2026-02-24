@@ -1,0 +1,56 @@
+{
+  "entry_id": "arithmetic/division_before_multiplication#5717",
+  "category": "arithmetic",
+  "subcategory": "division_before_multiplication",
+  "vulnerability_pattern": "Fee undercharge due to integer division performed before multiplication or using a denominator that includes the fee, causing systematic rounding down and compounding shortfalls across iterative swap steps",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Liquidity providers and protocol collect less swap fees than intended (reported ~0.1% fee deficit single-bin; up to ~1.6% deficit observed in multi-bin paths; example estimate $79,160/week at ~$1.979B volume with 1% avg fee and 0.4% avg deficit)",
+    "date": "2022-10",
+    "severity": "MEDIUM",
+    "entry_function": "LBPair.swap / LBRouter.getSwapOut / SwapHelper.getAmounts",
+    "steps": [
+      "A user initiates a swap that routes through one or more liquidity bins.",
+      "The swap simulation/execution computes fees using a helper that derives feeAmount via a formula that divides by (precision + fee) or otherwise applies division too early, rounding down versus the intended (amountIn * fee / precision).",
+      "Because the rounded-down fee is applied per bin (and can influence bin overflow/deactivation branching), the realized fee collected is consistently below the configured fee parameters, with deficits compounding over multi-bin swaps."
+    ],
+    "code_snippet": "fees = fp.getFeeAmountDistribution(fp.getFeeAmount(_maxAmountInToBin));\n\nif (_maxAmountInToBin + fees.total <= amountIn) {\n    // ...\n}"
+  },
+  "constraints": [
+    {
+      "type": "ECONOMIC",
+      "condition": "Swap must traverse at least one bin where fee is computed from an amount subject to integer rounding (and deficit grows with more bins/iterations).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Fee parameters (totalFee/precision) are non-zero and fee computation uses the undercharging formula/path (e.g., fee derived 'from' an amount with denominator including fee or division performed before applying full multiplication).",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "STATE",
+      "condition": "Bin liquidity and swap size are such that the logic branch using the flawed comparison/fee basis is exercised (e.g., enough liquidity or overflow check path triggers).",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Fee computation uses integer arithmetic, so the order of operations and denominator choice materially affect rounding.",
+    "The reported implementation computes fee using a 'from' formula (amount * fee / (precision + fee)) when the correct intent is amount * fee / precision for this context, which systematically produces a smaller fee.",
+    "This undercharge repeats across bins during multi-bin swaps, so the deficit can grow as the number of fee applications increases.",
+    "The same miscomputed fee is also used in conditional checks (e.g., maxAmountInToBin comparisons), which can alter control flow (false positives) and further affect outcomes such as bin deactivation behavior."
+  ],
+  "metadata": {
+    "solodit_id": "5717",
+    "source_link": "https://code4rena.com/reports/2022-10-traderjoe",
+    "quality_score": 4,
+    "tags": [
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T17:55:50.860556+00:00",
+    "title": "[M-07] Incorrect fee calculation on LBPair (fees collected on swaps are less than what they \u201cshould\u201d be)",
+    "impact": "MEDIUM"
+  }
+}

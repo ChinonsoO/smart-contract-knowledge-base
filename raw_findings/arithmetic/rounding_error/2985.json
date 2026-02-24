@@ -1,0 +1,149 @@
+{
+  "assignment": {
+    "category": "arithmetic",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "arithmetic.rounding_error"
+    ],
+    "subcategory": "rounding_error"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "_Submitted by 0xA5DF, also found by 0x52, exd0tpy, horsefacts, hyh, kenzo, Lambda, minhquanym, panprog, scaraven, shenwilly, and simon135_\n\nDivisions in EVM are rounded down, which means when the fraction price is close to 1 (e.g. 0.999) it would effectively be zero, when it's close to 2 (1.999) it would be rounded to 1 - losing close to 50% of the intended price.\n\n*   In case the proposer had any fractions, the buyout module puts them for sale and he can lose his fractions while getting in exchange either zero or a significantly lower price than intended\n*   Even when the proposer doesn't hold any fractions, if the buyout succeeds - the difference (i.e. `buyoutPrice - fractionPrice*totalSupply`) goes to those who cash out their fractions after the buyout ends.\n    *   That's going to disincentivize users to sell their fractions during the buyout, because they may get more if they keep it till the buyout ends.\n    *   In other words, not only that the extra money the proposer paid doesn't increase the chance of the buyout to succeed, it actually decreases it.\n\n### Proof of Concept\n\nI've added the following tests to `test/Buyout.t.sol`.\n\n```solidity\n\n    // add Eve to the list of users \n    function setUp() public {\n        setUpContract();\n        alice = setUpUser(111, 1);\n        bob = setUpUser(222, 2);\n        eve = setUpUser(333, 3);\n\n        vm.label(address(this), \"BuyoutTest\");\n        vm.label(alice.addr, \"Alice\");\n        vm.label(bob.addr, \"Bob\");\n        vm.label(eve.addr, \"Eve\");\n    }\n\n    ///////////////////////////////////\n\n    // a scenario where the price is zero, and the proposer ends up loosing all his fractions \n    function test_bugFractionPriceIsZero() public{\n        uint totalSupply = 21e17;\n        uint BOB_INITIAL_BALANCE = totalSupply / 2;\n        initializeBuyout(alice, bob, totalSupply, BOB_INITIAL_BALANCE, true);\n\n        // Bob starts a buyout with 1 ether for the other half of total fractions\n        bob.buyoutModule.start{value: 1 ether}(vault);\n\n        eve.buyoutModule.buyFractions{value: 0}(vault, BOB_INITIAL_BALANCE);\n\n        // Eve got all Bob's fractions for the very tempting price of 0\n        assertEq(getFractionBalance(eve.addr), BOB_INITIAL_BALANCE);\n    }\n\n\n    ////////////////////////////////\n\n    // a scenario where the price is 1, and the fraction price ends up being \n    // 50% of intended price.\n    // The user who cashes his fractions after the sale gets the difference (0.9 ether in this case).\n    function test_bugFractionPriceIsOne() public{\n        uint totalSupply = 11e17;\n        uint BOB_INITIAL_BALANCE = totalSupply / 10;\n        initializeBuyout(alice, bob, totalSupply, BOB_INITIAL_BALANCE, true);\n\n        uint aliceFractionBalance =  totalSupply * 9 / 10;\n        uint256 buyoutPrice = 2 ether;\n        uint256 fractionPrice = buyoutPrice / totalSupply;\n        assertEq(fractionPrice, 1);\n\n        // We need to approve the buyout even though Eve doesn't hold any fractions\n        eve.ferc1155 = new FERC1155BS(address(0), 333, token);\n        setApproval(eve, buyout, true);\n\n        eve.buyoutModule.start{value: buyoutPrice}(vault);\n        // alice selling all her fractions\n        alice.buyoutModule.sellFractions(vault, aliceFractionBalance);\n\n        // 4 days till buyout ends\n        vm.warp(block.timestamp + 4.1 days);\n\n        bob.buyoutModule.end(vault, burnProof);\n\n        bob.buyoutModule.cash(vault, burnProof);\n\n        // Alice revenue should be about 0.99 ether\n        uint256 aliceExpectedETHRevenue = fractionPrice * aliceFractionBalance;\n        // Bob revenue should be about 1.01 ether\n        uint256 bobExpectedETHRevenue = buyoutPrice - aliceExpectedETHRevenue;\n\n        // Bob earned more than Alice even though Alice had 9 times his fractions\n        // This means Bob got ~9 times ETH per fraction than Alice\n        assertTrue(bobExpectedETHRevenue > aliceExpectedETHRevenue);\n        \n        // Just make sure they have the expected balance\n        assertEq(getETHBalance(alice.addr), aliceExpectedETHRevenue + INITIAL_BALANCE);\n        assertEq(getETHBalance(bob.addr), bobExpectedETHRevenue + INITIAL_BALANCE);\n\n    }\n```\n\n### Tools Used\n\nFoundry\n\n### Recommended Mitigation Steps\n\n#### Solution A: make sure `buyoutPrice = fractionPrice * totalSupply`\n\n*   Request the user to send the intended fraction price (as a function arg) and then make sure he sent enough ETH. This way the user is well aware of the fraction price.\n*   An advantage of this method is that the buyout price calculation is also more accurate (compared to `(msg.value * 100) /(100 - ((depositAmount * 100) / totalSupply))` which has a rounding of up to 1%)\n*   Optional - you can also refund the user if he sent too much ETH, though this is probably unnecessary since the UI should calculate the exact amount the user should send.\n\nProposed code for solution A:\n\n```diff\n     /// @param _vault Address of the vault\n-    function start(address _vault) external payable {\n+    function start(address _vault, uint256 _fractionPrice) external payable {\n         // Reverts if ether deposit amount is zero\n         if (msg.value == 0) revert ZeroDeposit();\n         // Reverts if address is not a registered vault\n@@ -66,6 +66,7 @@ contract Buyout is IBuyout, Multicall, NFTReceiver, SafeSend, SelfPermit {\n         (, , State current, , , ) = this.buyoutInfo(_vault);\n         State required = State.INACTIVE;\n         if (current != required) revert InvalidState(required, current);\n+        if (fractionPrice == 0) revert ZeroFractionPrice();\n \n@@ -83,9 +84,10 @@ contract Buyout is IBuyout, Multicall, NFTReceiver, SafeSend, SelfPermit {\n \n         // Calculates price of buyout and fractions\n         // @dev Reverts with division error if called with total supply of tokens\n-        uint256 buyoutPrice = (msg.value * 100) /\n-            (100 - ((depositAmount * 100) / totalSupply));\n-        uint256 fractionPrice = buyoutPrice / totalSupply;\n+        uint256 fractionPrice = _fractionPrice;\n+        uint256 buyoutPrice = fractionPrice * totalSupply;\n+        uint256 requiredEth = fractionPrice * (totalSupply - depositAmount);\n+        if (msg.value != requiredEth) revert InvalidPayment();\n \n         // Sets info mapping of the vault address to auction struct\n```\n\n#### Solution B: Calculate the price at buy/sell time using `buyoutPrice`\n\n*   The problem with solution A is that it doesn't let much flexibility in case that total supply is large. In the example in the PoC (`totalSupply = 2.1e18`) the buyout price can be either 2.1 ETH or 4.2 ETH, if the user wants to offer 1.5 ETH or 3 ETH he can't do it.\n*   This solution solves this - instead of basing the buy/sell price on the fraction price - use the buyout price to calculate the buy/sell price.\n*   This would cause a slight differential price (buying 1K fractions would have a slightly different price than 1M fractions).\n    *   However, note that the rounding here is probably insignificant, since the rounding would be no more than 1 wei per buy/sell\n    *   Also, the more the users buy/sell the more accurate the price would be (the less you buy the more you'll pay, the less you sell the less you'd get).\n*   For selling just calculate  `price = (buyoutPrice * amount) / totalSupply`\n*   For buying do the same, just add 1 wei if there was any rounding (see code below)\n*   If you're worried about the rounding of the buyout price (compared to solution A), you can increase the coefficient (this doesn't cost any extra gas, and is nearly impossible to overflow):\n\n`(ethDeposit * 1e6) / (1e6 - ((fractionDeposit * 1e6) / totalSupply))`\n\nProposed code for solution B:\n\n```diff\n--- a/src/interfaces/IBuyout.sol\n+++ b/src/interfaces/IBuyout.sol\n@@ -20,7 +20,7 @@ struct Auction {\n     // Enum state of the buyout auction\n     State state;\n     // Price of fractional tokens\n-    uint256 fractionPrice;\n+    uint256 buyoutPrice;\n     // Balance of ether in buyout pool\n     uint256 ethBalance;\n     // Total supply recorded before a buyout started\n\n\n--- a/src/modules/Buyout.sol\n+++ b/src/modules/Buyout.sol\n@@ -85,14 +85,14 @@ contract Buyout is IBuyout, Multicall, NFTReceiver, SafeSend, SelfPermit {\n         // @dev Reverts with division error if called with total supply of tokens\n         uint256 buyoutPrice = (msg.value * 100) /\n             (100 - ((depositAmount * 100) / totalSupply));\n-        uint256 fractionPrice = buyoutPrice / totalSupply;\n+        uint256 estimatedFractionPrice = buyoutPrice / totalSupply;\n \n         // Sets info mapping of the vault address to auction struct\n         buyoutInfo[_vault] = Auction(\n             block.timestamp,\n             msg.sender,\n             State.LIVE,\n-            fractionPrice,\n+ // replace fraction price with buyout price in the Auction struct\n+            buyoutPrice,\n             msg.value,\n             totalSupply\n         );\n@@ -102,7 +102,7 @@ contract Buyout is IBuyout, Multicall, NFTReceiver, SafeSend, SelfPermit {\n             msg.sender,\n             block.timestamp,\n             buyoutPrice,\n-            fractionPrice\n+            estimatedFractionPrice\n         );\n     }\n \n@@ -115,7 +115,7 @@ contract Buyout is IBuyout, Multicall, NFTReceiver, SafeSend, SelfPermit {\n             _vault\n         );\n         if (id == 0) revert NotVault(_vault);\n-        (uint256 startTime, , State current, uint256 fractionPrice, , ) = this\n+        (uint256 startTime, , State current, uint256 buyoutPrice, , uint256 totalSupply ) = this\n             .buyoutInfo(_vault);\n         // Reverts if auction state is not live\n         State required = State.LIVE;\n@@ -135,7 +135,7 @@ contract Buyout is IBuyout, Multicall, NFTReceiver, SafeSend, SelfPermit {\n         );\n \n         // Updates ether balance of pool\n-        uint256 ethAmount = fractionPrice * _amount;\n+        uint256 ethAmount = buyoutPrice * _amount / totalSupply;\n         buyoutInfo[_vault].ethBalance -= ethAmount;\n         // Transfers ether amount to caller\n         _sendEthOrWeth(msg.sender, ethAmount);\n@@ -153,7 +153,7 @@ contract Buyout is IBuyout, Multicall, NFTReceiver, SafeSend, SelfPermit {\n         );\n         if (id == 0) revert NotVault(_vault);\n         // Reverts if auction state is not live\n-        (uint256 startTime, , State current, uint256 fractionPrice, , ) = this\n+        (uint256 startTime, , State current, uint256 buyoutPrice, , uint256 totalSupply ) = this\n             .buyoutInfo(_vault);\n         State required = State.LIVE;\n         if (current != required) revert InvalidState(required, current);\n@@ -161,8 +161,13 @@ contract Buyout is IBuyout, Multicall, NFTReceiver, SafeSend, SelfPermit {\n         uint256 endTime = startTime + REJECTION_PERIOD;\n         if (block.timestamp > endTime)\n             revert TimeExpired(block.timestamp, endTime);\n+\n+        uint256 price = (buyoutPrice * _amount) / totalSupply;\n+        if (price * totalSupply < buyoutPrice * _amount){\n+            price++;\n+        }\n         // Reverts if payment amount does not equal price of fractional amount\n-        if (msg.value != fractionPrice * _amount) revert InvalidPayment();\n+        if (msg.value != price) revert InvalidPayment();\n \n         // Transfers fractional tokens to caller\n         IERC1155(token).safeTransferFrom(\n\n\n```\n\n**[HardlyDifficult (judge) increased severity to High and commented](https://github.com/code-423n4/2022-07-fractional-findings/issues/310#issuecomment-1201840359):**\n > Rounding impacting `fractionPrice` can significantly impact other math in this module. I think this is a High risk issue, given the right circumstances such as the example above where the buy price becomes zero, assets are compromised.\n> \n> Selecting this instance as the primary issue for including test code and the detailed recs.\n\n\n\n***\n\n",
+    "contest_id": "144",
+    "contest_link": "https://code4rena.com/contests/2022-07-fractional-v2-contest",
+    "contest_prize_txt": "$75,000 USDC",
+    "finders_count": 12,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 3,
+    "github_link": "https://github.com/code-423n4/2022-07-fractional-findings/issues/310",
+    "id": "2985",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "panprog"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0x52"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "simon135"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "scaraven"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "minhquanym"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "exd0tpy"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Lambda"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "shenwilly"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "hyh"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xA5DF"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "horsefacts"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "kenzo"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Rounding"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "187",
+    "protocol_name": "Fractional",
+    "protocols_protocol": {
+      "name": "Fractional",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Bridge"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Launchpad"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Synthetics"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "h-04-division-rounding-can-make-fraction-price-lower-than-intended-down-to-zero-code4rena-fractional-fractional-v2-contest-git",
+    "source_link": "https://code4rena.com/reports/2022-07-fractional",
+    "sponsor_link": "https://twitter.com/fractional_art",
+    "sponsor_name": "Fractional",
+    "summary": "\nThis bug report is about a vulnerability in the Buyout.sol contract which is part of the code-423n4/2022-07-fractional repository on Github. The vulnerability is caused due to divisions in the Ethereum Virtual Machine (EVM) being rounded down, which means when the fraction price is close to 1 (e.g. 0.999) it would effectively be zero, when it's close to 2 (1.999) it would be rounded to 1 - loosing close to 50% of the intended price. This can cause the proposer to lose his fractions while getting in exchange either zero or a significantly lower price than intended. Even when the proposer doesn't hold any fractions, if the buyout succeeds - the difference (i.e. buyoutPrice - fractionPrice*totalSupply) goes to those who cash out their fractions after the buyout ends. This could disincentivize users to sell their fractions during the buyout, because they may get more if they keep it till the buyout ends.\n\nFoundry was used as the tool to identify the vulnerability.\n\nTwo solutions are proposed to mitigate the vulnerability. Solution A suggests to make sure buyoutPrice = fractionPrice * totalSupply and request the user to send the intended fraction price as a function arg. An advantage of this method is that the buyout price calculation is also more accurate. Solution B suggests to calculate the price at buy/sell time using buyoutPrice. This would cause a slight differential price, however, the rounding here is probably insignificant. If you're worried about the rounding of the buyout price, you can increase the coefficient.",
+    "title": "[H-04] Division rounding can make fraction-price lower than intended (down to zero)"
+  }
+}

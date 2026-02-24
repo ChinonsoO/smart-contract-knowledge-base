@@ -1,0 +1,64 @@
+{
+  "entry_id": "arithmetic/division_before_multiplication#5807",
+  "category": "arithmetic",
+  "subcategory": "division_before_multiplication",
+  "vulnerability_pattern": "Arithmetic logic error caused by mixing indices/IDs across parallel state arrays/mappings, leading to a wrong denominator in a proportional payout formula (miscomputed aggregate weight), so users redeem an incorrect share of funds.",
+  "exploit_instance": {
+    "protocol": "Code4rena (Juicebox)",
+    "loss": "Users redeem more or less than their eligible share due to miscalculated total redemption weight (incorrect proportional distribution of non-locked/overflow funds).",
+    "date": "2022-10",
+    "severity": "HIGH",
+    "entry_function": "redeemParams (calls _totalRedemptionWeight via DelegateStore)",
+    "steps": [
+      "Configure multiple tiers where each tier has different reserved-minted counts (or one tier effectively empty/low reserves minted).",
+      "Trigger minting/reserve minting across tiers so that reserved minted differs between adjacent tier IDs.",
+      "Call redemption (e.g., via redeemParams) so the contract computes user share using _base = mulDiv(overflow, redemptionWeight, totalRedemptionWeight).",
+      "During _totalRedemptionWeight, the loop fetches storedTier for (i+1) but calls _numberOfReservedTokensOutstandingFor with tierId=i, pulling reserved-minted state from the wrong tier.",
+      "The resulting inflated/deflated totalRedemptionWeight skews the denominator, causing the redeemer to receive less or more payout than intended."
+    ],
+    "code_snippet": "for (uint256 _i; _i < _maxTierId; ) {\n  _storedTier = _storedTierOf[_nft][_i + 1];\n  weight +=\n    (_storedTier.contributionFloor *\n      (_storedTier.initialQuantity - _storedTier.remainingQuantity)) +\n    _numberOfReservedTokensOutstandingFor(_nft, _i, _storedTier);\n  unchecked { ++_i; }\n}\n\n// later used as denominator in redemption share\nuint256 _base = PRBMath.mulDiv(_data.overflow, _redemptionWeight, _total);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "There must be at least two tiers (or otherwise a meaningful mismatch between tierId i and stored tier i+1) so that using reserved-minted state from the wrong tier changes the computed total weight.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Reserved-minted or reserved-outstanding counts must differ across adjacent tier IDs (or tier 0/previous tier has a different value), so the off-by-one tierId passed into _numberOfReservedTokensOutstandingFor affects the sum.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "There must be redeemable non-locked funds (overflow) so that an incorrect denominator produces an observable payout difference.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Caller must be able to redeem (i.e., hold redeemable NFTs/tokens and be permitted by the protocol to invoke redemption path).",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Redemption payout is computed as a proportion of overflow using mulDiv(overflow, userWeight, totalWeight), so correctness of totalWeight is critical.",
+    "totalWeight is aggregated per tier using stored tier parameters (contributionFloor, initialQuantity, remainingQuantity) plus a reserved-outstanding term.",
+    "In the loop, stored tier is fetched with index (i+1) but reserved-outstanding is queried with tierId=i, mixing two different tiers' state in the same term.",
+    "This index mismatch produces a systematically wrong totalWeight (denominator), which shifts every user\u2019s computed share, yielding under- or over-payment on redemption depending on relative reserved-minted values across tiers."
+  ],
+  "metadata": {
+    "solodit_id": "5807",
+    "source_link": "https://code4rena.com/reports/2022-10-juicebox",
+    "quality_score": 5,
+    "tags": [
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T17:56:20.270026+00:00",
+    "title": "[H-05] Redemption weight of tiered NFTs miscalculates, making users redeem incorrect amounts - Bug #1",
+    "impact": "HIGH"
+  }
+}

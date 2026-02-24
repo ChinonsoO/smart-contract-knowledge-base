@@ -1,0 +1,66 @@
+{
+  "entry_id": "dos/unbounded_loop#5909",
+  "category": "dos",
+  "subcategory": "unbounded_loop",
+  "vulnerability_pattern": "Timestamp-based cooldown bypass via zero-value token transfers causing denial of service on withdrawal operations",
+  "exploit_instance": {
+    "protocol": "Stakehouse Protocol",
+    "loss": "Permanent freezing of user funds (dETH and LP tokens), protocol insolvency for withdrawal requests, liquidity crunch",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "withdrawDETH",
+    "steps": [
+      "User deposits ETH into Giant pool and receives Giant LP tokens, then waits for the mandatory 1-day cooldown period to elapse",
+      "Attacker monitors the mempool for the user's withdrawDETH transaction and front-runs it with a 0-value transfer of lpTokenETH to the user's address",
+      "The _afterTokenTransfer hook executes for both sender and recipient, updating lastInteractedTimestamp[msg.sender] to the current block timestamp",
+      "The user's withdrawal transaction executes and reverts at _assertUserHasEnoughGiantLPToClaimVaultLP due to the 'Too new' check failing",
+      "Attacker can repeat this process indefinitely or once per day to permanently prevent the user from withdrawing their funds"
+    ],
+    "code_snippet": "function _assertUserHasEnoughGiantLPToClaimVaultLP(LPToken _token, uint256 _amount) internal view {\n    require(_amount >= MIN_STAKING_AMOUNT, \"Invalid amount\");\n    require(_token.balanceOf(address(this)) >= _amount, \"Pool does not own specified LP\");\n    require(lpTokenETH.lastInteractedTimestamp(msg.sender) + 1 days < block.timestamp, \"Too new\");\n}\n\nfunction _afterTokenTransfer(address _from, address _to, uint256 _amount) internal override {\n    lastInteractedTimestamp[_from] = block.timestamp;\n    lastInteractedTimestamp[_to] = block.timestamp;\n    if (address(transferHookProcessor) != address(0)) ITransferHookProcessor(transferHookProcessor).afterTokenTransfer(_from, _to, _amount);\n}"
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "Attacker must execute the 0-value transfer in the same block before the victim's withdrawal transaction (front-running capability required)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker does not require any authorization or token balance to transfer 0 tokens to any address",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Victim must possess a non-zero balance of Giant LP tokens to be eligible for withdrawal",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Cost of attack is limited to network gas fees for executing the token transfer transaction",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The withdrawal function implements a security cooldown requiring that lastInteractedTimestamp + 1 day is strictly less than the current block timestamp",
+    "The LP token contract contains an _afterTokenTransfer hook that updates the lastInteractedTimestamp mapping for both the sender and recipient addresses on every transfer operation",
+    "The hook executes regardless of the transfer amount, including zero-value transfers, allowing any external actor to trigger a timestamp update on behalf of the victim",
+    "By front-running a withdrawal with a 0-token transfer, an attacker resets the victim's cooldown timer to the current block time, causing the subsequent withdrawal to revert with 'Too new'",
+    "This vulnerability creates a permanent denial of service since the attack can be repeated every day or on-demand whenever the victim attempts to withdraw"
+  ],
+  "metadata": {
+    "solodit_id": "5909",
+    "source_link": "https://code4rena.com/reports/2022-11-stakehouse",
+    "quality_score": 4,
+    "tags": [
+      "DOS",
+      "Front-Running"
+    ],
+    "ingested_at": "2026-02-19T00:03:51.114281+00:00",
+    "title": "[M-01] Freezing of funds - Hacker can prevent users withdraws in giant pools",
+    "impact": "MEDIUM"
+  }
+}

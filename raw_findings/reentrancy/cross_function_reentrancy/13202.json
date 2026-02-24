@@ -1,0 +1,68 @@
+{
+  "assignment": {
+    "category": "reentrancy",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "reentrancy.cross_function_reentrancy"
+    ],
+    "subcategory": "cross_function_reentrancy"
+  },
+  "finding": {
+    "auditfirm_id": "8",
+    "auditfirms_auditfirm": {
+      "logo_square": "consensys_square.png",
+      "name": "ConsenSys"
+    },
+    "bookmarked": false,
+    "content": "#### Resolution\n\n\n\nFixed in <https://github.com/rocket-pool/rocketpool/tree/77d7cca65b7c0557cfda078a4fc45f9ac0cc6cc6> by implementing a custom reentrancy guard via a new state variable `lock` that is appended to the end of the storage layout. The reentrancy guard is functionally equivalent to the OpenZeppelin implementation. The method was not refactored to give user funds priority over the node share. Additionally, the client provided the following statement:\n\n\n\n> \n> We acknowledge this as a critical issue and have solved with a reentrancy guard.\n> \n> \n> \n\n\n\n> \n> We followed OpenZeppelin\u2019s design for a reentrancy guard. We were unable to use it directly as it is hardcoded to use storage slot 0 and because we already have deployment of this delegate in the wild already using storage slot 0 for another purpose, we had to append it to the end of the existing storage layout.\n> \n> \n> \n\n\n\n\n#### Description\n\n\nThe `distribute()` function distributes the contract\u2019s balance between the node operator and the user. The node operator is returned their initial collateral, including a fee. The rest is returned to the RETH token contract as user collateral.\n\n\nAfter determining the node owner\u2019s share, the contract transfers `ETH` to the node withdrawal address, which can be the configured withdrawal address or the node address. Both addresses may potentially be a malicious contract that recursively calls back into the `distribute()` function to retrieve the node share multiple times until all funds are drained from the contract. The `distribute()` function is not protected against reentrancy:\n\n\n**code/contracts/contract/node/RocketNodeDistributorDelegate.sol:L59-L73**\n\n\n\n```\n/// @notice Distributes the balance of this contract to its owners\nfunction distribute() override external {\n    // Calculate node share\n    uint256 nodeShare = getNodeShare();\n    // Transfer node share\n    address withdrawalAddress = rocketStorage.getNodeWithdrawalAddress(nodeAddress);\n    (bool success,) = withdrawalAddress.call{value : nodeShare}(\"\");\n    require(success);\n    // Transfer user share\n    uint256 userShare = address(this).balance;\n    address rocketTokenRETH = rocketStorage.getAddress(rocketTokenRETHKey);\n    payable(rocketTokenRETH).transfer(userShare);\n    // Emit event\n    emit FeesDistributed(nodeAddress, userShare, nodeShare, block.timestamp);\n}\n\n```\nWe also noticed that any address could set a withdrawal address as there is no check for the caller to be a registered node. In fact, the caller can be the withdrawal address or node operator.\n\n\n**code/contracts/contract/RocketStorage.sol:L118-L133**\n\n\n\n```\n// Set a node's withdrawal address\nfunction setWithdrawalAddress(address \\_nodeAddress, address \\_newWithdrawalAddress, bool \\_confirm) external override {\n    // Check new withdrawal address\n    require(\\_newWithdrawalAddress != address(0x0), \"Invalid withdrawal address\");\n    // Confirm the transaction is from the node's current withdrawal address\n    address withdrawalAddress = getNodeWithdrawalAddress(\\_nodeAddress);\n    require(withdrawalAddress == msg.sender, \"Only a tx from a node's withdrawal address can update it\");\n    // Update immediately if confirmed\n    if (\\_confirm) {\n        updateWithdrawalAddress(\\_nodeAddress, \\_newWithdrawalAddress);\n    }\n    // Set pending withdrawal address if not confirmed\n    else {\n        pendingWithdrawalAddresses[\\_nodeAddress] = \\_newWithdrawalAddress;\n    }\n}\n\n```\n#### Recommendation\n\n\nAdd a reentrancy guard to functions that interact with untrusted contracts. Adhere to the checks-effects pattern and send user funds to the \u2018trusted\u2019 RETH contract first. Only then send funds to the node\u2019s withdrawal address.",
+    "contest_id": "",
+    "contest_link": "",
+    "contest_prize_txt": "",
+    "finders_count": 2,
+    "firm_logo_square": "consensys_square.png",
+    "firm_name": "ConsenSys",
+    "general_score": 2,
+    "github_link": "",
+    "id": "13202",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Dominik Muhs"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": " Martin Ortner\n"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Reentrancy"
+        }
+      }
+    ],
+    "kind": "MARKDOWN",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "66",
+    "protocol_name": "Rocket Pool Atlas (v1.2)",
+    "protocols_protocol": {
+      "name": "Rocket Pool Atlas (v1.2)",
+      "protocols_protocolcategoryscore": []
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "rocketnodedistributordelegate-reentrancy-in-distribute-allows-node-owner-to-drain-distributor-funds-fixed-consensys-rocket-pool-atlas-v12-markdown",
+    "source_link": "https://consensys.net/diligence/audits/2023/01/rocket-pool-atlas-v1.2/",
+    "sponsor_link": "",
+    "sponsor_name": "",
+    "summary": "\nA bug was discovered in the RocketPool RocketNodeDistributorDelegate contract's `distribute()` function, which distributes the contract's balance between the node operator and the user. The bug allowed malicious contracts to recursively call back into the `distribute()` function to retrieve the node share multiple times until all funds were drained from the contract. This was because the `distribute()` function was not protected against reentrancy. Additionally, any address could set a withdrawal address as there was no check for the caller to be a registered node.\n\nTo fix this bug, a custom reentrancy guard was implemented via a new state variable `lock` that was appended to the end of the storage layout. This reentrancy guard was functionally equivalent to the OpenZeppelin implementation. Additionally, the method was not refactored to give user funds priority over the node share.\n\nThe recommendation to prevent similar bugs in the future is to add a reentrancy guard to functions that interact with untrusted contracts. It is also recommended to adhere to the checks-effects pattern and send user funds to the \u2018trusted\u2019 RETH contract first, before sending funds to the node\u2019s withdrawal address.",
+    "title": "RocketNodeDistributorDelegate - Reentrancy in distribute() allows node owner to drain distributor funds \u2713\u00a0Fixed"
+  }
+}

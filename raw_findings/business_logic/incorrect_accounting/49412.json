@@ -1,0 +1,63 @@
+{
+  "assignment": {
+    "category": "business_logic",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "business_logic.incorrect_accounting"
+    ],
+    "subcategory": "incorrect_accounting"
+  },
+  "finding": {
+    "auditfirm_id": "11",
+    "auditfirms_auditfirm": {
+      "logo_square": "Cyfrin_square.jpg",
+      "name": "Cyfrin"
+    },
+    "bookmarked": false,
+    "content": "**Description:** There is an issue in the integration with the GMX V2 trading platform, specifically in the [`GMX_Module::gmxv2_update`](https://github.com/d2sd2s/d2-contracts/blob/c2fc257605ebc725525028a5c17f30c74202010b/contracts/modules/GMXV2.sol#L140-L148) function:\n```solidity\nfunction gmxv2_update(\n    bytes32 key,\n    uint256 sizeDeltaUsd,\n    uint256 acceptablePrice,\n    uint256 triggerPrice,\n    uint256 minOutputAmount\n) external onlyRole(EXECUTOR_ROLE) nonReentrant {\n    exchangeRouter.updateOrder(key, sizeDeltaUsd, acceptablePrice, triggerPrice, minOutputAmount);\n}\n```\n\nThe issue arises from an incorrect interface definition for [`ExchangeRouter::updateOrder`](https://github.com/d2sd2s/d2-contracts/blob/c2fc257605ebc725525028a5c17f30c74202010b/contracts/modules/GMXV2.sol#L383-L389):\n\n```solidity\nfunction updateOrder(\n    bytes32 key,\n    uint256 sizeDeltaUsd,\n    uint256 acceptablePrice,\n    uint256 triggerPrice,\n    uint256 minOutputAmount\n) external payable;\n```\n\nHowever, the actual function signature used by GMX in its [`ExchangeRouter`](https://arbiscan.io/address/0x900173a66dbd345006c51fa35fa3ab760fcd843b#code) is:\n\n```solidity\nfunction updateOrder(\n    bytes32 key,\n    uint256 sizeDeltaUsd,\n    uint256 acceptablePrice,\n    uint256 triggerPrice,\n    uint256 minOutputAmount,\n    uint256 validFromTime,\n    bool autoCancel\n) external payable nonReentrant {\n```\n\nThe discrepancy between the expected and actual function signatures means that calls to `GMX_Module::gmxv2_update` will always revert due to missing parameters.\n\n**Impact:** The `gmxv2_update` function is non-functional and will always revert, preventing order updates. While this issue can be circumvented by closing and reopening positions, this workaround is inefficient and leads to unnecessary transaction costs.\n\n**Proof of Concept:** The following test highlights the issue:\n```solidity\nfunction test_gmxv2_update_SucceedGivenValidOrder() public {\n    // First create a long position\n    uint256 collateralAmount = 1e18;\n    uint256 sizeDeltaUsd = 10000e30;\n    uint256 initialTriggerPrice = 2500e30;  // Current ETH price\n    uint256 initialAcceptablePrice = 2400e30;  // Lower than trigger price for market long (willing to pay up to this price)\n    uint256 initialMinOutputAmount = 0.9e18;\n    uint256 executionFee = 0.1 ether;\n\n    // Deal WETH to the strategy\n    deal(WETH_ADDRESS, address(strategy), collateralAmount);\n\n    // Create the order\n    vm.prank(address(strategy));\n    _weth.approve(GMX_ORDER_VAULT, collateralAmount);\n\n    vm.recordLogs();\n    // Create a market increase order\n    vm.prank(EXECUTOR);\n    _gmx.gmxv2_create{value: executionFee}(\n        GMX_WETH_MARKET,\n        WETH_ADDRESS,\n        new address[](0), // No swap path\n        IExchangeRouter.OrderType.LimitIncrease,\n        IExchangeRouter.DecreasePositionSwapType.NoSwap,\n        true, // isLong\n        sizeDeltaUsd,\n        collateralAmount,\n        initialTriggerPrice,\n        initialAcceptablePrice,\n        initialMinOutputAmount,\n        executionFee\n    );\n    Vm.Log[] memory entries = vm.getRecordedLogs();\n\n    // Get the order key\n    bytes32 key = entries[5].topics[2];\n\n    // Wait for a few blocks to ensure order is ready\n    vm.warp(block.timestamp + 1 hours);\n    vm.roll(block.number + 100);\n\n    // New parameters for the update\n    uint256 newSizeDeltaUsd = 20000e30;\n    uint256 newAcceptablePrice = 2200e30;\n    uint256 newTriggerPrice = 2050e30;\n    uint256 newMinOutputAmount = 0.95e18;\n\n    // Record initial executor balance\n    uint256 initialBalance = EXECUTOR.balance;\n\n    // Update the order\n    // This will fail because the interface used is not the correct one\n    vm.prank(EXECUTOR);\n    _gmx.gmxv2_update(\n        key,\n        newSizeDeltaUsd,\n        newAcceptablePrice,\n        newTriggerPrice,\n        newMinOutputAmount\n    );\n\n    // Verify the executor spent the correct amount of ETH for execution fees\n    assertEq(\n        EXECUTOR.balance,\n        initialBalance,\n        \"Executor balance should not change for updates\"\n    );\n}\n```\n\n**Recommended Mitigation:** Consider changing the interface and adding the extra parameters to the call.\n\n**D2:** Fixed in [`23a48bc`](https://github.com/d2sd2s/d2-contracts/commit/23a48bc981540f66cb853857b9888373058a4930)\n\n**Cyfrin:** Verified.",
+    "contest_id": "",
+    "contest_link": "",
+    "contest_prize_txt": "",
+    "finders_count": 2,
+    "firm_logo_square": "Cyfrin_square.jpg",
+    "firm_name": "Cyfrin",
+    "general_score": 2,
+    "github_link": "",
+    "id": "49412",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Immeas"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Business Logic"
+        }
+      }
+    ],
+    "kind": "MARKDOWN",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "2501",
+    "protocol_name": "D",
+    "protocols_protocol": {
+      "name": "D",
+      "protocols_protocolcategoryscore": []
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "incorrect-interface-for-exchangerouterupdateorder-prevents-order-updates-in-gmx-v2-cyfrin-none-d-markdown",
+    "source_link": "https://github.com/solodit/solodit_content/blob/main/reports/Cyfrin/2025-02-24-cyfrin-d2-v2.1.md",
+    "sponsor_link": "",
+    "sponsor_name": null,
+    "summary": "\nThe report describes a bug in the integration with the GMX V2 trading platform. The issue is in the `GMX_Module::gmxv2_update` function, which is used to update orders. The problem is caused by an incorrect definition of the `ExchangeRouter::updateOrder` function. This means that calls to `gmxv2_update` will always fail, preventing order updates. The bug can be circumvented by closing and reopening positions, but this is inefficient and leads to unnecessary transaction costs. A proof of concept test is provided to highlight the issue. The recommended mitigation is to change the interface and add the missing parameters to the call. The bug has been fixed and verified by D2 and Cyfrin.",
+    "title": "Incorrect interface for `ExchangeRouter::updateOrder` prevents order updates in GMX V2"
+  }
+}

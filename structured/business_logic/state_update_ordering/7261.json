@@ -1,0 +1,64 @@
+{
+  "entry_id": "business_logic/state_update_ordering#7261",
+  "category": "business_logic",
+  "subcategory": "state_update_ordering",
+  "vulnerability_pattern": "State update ordering bug where a burn operation updates token-transfer/burn bookkeeping but fails to clear the authoritative ownership state, leaving a stale owner mapping that enables post-burn approvals/transfers of a non-existent asset (resurrection via stale state).",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Potential economic loss via resale of resurrected/burnt NFTs on secondary markets; protocol funds not directly drained but users may buy worthless tokens and cancellation/claim reverts due to zero open amount.",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "safeTransferFrom(address,address,uint256)",
+    "steps": [
+      "Create at least two orders so later transfer accounting does not underflow and obtain the tokenId corresponding to a specific order.",
+      "Cancel one order to trigger the NFT burn; burn bookkeeping marks transfer to zero but the underlying order owner state is not cleared.",
+      "Call ownerOf(tokenId) and observe it still returns the pre-burn owner (stale owner).",
+      "As the stale owner, call safeTransferFrom (or approve then transfer) on the burned tokenId to transfer it to an attacker-controlled address, effectively resurrecting the NFT."
+    ],
+    "code_snippet": "function testNFTMovementAfterBurn() public {\n    _createOrderBook(0, 0);\n    address attacker2 = address(0x1337);\n    // Step 1: make 2 orders to avoid bal sub overflow when moving burnt NFT in step 3\n    uint256 orderIndex1 = _createPostOnlyOrder(Constants.BID, Constants.RAW_AMOUNT);\n    _createPostOnlyOrder(Constants.BID, Constants.RAW_AMOUNT);\n    CloberOrderBook.OrderKey memory orderKey = CloberOrderBook.OrderKey({\n        isBid: Constants.BID,\n        priceIndex: Constants.PRICE_INDEX,\n        orderIndex: orderIndex1\n    });\n    uint256 tokenId = orderToken.encodeId(orderKey);\n    // Step 2: burn 1 NFT by cancelling one of the orders\n    vm.startPrank(Constants.MAKER);\n    orderBook.cancel(Constants.MAKER, _toArray(orderKey));\n    // verify ownership is still maker\n    assertEq(orderToken.ownerOf(tokenId), Constants.MAKER, \"NFT_OWNER\");\n    // Step 3: resurrect burnt token by calling safeTransferFrom\n    orderToken.safeTransferFrom(Constants.MAKER, attacker2, tokenId);\n    // verify ownership is now attacker2\n    assertEq(orderToken.ownerOf(tokenId), attacker2, \"NFT_OWNER\");\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Burn path records the NFT as burned/transferred to the zero address but does not clear the authoritative owner field/mapping used by ownerOf and transfer authorization.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker controls or can act as the stale recorded owner (or obtain approval) to invoke approve/safeTransferFrom for the tokenId after burn.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "TokenId remains derivable/known for the burned order (e.g., deterministic encoding from order key) so post-burn calls can reference it.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "There exists a secondary market or counterparty willing to buy the resurrected NFT, creating a profit opportunity despite the token having no claimable value.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Cancelling an order burns the corresponding NFT, and onBurn records it as transferred to the zero address.",
+    "However, the order's owner state is not zeroed during the burn, so ownerOf continues to return the prior owner, indicating stale ownership state.",
+    "Transfer/approval logic relies on ownerOf/ownership state, so the stale owner can still call approve or safeTransferFrom using the burned tokenId.",
+    "This enables a 'resurrection' where a burned token is transferred to a new address, creating misleading ownership of a non-existent/valueless token and enabling potential fraudulent resale; operational actions like cancel/claim revert because open order amount is zero."
+  ],
+  "metadata": {
+    "solodit_id": "7261",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Clober-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Don't update state",
+      "NFT"
+    ],
+    "ingested_at": "2026-02-18T18:51:36.346785+00:00",
+    "title": "Order owner isn't zeroed after burning",
+    "impact": "MEDIUM"
+  }
+}

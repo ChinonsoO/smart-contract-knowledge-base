@@ -1,0 +1,63 @@
+{
+  "entry_id": "price_manipulation/donation_attack#1350",
+  "category": "price_manipulation",
+  "subcategory": "donation_attack",
+  "vulnerability_pattern": "reward_accrual_manipulation_via_checkpoint_evasion_on_ownership_transfer",
+  "exploit_instance": {
+    "protocol": "Yield",
+    "loss": "Extraction of all protocol yield through double claiming on single collateral amount",
+    "date": "2022-01",
+    "severity": "HIGH",
+    "entry_function": "Ladle.give() and user_checkpoint()",
+    "steps": [
+      "Attacker owns vault containing collateral and establishes a checkpoint, fixing their reward accrual baseline",
+      "Attacker transfers vault ownership to a secondary account without triggering checkpoint updates in the reward wrapper",
+      "Secondary account registers the vault in the wrapper and establishes a new checkpoint on the same collateral",
+      "Both accounts simultaneously accrue rewards against the same underlying collateral balance, extracting excess yield"
+    ],
+    "code_snippet": "function _getDepositedBalance(address account_) internal view override returns (uint256) {\n    if (account_ == address(0) || account_ == collateralVault) {\n        return 0;\n    }\n\n    bytes12[] memory userVault = vaults[account_];\n\n    //add up all balances of all vaults registered in the wrapper and owned by the account\n    uint256 collateral;\n    DataTypes.Balances memory balance;\n    uint256 userVaultLength = userVault.length;\n    for (uint256 i = 0; i < userVaultLength; i++) {\n        if (cauldron.vaults(userVault[i]).owner == account_) {\n            balance = cauldron.balances(userVault[i]);\n            collateral = collateral + balance.ink;\n        }\n    }\n\n    //add to balance of this token\n    return _balanceOf[account_] + collateral;\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Source account must have an active checkpoint on existing vault collateral",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must be the vault owner to transfer ownership",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Reward distribution mechanism uses lazy checkpointing rather than real-time balance tracking",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "Checkpoint must occur both before and after the ownership transfer operation",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The reward wrapper contract employs lazy checkpointing to calculate pending rewards based on deposited balances at specific snapshot times",
+    "Vault ownership transfers are mediated by a separate contract that does not notify the reward wrapper to update or invalidate existing checkpoints",
+    "This architectural separation creates a state discrepancy where the collateral remains referenced in the historical checkpoint of the original owner while being freshly checkpointed for the recipient",
+    "Consequently, the protocol's reward calculation treats the single collateral amount as two distinct eligible deposits, enabling multiple claims on identical assets"
+  ],
+  "metadata": {
+    "solodit_id": "1350",
+    "source_link": "https://code4rena.com/reports/2022-01-yield",
+    "quality_score": 4,
+    "tags": [
+      "Deposit/Reward tokens"
+    ],
+    "ingested_at": "2026-02-19T01:27:56.559515+00:00",
+    "title": "[H-02] Malicious Users Can Transfer Vault Collateral To Other Accounts To Extract Additional Yield From The Protocol",
+    "impact": "HIGH"
+  }
+}

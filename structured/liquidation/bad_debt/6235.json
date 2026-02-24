@@ -1,0 +1,66 @@
+{
+  "entry_id": "liquidation/bad_debt#6235",
+  "category": "liquidation",
+  "subcategory": "bad_debt",
+  "vulnerability_pattern": "Head-of-queue state validation fails after array compaction despite outstanding tail debt",
+  "exploit_instance": {
+    "protocol": "Debt DAO",
+    "loss": "Denial of liquidation/insolvency declaration",
+    "date": "2022-11-03",
+    "severity": "HIGH",
+    "entry_function": "declareInsolvent()",
+    "steps": [
+      "Lenders deposit credit creating multiple credit positions in the LineOfCredit contract",
+      "Borrower draws from multiple positions including the position that will become ids[1]",
+      "Borrower fully repays the credit position at ids[1], triggering stepQ() which moves this repaid position to ids[0]",
+      "Contract status transitions to LIQUIDATABLE with outstanding debt remaining in other positions",
+      "Arbiter calls declareInsolvent() which reverts due to whileBorrowing() modifier checking credits[ids[0]].principal == 0"
+    ],
+    "code_snippet": "modifier whileBorrowing() {\n  if(count == 0 || credits[ids[0]].principal == 0) { revert NotBorrowing(); }\n  _;\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Contract status is LIQUIDATABLE",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Credit position at ids[0] has principal == 0 (fully repaid)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "At least one other credit position has principal > 0",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "stepQ() has been executed to reorder ids array after repayment",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The whileBorrowing() modifier determines if the contract is borrowing by checking if the first credit position (ids[0]) has outstanding principal",
+    "The stepQ() function compacts the ids array by moving fully repaid positions to the front (lower indices) to maintain a contiguous queue",
+    "Consequently, after partial repayment of multiple positions, the first position in the array may have zero principal while subsequent positions retain outstanding debt",
+    "When declareInsolvent() is invoked during liquidation, the whileBorrowing() check incorrectly evaluates to false because it only inspects the first position's principal",
+    "This prevents the arbiter from declaring insolvency despite the contract having legitimate bad debt in other active credit positions"
+  ],
+  "metadata": {
+    "solodit_id": "6235",
+    "source_link": "https://code4rena.com/reports/2022-11-debtdao",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic",
+      "Liquidation"
+    ],
+    "ingested_at": "2026-02-19T01:13:05.462711+00:00",
+    "title": "[H-01] Call to declareInsolvent() would revert when contract status reaches liquidation point after repayment of credit position 1",
+    "impact": "HIGH"
+  }
+}

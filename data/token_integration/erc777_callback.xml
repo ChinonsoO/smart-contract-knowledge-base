@@ -1,0 +1,218 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="token_integration" subcategory="erc777_callback">
+  <vulnerability category="token_integration" subcategory="erc777_callback">
+    <pattern>read_only_reentrancy_via_erc777_callback</pattern>
+    <exploit>
+      <protocol>Angle Protocol</protocol>
+      <loss>Excessive agToken rewards minted</loss>
+      <date>2023-06</date>
+      <severity>MEDIUM</severity>
+      <entry_function>_swap</entry_function>
+      <steps>
+        <step index="1">Attacker initiates swap from ERC777 collateral to agToken in Swapper contract</step>
+        <step index="2">During ERC777 transfer hook, attacker reentrantly calls SavingsVest.accrue() before agToken is minted</step>
+        <step index="3">getCollateralRatio() returns inflated collateral ratio because collateral balance increased but agToken supply unchanged</step>
+        <step index="4">Contract calculates and mints additional rewards based on the manipulated collateral ratio exceeding threshold</step>
+      </steps>
+      <code_snippet>IERC20(tokenIn).safeTransferFrom(msg.sender, address(this), amountIn);
+// ERC777 hook executes here - reentrancy point
+if (collatInfo.isManaged &gt; 0) {
+    LibManager.invest(amountIn, collatInfo.managerData.config);
+}
+IAgToken(tokenOut).mint(to, amountOut);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Collateral token implements ERC777 with tokensReceived callback hooks</precondition>
+      <precondition type="timing" level="REQUIRED">Reentrant call must execute after collateral transfer but before agToken mint updates normalizedStables</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Protocol contains view function calculating collateral ratio based on balances that is called during reentrancy</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">ERC777 standard includes callback hooks (tokensReceived) that execute before balance updates complete, enabling reentrancy</step>
+      <step index="2">Swap logic transfers collateral tokens prior to minting agToken, creating temporary state inconsistency in protocol accounting</step>
+      <step index="3">During the callback window, collateral assets are recorded as deposited but agToken supply remains unchanged, artificially inflating collateral ratio calculations</step>
+      <step index="4">View functions reading this ratio return incorrect values to external callers during the reentrant execution</step>
+      <step index="5">Economic mechanisms using these view functions (reward distribution) execute with manipulated data, minting excess tokens to the attacker</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>20820</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-01-dev-test-repo</source_link>
+      <quality_score>4</quality_score>
+      <tags>ERC777, Read-only Reentrancy</tags>
+      <ingested_at>2026-02-19T03:29:28.953103+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="token_integration" subcategory="erc777_callback">
+    <pattern>Reentrancy via ERC777 tokensToSend Hook Inflating Balance-Difference Calculations</pattern>
+    <exploit>
+      <protocol>Rubicon</protocol>
+      <loss>Excess share minting (attacker mints 2x shares relative to actual deposited assets)</loss>
+      <date>2022-05</date>
+      <severity>HIGH</severity>
+      <entry_function>_deposit</entry_function>
+      <steps>
+        <step index="1">Attacker initiates deposit with minimal amount of ERC777 token, triggering the tokensToSend pre-transfer hook before balances update</step>
+        <step index="2">Hook callback re-enters deposit function before original transfer completes, capturing identical pre-deposit balance state for second calculation</step>
+        <step index="3">Both deposit executions calculate minted shares based on final balance minus the shared initial snapshot, resulting in double-counting of deposited assets</step>
+      </steps>
+      <code_snippet>uint256 _before = underlyingToken.balanceOf(address(this));
+underlyingToken.transferFrom(msg.sender, address(this), assets);
+uint256 _after = underlyingToken.balanceOf(address(this));
+assets = _after.sub(_before);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Contract calculates deposited amount using difference between pre-transfer and post-transfer balances</precondition>
+      <precondition type="state" level="REQUIRED">Underlying token implements ERC777 standard with tokensToSend callback functionality</precondition>
+      <precondition type="access" level="REQUIRED">Deposit function lacks reentrancy guard or mutual exclusion mechanism</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The vulnerable function determines deposit amounts by comparing contract token balance before and after transferFrom execution</step>
+      <step index="2">ERC777 standard executes sender callbacks via tokensToSend before modifying balances, creating a reentrancy window during the transfer</step>
+      <step index="3">Attacker exploits this window to recursively call deposit, causing multiple executions to reference the same stale pre-transfer balance</step>
+      <step index="4">Each execution calculates shares using the total contract balance increase across all transfers, inflating the apparent deposit amount and minting disproportionate shares</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>2497</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-05-rubicon</source_link>
+      <quality_score>4</quality_score>
+      <tags>ERC777, Reentrancy</tags>
+      <ingested_at>2026-02-19T03:30:05.723168+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="token_integration" subcategory="erc777_callback">
+    <pattern>erc777_tokensReceived_hook_revert</pattern>
+    <exploit>
+      <protocol>Putty</protocol>
+      <loss>Denial of Service (user funds locked in contract)</loss>
+      <date>2022-06</date>
+      <severity>Medium</severity>
+      <entry_function>withdraw</entry_function>
+      <steps>
+        <step index="1">Fee rate is set to non-zero, enabling fee transfer mechanism to owner during withdrawals</step>
+        <step index="2">Owner address is configured to point to a contract implementing a malicious tokensReceived hook that always reverts</step>
+        <step index="3">User attempts to withdraw strike amount, triggering an ERC777 token transfer of the fee to the owner</step>
+        <step index="4">ERC777 token contract calls tokensReceived on the owner contract, causing revert and blocking the entire withdrawal transaction</step>
+      </steps>
+      <code_snippet>function withdraw(Order memory order) public {
+    // transfer strike to owner if put is expired or call is exercised
+    if ((order.isCall &amp;&amp; isExercised) || (!order.isCall &amp;&amp; !isExercised)) {
+        uint256 feeAmount = 0;
+        if (fee &gt; 0) {
+            feeAmount = (order.strike * fee) / 1000;
+            ERC20(order.baseAsset).safeTransfer(owner(), feeAmount);
+        }
+        ERC20(order.baseAsset).safeTransfer(msg.sender, order.strike - feeAmount);
+        return;
+    }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">baseAsset token implements ERC777 standard with functional tokensReceived hook</precondition>
+      <precondition type="state" level="REQUIRED">fee rate is greater than 0 (non-zero)</precondition>
+      <precondition type="access" level="REQUIRED">owner address is a contract implementing ERC777Recipient interface with reverting tokensReceived logic</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The withdraw function transfers a fee to the owner address before sending the remaining strike amount to the user</step>
+      <step index="2">ERC777 standard requires calling the tokensReceived hook on the recipient when the recipient is a contract</step>
+      <step index="3">A malicious owner can implement the tokensReceived hook to unconditionally revert on any token reception</step>
+      <step index="4">The revert in the fee transfer propagates up the call stack and causes the entire withdraw function to fail, blocking all users from retrieving their funds</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>2939</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-06-putty</source_link>
+      <quality_score>4</quality_score>
+      <tags>DOS, ERC20, ERC777, Withdraw Pattern</tags>
+      <ingested_at>2026-02-19T03:30:53.169684+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="token_integration" subcategory="erc777_callback">
+    <pattern>ERC777 Reentrancy via Callback before State Update</pattern>
+    <exploit>
+      <protocol>Buffer Finance</protocol>
+      <loss>Double refund / Token theft</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>resolveQueuedTrades</entry_function>
+      <steps>
+        <step index="1">Attacker initializes a queued trade using an ERC777 token (e.g., SUSHI) as the payment asset</step>
+        <step index="2">Keeper invokes resolveQueuedTrades() which internally calls _openQueuedTrade() to process the queue</step>
+        <step index="3">During execution, if revisedFee &lt; totalFee, the contract transfers the excess fee back to the attacker before updating the queued state flag</step>
+        <step index="4">The ERC777 token's receiver hook triggers on the transfer, allowing the attacker to reenter the contract</step>
+        <step index="5">Attacker calls cancelQueuedTrade() during the callback; since isQueued remains true, the cancellation succeeds and refunds the full totalFee</step>
+        <step index="6">Execution returns to _openQueuedTrade() which sets isQueued = false, completing the trade opening</step>
+        <step index="7">Attacker receives both the partial refund from the trade resolution and the full refund from the cancellation, extracting excess tokens from the contract</step>
+      </steps>
+      <code_snippet>function _openQueuedTrade(uint256 queueId, uint256 price) internal {
+    ...
+    if (revisedFee &lt; queuedTrade.totalFee) {
+        tokenX.transfer(
+            queuedTrade.user,
+            queuedTrade.totalFee - revisedFee
+        );
+    }
+    queuedTrade.isQueued = false;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Token must implement ERC777 standard with receiver callback hooks</precondition>
+      <precondition type="state" level="REQUIRED">Trade state must remain 'queued' during the external token transfer</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must have an active queued trade position eligible for cancellation</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Revised fee must be less than total fee to trigger a refund transfer</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Identify that _openQueuedTrade performs an external call to tokenX.transfer() before updating the queuedTrade.isQueued state variable</step>
+      <step index="2">Recognize that ERC777 tokens execute a callback hook (tokensReceived) on the recipient during transfers</step>
+      <step index="3">Deduce that the attacker can implement a malicious tokensReceived hook to reenter the BufferRouter contract</step>
+      <step index="4">Observe that cancelQueuedTrade() checks if isQueued is true to authorize refunds; since the state update hasn't occurred, this check passes during reentrancy</step>
+      <step index="5">Conclude that the attacker receives both the partial refund from the trade resolution and the full refund from the cancellation, resulting in stolen funds</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3627</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-11-buffer-judging/issues/130</source_link>
+      <quality_score>5</quality_score>
+      <tags>CEI, ERC777, Reentrancy</tags>
+      <ingested_at>2026-02-19T03:31:31.586932+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="token_integration" subcategory="erc777_callback">
+    <pattern>erc777_tokensender_callback_reentrancy</pattern>
+    <exploit>
+      <protocol>SIZE</protocol>
+      <loss>Token theft from auction global pool via inflated auction balances</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>createAuction</entry_function>
+      <steps>
+        <step index="1">Attacker registers their address as an ERC777TokensSender implementer in the ERC1820Registry</step>
+        <step index="2">Attacker initiates createAuction with ERC777 token, triggering the tokensToSend hook during token transfer</step>
+        <step index="3">In the tokensToSend callback, attacker re-enters createAuction before state updates complete</step>
+        <step index="4">Multiple auctions are created with totalBaseAmounts summing to greater than actual tokens transferred</step>
+      </steps>
+      <code_snippet>function tokensToSend(address operator, address from, address to, uint256 amount, bytes calldata userData, bytes calldata operatorData) external {
+    if(entry == 0){
+        entry += 1;
+        seller.createAuction(amount_cut_tax, ...);
+        return;
+    }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Attacker must register as ERC777TokensSender implementer in ERC1820Registry</precondition>
+      <precondition type="state" level="REQUIRED">Base token must implement ERC777 standard with transfer hooks</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Target function lacks reentrancy protection (no mutex or checks-effects-interactions pattern)</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">ERC777 tokens invoke registered hook contracts via ERC1820Registry during transfers</step>
+      <step index="2">The createAuction function transfers tokens before establishing final state or checking reentrancy</step>
+      <step index="3">During token transfer, the attacker's registered tokensToSend hook executes before the transfer completes</step>
+      <step index="4">The hook re-enters createAuction, creating new auction entries while the original call is mid-execution</step>
+      <step index="5">Sum of auction totalBaseAmounts exceeds contract token balance, allowing withdrawal of unbacked funds from global pool</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5825</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-11-size</source_link>
+      <quality_score>5</quality_score>
+      <tags>ERC777, Reentrancy</tags>
+      <ingested_at>2026-02-19T03:32:26.536444+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

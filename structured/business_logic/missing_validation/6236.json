@@ -1,0 +1,60 @@
+{
+  "entry_id": "business_logic/missing_validation#6236",
+  "category": "business_logic",
+  "subcategory": "missing_validation",
+  "vulnerability_pattern": "Missing validation that a referenced contract/address is registered/authorized before applying business-logic defaults, enabling unintended fund routing",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "All newly received push-payment revenue tokens can be routed entirely to the treasury instead of being split/escrowed for lenders, preventing lenders from receiving revenue.",
+    "date": "2022-11",
+    "severity": "HIGH",
+    "entry_function": "claimRevenue(address revenueContract, address token, bytes claimData)",
+    "steps": [
+      "Ensure there exists at least one revenue token whose balance in the spigot increases via push payments (tokens are sent directly to the spigot over time).",
+      "Call claimRevenue with a non-registered/non-existent revenueContract address (e.g., address(0)) and the target token.",
+      "Because the revenueContract is unregistered, claimFunction and ownerSplit read as default zero values; the logic treats it as push-payments and computes claimed as the balance delta.",
+      "The computed escrowedAmount becomes zero due to ownerSplit = 0, causing the entire claimed amount to be sent to the treasury and none to escrow.",
+      "Repeat periodically to continually divert all incoming push-payment revenue away from lender escrow regardless of the intended configured split."
+    ],
+    "code_snippet": "if(self.settings[revenueContract].claimFunction == bytes4(0)) {\n    // push payments\n    claimed = existingBalance - self.escrowed[token];\n}\n\nuint256 escrowedAmount = claimed * self.settings[revenueContract].ownerSplit / 100;\n"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The provided revenueContract address is not registered in the settings mapping, so claimFunction and ownerSplit resolve to their default zero values.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "The token used for revenue increases the spigot balance via push payments (direct transfers), so claimed can be derived from balance delta without executing an external claim function.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "An attacker (e.g., borrower) can call the revenue-claim entry function with arbitrary revenueContract and token parameters without being restricted to only registered revenue contracts.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The claim path reads revenue-contract configuration from a mapping keyed by the provided revenueContract address.",
+    "If the address was never registered, mapping reads return default zero values for both claimFunction and ownerSplit.",
+    "A zero claimFunction is interpreted as the push-payment mode, so claimed is computed as (current token balance - previously escrowed accounting) rather than invoking an authorized claim routine.",
+    "A zero ownerSplit makes escrowedAmount equal to zero, so none of claimed is credited to escrow and the full claimed amount is routed to the treasury.",
+    "Therefore, by repeatedly calling the function with an unregistered revenueContract, an attacker can systematically prevent lender escrow from receiving any of the push-payment revenue."
+  ],
+  "metadata": {
+    "solodit_id": "6236",
+    "source_link": "https://code4rena.com/reports/2022-11-debtdao",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic",
+      "Validation"
+    ],
+    "ingested_at": "2026-02-18T18:44:07.584009+00:00",
+    "title": "[H-02] Non-existing revenue contract can be passed to claimRevenue to send all tokens to treasury",
+    "impact": "HIGH"
+  }
+}

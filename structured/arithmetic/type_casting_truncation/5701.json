@@ -1,0 +1,59 @@
+{
+  "entry_id": "arithmetic/type_casting_truncation#5701",
+  "category": "arithmetic",
+  "subcategory": "type_casting_truncation",
+  "vulnerability_pattern": "Inconsistent rounding/truncation across equivalent valuation paths leads to inequality checks failing, causing state-transition logic (e.g., debt forgiveness) to be skipped despite full asset liquidation",
+  "exploit_instance": {
+    "protocol": "Sherlock (Isomorph / Velo Vault)",
+    "loss": "Residual bad debt can persist after a full collateral liquidation, leaving accounting inconsistent (debt not forgiven even though collateral is exhausted).",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "liquidate (Vault_Velo.sol liquidation flow around proposedLiquidationAmount vs totalUserCollateral check)",
+    "steps": [
+      "A borrower holds multiple collateral items (e.g., NFTs) whose priced values include fractional components that will be truncated in integer math.",
+      "The system computes total collateral value by summing pooled tokens first and pricing once, producing a value truncated only once (totalUserCollateral).",
+      "A liquidator proposes to liquidate all collateral, and the system computes proposed returned capital by pricing each item individually and summing, causing multiple truncations (proposedLiquidationAmount).",
+      "Because per-item truncation reduces the summed result, proposedLiquidationAmount can be strictly less than totalUserCollateral even when all collateral is taken.",
+      "The liquidation proceeds but the condition intended to detect full liquidation (`proposedLiquidationAmount >= totalUserCollateral`) fails, so the bad-debt clearing branch is not executed and residual debt remains."
+    ],
+    "code_snippet": "uint256 totalUserCollateral = totalCollateralValue(_collateralAddress, _loanHolder);\nuint256 proposedLiquidationAmount;\n{\n    uint256 liquidationAmount = viewLiquidatableAmount(totalUserCollateral, 1 ether, isoUSDBorrowed, liquidatableMargin);\n    require(liquidationAmount > 0 , \"Loan not liquidatable\");\n    proposedLiquidationAmount = _calculateProposedReturnedCapital(_collateralAddress, _loanNFTs, _partialPercentage);\n    require(proposedLiquidationAmount <= liquidationAmount, \"excessive liquidation suggested\");\n}\nuint256 isoUSDreturning = proposedLiquidationAmount*LIQUIDATION_RETURN/LOAN_SCALE;\nif(proposedLiquidationAmount >= totalUserCollateral){\n    //@audit bad debt cleared here\n}\n\nfunction totalCollateralValue(address _collateralAddress, address _owner) public view returns(uint256){\n    NFTids memory userNFTs = loanNFTids[_collateralAddress][_owner];\n    IDepositReceipt depositReceipt = IDepositReceipt(_collateralAddress);\n    uint256 totalPooledTokens;\n    for(uint256 i =0; i < NFT_LIMIT; i++){\n        if (userNFTs.ids[i] != 0){\n            totalPooledTokens += depositReceipt.pooledTokens(userNFTs.ids[i]);\n        }\n    }\n    return(depositReceipt.priceLiquidity(totalPooledTokens));\n}\n\nfunction _calculateProposedReturnedCapital(address _collateralAddress, CollateralNFTs calldata _loanNFTs, uint256 _partialPercentage) internal view returns(uint256){\n    uint256 proposedLiquidationAmount;\n    require(_partialPercentage <= LOAN_SCALE, \"partialPercentage greater than 100%\");\n    for(uint256 i = 0; i < NFT_LIMIT; i++){\n        if(_loanNFTs.slots[i] < NFT_LIMIT){\n            if((i == NFT_LIMIT -1) && (_partialPercentage > 0) && (_partialPercentage < LOAN_SCALE) ){\n                proposedLiquidationAmount += ((_priceCollateral(IDepositReceipt(_collateralAddress), _loanNFTs.ids[i]) * _partialPercentage)/ LOAN_SCALE);\n            } else {\n                proposedLiquidationAmount += _priceCollateral(IDepositReceipt(_collateralAddress), _loanNFTs.ids[i]);\n            }\n        }\n    }\n    return proposedLiquidationAmount;\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Borrower must be liquidatable and end up with insufficient collateral value to cover the entire debt (bad debt scenario possible).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Collateral value computation uses integer math with truncation/rounding down, and the borrower holds multiple collateral items so per-item pricing truncates multiple times.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Price/amounts must be such that truncation causes proposedLiquidationAmount to fall below totalUserCollateral while still representing liquidation of all collateral (e.g., fractional per-item values).",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Debt forgiveness is gated by an inequality check intended to detect when all collateral is liquidated (`proposedLiquidationAmount >= totalUserCollateral`).",
+    "The two compared quantities are computed via different aggregation orders: sum-then-price (single truncation) vs price-then-sum (multiple truncations).",
+    "With truncating integer arithmetic, price-then-sum can undercount relative to sum-then-price even for the same underlying collateral set.",
+    "Therefore the full-liquidation condition can evaluate false even when all collateral is actually taken, skipping the bad-debt clearing branch and leaving residual debt recorded."
+  ],
+  "metadata": {
+    "solodit_id": "5701",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Array",
+      "Truncation"
+    ],
+    "ingested_at": "2026-02-18T18:16:34.688315+00:00",
+    "title": "M-9: Bad debt may persist even after complete liquidation in Velo Vault due to truncation",
+    "impact": "MEDIUM"
+  }
+}

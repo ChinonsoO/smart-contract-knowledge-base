@@ -1,0 +1,65 @@
+{
+  "entry_id": "reentrancy/read_only_reentrancy#18434",
+  "category": "reentrancy",
+  "subcategory": "read_only_reentrancy",
+  "vulnerability_pattern": "Read-only reentrancy arising from violation of Checks-Effects-Interactions pattern where state variables are updated after external calls to callback-enabled tokens, allowing view functions to return stale or inconsistent data during reentrant execution while reentrancy guards only protect state-modifying functions",
+  "exploit_instance": {
+    "protocol": "Beanstalk Wells",
+    "loss": "None direct (potential oracle manipulation leading to economic attacks on integrated protocols)",
+    "date": "",
+    "severity": "HIGH",
+    "entry_function": "removeLiquidity",
+    "steps": [
+      "Attacker deploys or uses a Well containing ERC-777 or other callback-enabled tokens (ERC-677, ERC-223) that execute hooks on transfer",
+      "Attacker initiates removeLiquidity (or similar operation) which triggers external token transfers before updating internal reserve storage",
+      "Token callback executes during the transfer, giving control flow to attacker contract before reserves are updated",
+      "Attacker contract reentrantly calls getReserves() or similar view functions, which are not blocked by nonReentrant modifiers",
+      "View functions return stale pre-update reserve values (e.g., showing full reserves when tokens are being removed), allowing manipulation of dependent price oracles"
+    ],
+    "code_snippet": "function removeLiquidity(uint lpAmountIn, uint[] calldata minTokenAmountsOut, address recipient) external nonReentrant returns (uint[] memory tokenAmountsOut) {\n    IERC20[] memory _tokens = tokens();\n    uint[] memory reserves = _updatePumps(_tokens.length);\n    uint lpTokenSupply = totalSupply();\n    tokenAmountsOut = new uint[](_tokens.length);\n    _burn(msg.sender, lpAmountIn);\n    \n    for (uint i; i < _tokens.length; ++i) {\n        tokenAmountsOut[i] = (lpAmountIn * reserves[i]) / lpTokenSupply;\n        _tokens[i].safeTransfer(recipient, tokenAmountsOut[i]); // @audit external call\n        reserves[i] = reserves[i] - tokenAmountsOut[i];\n    }\n    _setReserves(reserves); // @audit state updated after external call\n    emit RemoveLiquidity(lpAmountIn, tokenAmountsOut);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Contract uses ERC-777, ERC-677, or other token standards implementing transfer callbacks (hooks)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Contract violates CEI pattern by updating storage state after external calls rather than before",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "View functions reading critical state (e.g., getReserves) are publicly accessible and not protected by reentrancy guards",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Protocol serves as price oracle or reserve data source for external DeFi protocols",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Identify that the contract violates the Checks-Effects-Interactions pattern by performing external token transfers before updating internal reserve state variables",
+    "Recognize that ERC-777 and similar token standards execute callback hooks (tokensToSend/tokensReceived) during transfers, allowing attackers to hijack control flow mid-execution",
+    "Realize that standard nonReentrant modifiers only prevent state-changing reentrancy but do not block static calls to view functions, enabling read-only reentrancy attacks",
+    "Understand that during the callback execution, getReserves() returns stale values because _setReserves() has not yet executed, creating a temporary state inconsistency",
+    "Conclude that external protocols consuming these reserves as price oracles receive manipulated data, enabling economic exploits such as incorrect liquidations or undercollateralized borrowing"
+  ],
+  "metadata": {
+    "solodit_id": "18434",
+    "source_link": "https://github.com/solodit/solodit_content/blob/main/reports/Cyfrin/2023-06-16-Beanstalk%20wells.md",
+    "quality_score": 5,
+    "tags": [
+      "Read-only Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T03:05:26.425052+00:00",
+    "title": "Read-only reentrancy",
+    "impact": "HIGH"
+  }
+}

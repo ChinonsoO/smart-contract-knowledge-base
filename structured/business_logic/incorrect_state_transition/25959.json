@@ -1,0 +1,59 @@
+{
+  "entry_id": "business_logic/incorrect_state_transition#25959",
+  "category": "business_logic",
+  "subcategory": "incorrect_state_transition",
+  "vulnerability_pattern": "Incorrect state transition ordering causes double-counting of pending balances when computing proportional rewards after a state-changing finalize/close operation.",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Over-distribution of reward tokens from the reserve due to rewards being computed over an inflated post-close reserve baseline (counts the next draw's pending reserve as well).",
+    "date": "2023-08",
+    "severity": "HIGH",
+    "entry_function": "rngComplete",
+    "steps": [
+      "An actor queries a view-like reward estimate via a rewards computation that uses `reserve + reserveForOpenDraw` prior to closing, obtaining an expected payout baseline.",
+      "The actor triggers draw closure through the completion function, which calls the pool's close/finalize logic that moves the previous `reserveForOpenDraw` into `reserve`.",
+      "After the close, the contract recomputes rewards using `reserve + reserveForOpenDraw` again, now unintentionally including the next draw's pending reserve in the fraction base.",
+      "Rewards are paid out using this inflated base, causing recipients to receive more tokens than intended."
+    ],
+    "code_snippet": "uint32 drawId = prizePool.closeDraw(_randomNumber);\n\nuint256 futureReserve = prizePool.reserve() + prizePool.reserveForOpenDraw();\nuint256[] memory _rewards = RewardLib.rewards(auctionResults, futureReserve);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The close/finalize operation must transition pending reserve for the just-open draw into the main reserve before rewards are computed in the same transaction.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "A separate pending reserve bucket for the newly opened draw exists immediately after closing (i.e., `reserveForOpenDraw` is non-zero or can become non-zero for the next draw), so `reserve + reserveForOpenDraw` post-close exceeds the intended baseline.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "The caller can invoke the completion/close pathway (directly or via a relayer mechanism) without additional restrictive authorization that prevents arbitrary actors from timing the call.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Rewards are designed to be a fraction of reserve-related value, so the correctness depends on using the right reserve baseline at the moment of distribution.",
+    "Before closing, using `reserve + pendingForOpenDraw` is appropriate because the pending amount will be rolled into reserve upon closing.",
+    "The completion function closes the draw first, which moves the previously pending amount into the main reserve, updating `reserve()` to what was previously `reserve + pending`.",
+    "Computing rewards after closing as `reserve() + reserveForOpenDraw()` counts the just-added pending amount (now inside `reserve()`) plus the next draw's pending amount, inflating the base and overpaying rewards.",
+    "Mitigation is to compute rewards using only the post-close `reserve()` (or compute the baseline before closing), ensuring exactly one draw's pending reserve is accounted for."
+  ],
+  "metadata": {
+    "solodit_id": "25959",
+    "source_link": "https://code4rena.com/reports/2023-08-pooltogether",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic",
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T18:27:17.393911+00:00",
+    "title": "[H-01] Too many rewards are distributed when a draw is closed",
+    "impact": "HIGH"
+  }
+}

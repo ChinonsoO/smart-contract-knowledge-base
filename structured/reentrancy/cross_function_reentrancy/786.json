@@ -1,0 +1,65 @@
+{
+  "entry_id": "reentrancy/cross_function_reentrancy#786",
+  "category": "reentrancy",
+  "subcategory": "cross_function_reentrancy",
+  "vulnerability_pattern": "State-update-before-interaction reentrancy with iterative privilege escalation",
+  "exploit_instance": {
+    "protocol": "Kuiper",
+    "loss": "Total basket funds",
+    "date": "N/A",
+    "severity": "HIGH",
+    "entry_function": "settleAuction",
+    "steps": [
+      "Attacker calls bondForRebalance at calculated time to ensure newRatio < basket.ibRatio()",
+      "Attacker deploys malicious ERC20 token that reenters Auction.settleAuction during transferFrom hook",
+      "Attacker calls settleAuction with malicious inputToken triggering recursive reentrancy before parent call completion",
+      "Each nested call calculates newRatio using the already-decreased ibRatio from parent call's state update",
+      "Progressively lower tokensNeeded threshold allows extracting more tokens each iteration until basket is drained"
+    ],
+    "code_snippet": "uint256 a = factory.auctionMultiplier() * basket.ibRatio();\nuint256 b = (bondTimestamp - auctionStart) * BASE / factory.auctionDecrement();\nuint256 newRatio = a - b;\nrequire(IERC20(pendingTokens[i]).balanceOf(address(basket)) >= tokensNeeded);"
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "bondForRebalance must be called when newRatio < basket.ibRatio()",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Auction contract has unlimited token approval from Basket",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Caller must be the active auction bonder",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Pending weights are not cleared between reentrant executions",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "settleAuction calculates tokensNeeded based on basket.ibRatio() to enforce minimum basket balance",
+    "The function commits state update updateIBRatio(newRatio) before completing external token transfers",
+    "Malicious input token triggers reentrancy; nested calls read the updated (lower) ibRatio from storage",
+    "Decreasing ibRatio causes geometric decay of newRatio (newRatio = 2*ibRatio - constant), lowering tokensNeeded",
+    "Attacker extracts maximum allowable tokens each iteration by carefully selecting outputWeights until basket is empty"
+  ],
+  "metadata": {
+    "solodit_id": "786",
+    "source_link": "https://code4rena.com/reports/2021-09-defiprotocol",
+    "quality_score": 5,
+    "tags": [
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T03:03:15.011113+00:00",
+    "title": "[H-01] Re-entrancy in settleAuction allow stealing all funds",
+    "impact": "HIGH"
+  }
+}

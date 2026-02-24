@@ -1,0 +1,720 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="vault_yield" subcategory="share_inflation">
+  <vulnerability category="vault_yield" subcategory="share_inflation">
+    <pattern>ERC4626 vault mint function incorrectly mints asset amount instead of share amount, causing share inflation when vault has accrued yield</pattern>
+    <exploit>
+      <protocol>Tribe</protocol>
+      <loss>Vault asset drain via share inflation arbitrage</loss>
+      <date>2022-02</date>
+      <severity>HIGH</severity>
+      <entry_function>mint(uint256 shares, address to)</entry_function>
+      <steps>
+        <step index="1">Attacker identifies vault state where totalAssets exceeds totalSupply (yield accrued)</step>
+        <step index="2">Attacker calls mint(shares=X) which calculates required assets via previewMint</step>
+        <step index="3">Contract transfers correct asset amount but mints asset amount worth of shares instead of X shares</step>
+        <step index="4">Attacker receives disproportionately high share count (inflated shares) relative to assets deposited</step>
+        <step index="5">Attacker redeems inflated shares for proportional share of total assets, extracting profit and draining vault</step>
+      </steps>
+      <code_snippet>function mint(uint256 shares, address to) public virtual returns (uint256 amount) {
+    amount = previewMint(shares);
+    asset.safeTransferFrom(msg.sender, address(this), amount);
+    _mint(to, amount); // Bug: should mint `shares`, not `amount`
+    emit Deposit(msg.sender, to, amount, shares);
+    afterDeposit(amount, shares);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">totalAssets &gt; totalSupply (vault has accumulated yield)</precondition>
+      <precondition type="access" level="REQUIRED">mint function is publicly accessible without restrictions</precondition>
+      <precondition type="economic" level="REQUIRED">Exchange rate between shares and assets diverges from 1:1</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">ERC4626 mint function allows users to specify exact shares to mint in exchange for proportional assets</step>
+      <step index="2">Implementation error passes the calculated asset amount to _mint instead of the requested share amount</step>
+      <step index="3">When vault has accrued yield, the asset amount required exceeds the share amount (price &gt; 1)</step>
+      <step index="4">User receives more shares than entitled to, creating an accounting discrepancy and inflating total supply</step>
+      <step index="5">Attacker exploits inflated share balance to redeem for disproportionate share of total assets, enabling drainage through repeated cycles</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>1544</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-02-tribe-turbo</source_link>
+      <quality_score>4</quality_score>
+      <tags>ERC4626, Share Inflation</tags>
+      <ingested_at>2026-02-19T05:07:39.635459+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="vault_yield" subcategory="share_inflation">
+    <pattern>ERC4626MaxFunctionsIgnoreWithdrawalRestrictions</pattern>
+    <exploit>
+      <protocol>Maia DAO</protocol>
+      <loss>EIP-4626 compliance violation, potential integration failures</loss>
+      <date>2023-05</date>
+      <severity>MEDIUM</severity>
+      <entry_function>maxWithdraw</entry_function>
+      <steps>
+        <step index="1">External integrator queries maxWithdraw or maxRedeem to check withdrawal capability during restricted period</step>
+        <step index="2">Function returns user's full token balance instead of 0, falsely indicating withdrawal is possible</step>
+        <step index="3">Integrator proceeds with withdraw/redeem transaction which reverts due to time-based restrictions, wasting gas or breaking protocol logic</step>
+      </steps>
+      <code_snippet>function maxWithdraw(address user) public view virtual override returns (uint256) {
+    return balanceOf[user];
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault withdrawals are temporarily disabled or time-restricted</precondition>
+      <precondition type="state" level="REQUIRED">User holds a positive balance of vault shares</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">Query occurs outside the allowed withdrawal window</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">EIP-4626 specification mandates that maxWithdraw and maxRedeem MUST return 0 when withdrawals are entirely disabled, even temporarily</step>
+      <step index="2">The vault implements time-based restrictions preventing withdrawals except during specific monthly windows (1st Tuesday)</step>
+      <step index="3">maxWithdraw and maxRedeem functions are implemented to always return balanceOf[user] without checking the current withdrawal restriction state</step>
+      <step index="4">This non-compliance misleads external protocols that rely on these view functions to determine withdrawal eligibility, causing failed transactions or breaking composability</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>26085</solodit_id>
+      <source_link>https://code4rena.com/reports/2023-05-maia</source_link>
+      <quality_score>5</quality_score>
+      <tags>EIP-4626, ERC4626</tags>
+      <ingested_at>2026-02-19T05:08:36.192258+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="vault_yield" subcategory="share_inflation">
+    <pattern>Vault Share Inflation via Collateral Manipulation</pattern>
+    <exploit>
+      <protocol>Curve Finance</protocol>
+      <loss>Variable (demonstrated as 5 ETH profit in example scenario)</loss>
+      <date>Not specified</date>
+      <severity>HIGH</severity>
+      <entry_function>create_loan, repay, exchange</entry_function>
+      <steps>
+        <step index="1">Attacker initializes an empty tick with 1 wei share and minimal collateral to establish baseline ratio</step>
+        <step index="2">Attacker inflates collateral without increasing share count by executing cyclic create_loan()+repay() operations, leveraging rounding errors to increase collateral by 1.5x per iteration</step>
+        <step index="3">Attacker front-runs victim's deposit transaction to inflate tick collateral to specific ratio (e.g., 10 ETH + 1 wei)</step>
+        <step index="4">Victim deposits substantial collateral but receives only 1 wei share due to rounding error in share calculation formula: existing_shares * deposit / total_collateral</step>
+        <step index="5">Attacker liquidates position to withdraw 50% of total tick assets, profiting from the disproportionate share ownership</step>
+      </steps>
+      <code_snippet>// Share calculation with rounding error
+shares = existing_shares * deposit_amount / total_collateral
+// Example: 1 wei * 20 ETH / (10 ETH + 1 wei) = 1 wei share
+
+// Collateral inflation mechanism
+// Initial: 1 wei share, 106 wei collateral  
+// Deposit: (106 * 2 - 1) wei
+// Minted shares: 1 * (212-1) / 106 = 1 wei (rounded down)
+// After repay: collateral increases to ~106 * 3 / 2 wei
+// 100 iterations inflate 106 wei to 42 ETH without changing share count</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Target vault/tick must contain exactly 1 wei share (minimal share state)</precondition>
+      <precondition type="timing" level="REQUIRED">Attacker must be able to front-run victim deposit transactions via mempool monitoring</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Cost of executing inflation cycles (gas fees) must be less than extracted profit</precondition>
+      <precondition type="access" level="REQUIRED">Protocol must permit arbitrary deposit amounts without minimum thresholds or virtual offsets</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Identify that share minting uses proportional calculation with integer division: shares = existing_shares * deposit / collateral</step>
+      <step index="2">Recognize that when existing_shares equals 1 wei, rounding errors dominate the calculation for large collateral values</step>
+      <step index="3">Exploit the mathematical invariant that create_loan()+repay() cycles increase collateral by 1.5x per iteration without increasing share count due to rounding down</step>
+      <step index="4">Front-run victim deposit to manipulate collateral ratio such that victim's large deposit rounds down to 1 wei share</step>
+      <step index="5">Extract profit by liquidating the attacker's 1 wei share for 50% of the inflated total collateral pool</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>27853</solodit_id>
+      <source_link>https://github.com/mixbytes/audits_public/blob/master/Curve%20Finance/Curve%20Stablecoin%20(crvUSD)/README.md#2-inflation-attack-on-empty-ticks</source_link>
+      <quality_score>5</quality_score>
+      <tags>Share Inflation</tags>
+      <ingested_at>2026-02-19T05:09:24.167797+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="vault_yield" subcategory="share_inflation">
+    <pattern>ERC4626 First Depositor Share Inflation Attack</pattern>
+    <exploit>
+      <protocol>Napier</protocol>
+      <loss>2.5 ETH (25% of victim's 10 ETH deposit)</loss>
+      <date>2024-01</date>
+      <severity>HIGH</severity>
+      <entry_function>prefundedDeposit</entry_function>
+      <steps>
+        <step index="1">Attacker deposits 1 wei of ETH to mint 1 wei of shares when the vault is empty</step>
+        <step index="2">Attacker directly transfers 5 ETH worth of underlying tokens to the vault contract to inflate totalAssets without minting new shares</step>
+        <step index="3">Victim deposits 10 ETH, but due to the inflated exchange rate, receives only 1 wei of shares due to rounding down</step>
+        <step index="4">Attacker redeems their 1 wei of shares (50% of total supply) to claim half of the total assets including the victim's deposit</step>
+      </steps>
+      <code_snippet>function prefundedDeposit() external nonReentrant returns (uint256, uint256) {
+    uint256 assets = IWETH9(WETH).balanceOf(address(this)) - bufferEthCache;
+    uint256 shares = previewDeposit(assets);
+    if (assets == 0) return (0, 0);
+    if (shares == 0) revert ZeroShares();
+    ...</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault total supply of shares must be near zero (empty or first deposit state)</precondition>
+      <precondition type="access" level="REQUIRED">Attacker can directly transfer underlying tokens to the vault contract address</precondition>
+      <precondition type="timing" level="REQUIRED">Attacker must front-run or execute before the victim's deposit transaction</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Victim's deposit amount must be small enough relative to inflated assets to cause significant rounding loss</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The vault calculates totalAssets using balanceOf(address(this)), allowing direct token transfers to artificially inflate the asset count without corresponding share minting</step>
+      <step index="2">Attacker establishes a minimal share position (1 wei) to set a non-zero totalSupply baseline</step>
+      <step index="3">Direct transfer of assets into the vault increases the exchange rate (assets per share) to an extremely high value</step>
+      <step index="4">When victim deposits, the share calculation assets * totalSupply / totalAssets suffers severe rounding down due to the inflated denominator</step>
+      <step index="5">Attacker's minimal share holding represents a large percentage of total supply, allowing redemption for a disproportionate share of all vault assets including the victim's deposit</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>30578</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2024-01-napier-judging/issues/94</source_link>
+      <quality_score>5</quality_score>
+      <tags>ERC4626, First Depositor Issue, Vault</tags>
+      <ingested_at>2026-02-19T05:10:06.405192+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="vault_yield" subcategory="share_inflation">
+    <pattern>First Depositor Share Inflation Attack</pattern>
+    <exploit>
+      <protocol>Notional</protocol>
+      <loss>Partial to total loss of user deposits (e.g., 4999 BPT profit for attacker, 9999 BPT loss for victim)</loss>
+      <date>2022-09</date>
+      <severity>MEDIUM</severity>
+      <entry_function>BaseRewardPool4626.deposit(uint256 assets, address receiver)</entry_function>
+      <steps>
+        <step index="1">Attacker mints 1 strategy token by depositing 1 BPT to become the first depositor</step>
+        <step index="2">Attacker inflates the vault's total BPT balance by depositing 9999 BPT into the Aura reward pool on behalf of the vault address (receiver=vault) without minting new strategy tokens</step>
+        <step index="3">Victim deposits 19999 BPT but receives only 1 strategy token due to manipulated exchange rate (19999 * 1 / 10000), suffering significant value loss</step>
+        <step index="4">Attacker redeems their 1 strategy token to withdraw 14999 BPT, extracting profit from the victim's deposit</step>
+      </steps>
+      <code_snippet>strategyTokenAmount = (bptClaim * context.vaultState.totalStrategyTokenGlobal) / context.totalBPTHeld;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault total supply of shares is minimal (e.g., 1 wei) following the first deposit</precondition>
+      <precondition type="access" level="REQUIRED">Attacker can inflate the vault's asset balance (totalAssets) without minting corresponding shares, such as via direct deposit-on-behalf or transfer mechanisms</precondition>
+      <precondition type="state" level="REQUIRED">Vault uses standard share calculation formula: shares = (assets * totalSupply) / totalAssets</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Victim's deposit amount is insufficient to overcome the inflated price-per-share, causing integer division truncation or severe share reduction</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The vault calculates strategy tokens using the formula: shares = (assets * totalSupply) / totalAssets, which is standard for ERC4626-like vaults</step>
+      <step index="2">When totalSupply is minimal (e.g., 1) and totalAssets is artificially inflated (e.g., 10000), the effective price per share becomes extremely high (1 share = 10000 assets)</step>
+      <step index="3">Solidity's integer division truncates remainders, meaning subsequent deposits that do not meet the threshold of the inflated price per share will receive zero or significantly fewer shares than the fair market value</step>
+      <step index="4">The attacker exploits the Aura reward pool's deposit function which allows crediting assets to the vault's balance (receiver parameter) without triggering the vault's share minting logic</step>
+      <step index="5">This manipulation allows the attacker to redeem their small share position for a disproportionately large portion of the total assets, effectively stealing from subsequent depositors</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3337</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-09-notional-judging/issues/70</source_link>
+      <quality_score>4</quality_score>
+      <tags>ERC4626, First Depositor Issue, Initial Deposit</tags>
+      <ingested_at>2026-02-19T05:10:55.793522+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="vault_yield" subcategory="share_inflation">
+    <pattern>vault_oracle_decimal_mismatch</pattern>
+    <exploit>
+      <protocol>Sentiment</protocol>
+      <loss>Potential incorrect collateral valuation leading to bad debt</loss>
+      <date>2022-08</date>
+      <severity>HIGH</severity>
+      <entry_function>getPrice</entry_function>
+      <steps>
+        <step index="1">Identify ERC4626 vault where vault decimals differ from underlying asset decimals</step>
+        <step index="2">Query oracle price which uses vault decimals for both share scaling and asset normalization</step>
+        <step index="3">Receive manipulated price that is either inflated or deflated by factor of 10^(decimal difference)</step>
+        <step index="4">Exploit incorrect price for disproportionate collateral deposits or withdrawals</step>
+      </steps>
+      <code_snippet>function getPrice(address token) external view returns (uint) {
+    uint decimals = IERC4626(token).decimals();
+    return IERC4626(token).previewRedeem(
+        10 ** decimals
+    ).mulDivDown(
+        oracleFacade.getPrice(IERC4626(token).asset()),
+        10 ** decimals
+    );
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">ERC4626 vault decimals must not equal underlying token decimals</precondition>
+      <precondition type="access" level="REQUIRED">Price oracle must be consumed by lending or collateral logic</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Decimal difference must be large enough to create profitable arbitrage</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">EIP-4626 specification recommends but does not require vault decimals to match underlying asset decimals</step>
+      <step index="2">Oracle implementation incorrectly assumes vault decimals equal underlying decimals for price normalization</step>
+      <step index="3">previewRedeem returns underlying assets in asset decimals, but division uses vault decimals causing scaling error</step>
+      <step index="4">Resulting price deviation allows share value manipulation proportional to the decimal difference exponent</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3352</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-08-sentiment-judging/tree/main/025-H</source_link>
+      <quality_score>5</quality_score>
+      <tags>Decimals, ERC4626</tags>
+      <ingested_at>2026-02-19T05:11:34.592064+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="vault_yield" subcategory="share_inflation">
+    <pattern>erc4626_share_price_manipulation_via_spot_oracle</pattern>
+    <exploit>
+      <protocol>Sentiment</protocol>
+      <loss>N/A (Potential unauthorized borrowing or forced liquidations)</loss>
+      <date>2022-08</date>
+      <severity>MEDIUM</severity>
+      <entry_function>getPrice</entry_function>
+      <steps>
+        <step index="1">Attacker obtains flash loan of underlying assets and donates/transfers them directly to the ERC4626 vault, artificially inflating totalAssets without minting corresponding shares</step>
+        <step index="2">Oracle queries previewRedeem which calculates share value using spot totalAssets/totalSupply ratio, returning an inflated asset value per share</step>
+        <step index="3">Attacker uses ERC4626 LP tokens as collateral with the manipulated high valuation to borrow protocol assets exceeding legitimate collateral limits</step>
+        <step index="4">Attacker withdraws donated assets or uses borrowed funds to repay flash loan, restoring vault balance while retaining excess borrowed assets</step>
+      </steps>
+      <code_snippet>function getPrice(address token) external view returns (uint) {
+    uint decimals = IERC4626(token).decimals();
+    return IERC4626(token).previewRedeem(
+        10 ** decimals
+    ).mulDivDown(
+        oracleFacade.getPrice(IERC4626(token).asset()),
+        10 ** decimals
+    );
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault must calculate share price using spot totalAssets() rather than cached or time-weighted values</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker must possess sufficient capital or flash loan capacity to significantly alter the totalAssets/totalSupply ratio</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must be able to donate assets to vault address or execute deposits within same transaction as oracle query</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">Oracle price query and collateral valuation must occur within same block/transaction as the manipulation</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">ERC4626Oracle.getPrice relies on previewRedeem to convert share amounts to underlying asset values</step>
+      <step index="2">previewRedeem internally calls convertToAssets which computes shares multiplied by the ratio of totalAssets to totalSupply</step>
+      <step index="3">Both totalAssets and totalSupply are spot storage values that can be manipulated via direct transfers (donations) or large deposits within a single transaction</step>
+      <step index="4">Inflating totalAssets without proportionally increasing totalSupply artificially raises the asset-per-share exchange rate returned by previewRedeem</step>
+      <step index="5">The oracle adopts this manipulated spot rate for collateral valuation, enabling attackers to inflate borrowing power or trigger unjust liquidations</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3366</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-08-sentiment-judging/tree/main/133-M</source_link>
+      <quality_score>5</quality_score>
+      <tags>ERC4626, Flash Loan, Oracle</tags>
+      <ingested_at>2026-02-19T05:11:58.233914+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="vault_yield" subcategory="share_inflation">
+    <pattern>erc4626_max_mint_uncapped_supply</pattern>
+    <exploit>
+      <protocol>Sentiment</protocol>
+      <loss>Integration failure / Unexpected reverts</loss>
+      <date>2022-08</date>
+      <severity>MEDIUM</severity>
+      <entry_function>maxMint</entry_function>
+      <steps>
+        <step index="1">External protocol queries maxMint() to determine available deposit capacity before depositing</step>
+        <step index="2">Function returns type(uint256).max ignoring the maxSupply state constraint</step>
+        <step index="3">Integrator calculates deposit amount based on inflated maximum exceeding actual remaining supply</step>
+        <step index="4">Actual mint operation reverts due to supply cap violation or causes integration logic failures</step>
+      </steps>
+      <code_snippet>function maxMint(address) public view virtual returns (uint256) {
+    return type(uint256).max;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">totalSupply must be close to or have reached the maxSupply limit</precondition>
+      <precondition type="access" level="REQUIRED">external protocol or user must rely on maxMint() return value for deposit calculations</precondition>
+      <precondition type="economic" level="REQUIRED">vault must have a maxSupply cap configured limiting total share issuance</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">EIP-4626 specification mandates that maxMint() must return the maximum shares mintable without causing a revert</step>
+      <step index="2">Current implementation returns type(uint256).max regardless of the maxSupply state constraint</step>
+      <step index="3">When totalSupply approaches maxSupply, the returned value significantly exceeds actual mintable capacity</step>
+      <step index="4">External integrations relying on standard-compliant behavior experience transaction failures or incorrect capacity assessments</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3371</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-08-sentiment-judging/tree/main/500-M</source_link>
+      <quality_score>5</quality_score>
+      <tags>ERC4626</tags>
+      <ingested_at>2026-02-19T05:12:50.916146+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="vault_yield" subcategory="share_inflation">
+    <pattern>First Depositor Share Inflation</pattern>
+    <exploit>
+      <protocol>Mycelium</protocol>
+      <loss>Future depositors lose 100% of deposited funds to precision loss</loss>
+      <date>2022-10</date>
+      <severity>HIGH</severity>
+      <entry_function>deposit</entry_function>
+      <steps>
+        <step index="1">Attacker deposits minimum amount (1 wei) as first depositor to mint initial shares</step>
+        <step index="2">Attacker transfers underlying tokens directly to vault contract to artificially inflate price per share</step>
+        <step index="3">Attacker partially withdraws shares to retain balance while maintaining manipulated exchange rate</step>
+        <step index="4">Future depositor deposits significant amount but receives 0 shares due to rounding down in conversion calculation</step>
+        <step index="5">Attacker redeems remaining shares to claim disproportionate share of vault assets including future deposits</step>
+      </steps>
+      <code_snippet>function convertToShares(uint256 _tokens) public view returns (uint256) {
+    uint256 tokenSupply = totalSupply();
+    if (tokenSupply == 0) {
+        return _tokens * STARTING_SHARES_PER_LINK;
+    }
+    return _tokens.mulDivDown(totalShares, tokenSupply);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault total supply must be 0 (first depositor)</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker possesses sufficient capital to inflate asset balance significantly relative to initial deposit</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Share conversion uses floor division without minimum share enforcement or dead shares</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Vault share conversion calculates shares as assets multiplied by total supply and divided by total assets using integer arithmetic</step>
+      <step index="2">Direct token transfers bypass deposit mechanics to inflate total assets without minting corresponding shares</step>
+      <step index="3">With inflated asset-to-supply ratio, subsequent deposit calculations suffer precision loss in integer division</step>
+      <step index="4">Rounding down causes deposit amounts to return zero shares when the calculated value is less than 1 unit</step>
+      <step index="5">Attacker retains initial shares which represent a claim on the entire inflated asset pool including subsequent deposits</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3400</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-10-mycelium-judging/tree/main/001-H</source_link>
+      <quality_score>5</quality_score>
+      <tags>ERC4626, First Depositor Issue, Initial Deposit</tags>
+      <ingested_at>2026-02-19T05:13:31.762843+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="vault_yield" subcategory="share_inflation">
+    <pattern>Share Inflation via Instant Reward Distribution</pattern>
+    <exploit>
+      <protocol>Merit Circle</protocol>
+      <loss>Theft of newly distributed rewards from legitimate stakers</loss>
+      <date>2022-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>distributeRewards()</entry_function>
+      <steps>
+        <step index="1">Attacker deposits large amount of underlying tokens to acquire significant pool share (satisfying MIN_LOCK_DURATION constraint)</step>
+        <step index="2">Attacker front-runs or awaits the distributeRewards() transaction which causes an immediate surge in pointsPerShare</step>
+        <step index="3">Attacker withdraws position immediately after reward distribution captures disproportionate rewards relative to actual staking duration</step>
+        <step index="4">Attacker repeats the cycle to steal major portion of newly added rewards while bypassing flashloan protections</step>
+      </steps>
+      <code_snippet>https://github.com/sherlock-audit/2022-10-merit-circle/blob/main/merit-liquidity-mining/contracts/base/BasePool.sol#L95-L98
+https://github.com/sherlock-audit/2022-10-merit-circle/blob/main/merit-liquidity-mining/contracts/base/AbstractRewards.sol#L89-L99</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Attacker must possess or acquire sufficient capital to deposit large underlying token amounts for meaningful pool share</precondition>
+      <precondition type="timing" level="REQUIRED">Deposit transaction must execute before distributeRewards() call to benefit from pointsPerShare surge</precondition>
+      <precondition type="timing" level="REQUIRED">MIN_LOCK_DURATION prevents flashloan usage, requiring locked capital for minimum time period</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Gas costs and capital opportunity cost must be lower than value of rewards being stolen</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Reward distribution mechanism immediately increases pointsPerShare for all current depositors regardless of deposit duration</step>
+      <step index="2">Attacker can manipulate entry timing to acquire temporary large pool share immediately before reward injection</step>
+      <step index="3">Instant reward accrual grants attacker same proportional benefit as long-term stakers despite minimal exposure time</step>
+      <step index="4">Withdrawal after distribution allows extraction of value from legitimate stakers through temporal share inflation</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3473</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-10-merit-circle-judging/issues/106</source_link>
+      <quality_score>5</quality_score>
+      <tags>Front-Running, Share Inflation</tags>
+      <ingested_at>2026-02-19T05:14:23.003875+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="vault_yield" subcategory="share_inflation">
+    <pattern>First depositor share inflation causing arithmetic overflow in reward calculations</pattern>
+    <exploit>
+      <protocol>Merit Circle</protocol>
+      <loss>Denial of service locking user funds - inability to withdraw deposits due to overflow revert on all mint and burn operations</loss>
+      <date>2022-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>deposit</entry_function>
+      <steps>
+        <step index="1">Attacker deposits 1 wei to mint 1 wei of shares as the first depositor, establishing minimal total supply</step>
+        <step index="2">Attacker distributes 1000e18 reward tokens, causing pointsPerShare to inflate to approximately 3e59 via multiplication by large POINTS_MULTIPLIER and division by 1 share</step>
+        <step index="3">Victim deposits 100e18 tokens which mints approximately 150e18 shares based on normal deposit logic</step>
+        <step index="4">During reward accrual calculation in _correctPoints(), the multiplication of victim's shares (150e18) by inflated pointsPerShare (3e59) underflows int256 minimum boundary, causing transaction revert and freezing contract operations</step>
+      </steps>
+      <code_snippet>pointsPerShare += _amount * POINTS_MULTIPLIER / totalShares; // Where POINTS_MULTIPLIER = type(uint128).max and totalShares = 1 wei
+// Later in _correctPoints(): _shares * pointsPerShare overflows int256</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Total supply of shares must be minimal (0 or 1 wei) allowing first depositor to control the share-to-asset ratio and receive 1 wei of shares</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker must be able to deposit a minimal amount (1 wei) and distribute sufficiently large reward amounts to manipulate the pointsPerShare ratio to near int256 limits</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Reward calculation uses a large precision multiplier (e.g., type(uint128).max) that amplifies the inflation effect when combined with minimal share supply</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The contract implements a reward distribution mechanism using pointsPerShare accounting with an unusually large POINTS_MULTIPLIER (type(uint128).max ≈ 3.4e38) for precision scaling</step>
+      <step index="2">First depositor mints 1 wei of shares by depositing 1 wei, establishing a 1:1 base ratio that allows manipulation of the per-share value</step>
+      <step index="3">Attacker donates 1000e18 reward tokens which when processed through the distribution formula yields pointsPerShare ≈ 3e59, approaching int256 maximum bounds</step>
+      <step index="4">Subsequent user deposits trigger _correctPoints() which computes the cross product of shares and pointsPerShare; with 150e18 shares and 3e59 pointsPerShare, the product (4.5e79) exceeds int256 minimum (-2^255), causing arithmetic overflow and transaction revert that locks all funds</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3474</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-10-merit-circle-judging/issues/103</source_link>
+      <quality_score>4</quality_score>
+      <tags>Initial Deposit, Share Inflation</tags>
+      <ingested_at>2026-02-19T05:14:58.605977+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="vault_yield" subcategory="share_inflation">
+    <pattern>ERC4626 First Depositor Share Inflation</pattern>
+    <exploit>
+      <protocol>Sense</protocol>
+      <loss>Denial of service for standard depositors; griefing via minimum deposit inflation preventing user entry</loss>
+      <date>2022-11</date>
+      <severity>HIGH</severity>
+      <entry_function>mint(uint256 shares, address receiver)</entry_function>
+      <steps>
+        <step index="1">Attacker mints minimal shares (e.g., 1 wei) as the first depositor when totalSupply is zero, establishing a baseline 1:1 price ratio</step>
+        <step index="2">Attacker donates or directly transfers a large quantity of underlying assets to the vault contract, artificially inflating totalAssets() while totalSupply remains minimal</step>
+        <step index="3">Subsequent depositors must deposit proportionally massive amounts of assets to receive any shares, or their deposits round down to zero shares due to precision loss in the share calculation formula (assets * totalSupply / totalAssets)</step>
+      </steps>
+      <code_snippet>function previewMint(uint256 shares) public view virtual returns (uint256) {
+    uint256 supply = totalSupply;
+    return supply == 0 ? shares : shares.mulDivUp(totalAssets(), supply);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault totalSupply must be zero or minimal (initial deposit state)</precondition>
+      <precondition type="access" level="REQUIRED">Vault deposit/mint functions must be publicly accessible without whitelist or authentication</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker must possess sufficient underlying assets to significantly inflate the price-per-share ratio</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">ERC4626 vaults calculate shares minted using the formula: shares = assets * totalSupply / totalAssets, which becomes manipulable when totalSupply is small relative to totalAssets</step>
+      <step index="2">The first depositor can establish a minimal totalSupply (e.g., 1 share) by depositing a negligible amount of assets (1 wei)</step>
+      <step index="3">By directly transferring (donating) assets to the vault address, the attacker increases the totalAssets balance without minting additional shares, thus artificially inflating the price per share to an arbitrarily high value</step>
+      <step index="4">Future depositors attempting to deposit standard amounts will receive zero shares due to integer division rounding down to zero (small_assets * 1 / inflated_totalAssets = 0), effectively blocking all deposits unless users can match the manipulated high price floor</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3556</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-11-sense-judging/issues/50</source_link>
+      <quality_score>4</quality_score>
+      <tags>ERC4626, First Depositor Issue, Initial Deposit</tags>
+      <ingested_at>2026-02-19T05:15:40.341248+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="vault_yield" subcategory="share_inflation">
+    <pattern>ERC4626_PreviewWithdraw_Rounding_Down</pattern>
+    <exploit>
+      <protocol>Sense</protocol>
+      <loss>Integration failure / Accounting discrepancy</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>previewWithdraw</entry_function>
+      <steps>
+        <step index="1">External integrating protocol calls previewWithdraw(assets) to determine required shares for a specific asset withdrawal amount</step>
+        <step index="2">Function executes iterative secant method using previewRedeem which rounds down per ERC4626 specification</step>
+        <step index="3">Calculation lacks explicit upward rounding or adjustment to compensate for rounded-down intermediate values</step>
+        <step index="4">Function returns underestimated share amount to integrator, violating EIP-4626 security consideration to favor the vault</step>
+      </steps>
+      <code_snippet>int256 answer = previewRedeem(guess.safeCastToUint()).safeCastToInt() - assets.safeCastToInt();
+if (answer &gt;= 0 &amp;&amp; answer &lt;= assets.mulWadDown(0.001e18).safeCastToInt() || (prevAnswer == answer)) {
+    break;
+}
+int256 nextGuess = guess - (answer * (guess - prevGuess) / (answer - prevAnswer));
+return guess.safeCastToUint() + maxError;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault totalSupply &gt; 0 and totalAssets &gt; 0 (non-empty vault state)</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Integer division during share calculation produces remainder &gt; 0 (rounding error exists)</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">EIP-4626 specification Security Considerations mandate that previewWithdraw must round up to protect vault solvency and prevent share inflation</step>
+      <step index="2">The AutoRoller implementation approximates shares via iterative method rather than using mulDivUp as in standard ERC4626 implementations</step>
+      <step index="3">previewRedeem rounds down by specification, and the iterative calculation does not ensure the final result rounds up to compensate</step>
+      <step index="4">Returning fewer shares than theoretically required for an asset amount violates the 'favor the Vault itself during calculations over its users' principle</step>
+      <step index="5">This non-compliance can cause integrating protocols to calculate incorrect share amounts, leading to failed transactions, insolvency risks, or unfair value extraction</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3563</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-11-sense-judging/issues/30</source_link>
+      <quality_score>4</quality_score>
+      <tags>ERC4626, Rounding</tags>
+      <ingested_at>2026-02-19T05:16:38.397272+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="vault_yield" subcategory="share_inflation">
+    <pattern>Vault share inflation via circular self-minting</pattern>
+    <exploit>
+      <protocol>Illuminate</protocol>
+      <loss>Permanent freezing/dilution of 100% of deposited principal</loss>
+      <date>2022-10</date>
+      <severity>HIGH</severity>
+      <entry_function>Lender.mint</entry_function>
+      <steps>
+        <step index="1">Attacker obtains Illuminate Principal Tokens (PTs) and approves the Lender contract</step>
+        <step index="2">Attacker calls mint() with principal type p=0 (Illuminate PT) to deposit Illuminate PTs as collateral</step>
+        <step index="3">Contract transfers Illuminate PTs from attacker to itself and mints equivalent new Illuminate PTs back to attacker</step>
+        <step index="4">Total supply of Illuminate PTs increases while underlying asset holdings remain constant</step>
+        <step index="5">Attacker repeats the process to arbitrarily inflate total supply, diluting the redemption value of all shares to near zero</step>
+      </steps>
+      <code_snippet>function mint(uint8 p, address u, uint256 m, uint256 a) external unpaused(u, m, p) returns (bool) {
+    address principal = IMarketPlace(marketPlace).token(u, m, p);
+    Safe.transferFrom(IERC20(principal), msg.sender, address(this), a);
+    IERC5095(principalToken(u, m)).authMint(msg.sender, a);
+    // ...
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Mint function accepts the vault's own share token (p=0) as valid principal input without validation</precondition>
+      <precondition type="state" level="REQUIRED">Redemption uses share-proportional calculation (amount * holdings / totalSupply) rather than fixed ratio</precondition>
+      <precondition type="access" level="AMPLIFYING">Mint function is publicly accessible without privileged access control</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The Lender.mint() function accepts any principal token type p, including Principals.Illuminate (p=0) which represents the vault's own share token</step>
+      <step index="2">When p=0, the function transfers existing Illuminate PTs from the caller to the Lender contract, then mints an equivalent amount of new Illuminate PTs back to the caller</step>
+      <step index="3">This operation increases the totalSupply of Illuminate PTs without increasing the underlying asset holdings (holdings[u][m]), effectively creating unbacked shares</step>
+      <step index="4">Since the Redeemer calculates payout using (amount * holdings) / totalSupply, inflating totalSupply dilutes the value of each share proportionally</step>
+      <step index="5">Repeated execution allows attackers to inflate totalSupply arbitrarily, reducing the redemption value for all legitimate holders to near zero</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3727</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-10-illuminate-judging/issues/108</source_link>
+      <quality_score>4</quality_score>
+      <tags>Share Inflation</tags>
+      <ingested_at>2026-02-19T05:17:22.031151+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="vault_yield" subcategory="share_inflation">
+    <pattern>EIP-4626 Non-Compliance with Under-reported Total Assets</pattern>
+    <exploit>
+      <protocol>Y2K Finance</protocol>
+      <loss>Share value distortion and integration failure</loss>
+      <date>2022-09</date>
+      <severity>HIGH</severity>
+      <entry_function>totalAssets()</entry_function>
+      <steps>
+        <step index="1">Vault executes asset redistribution during depeg event or epoch end</step>
+        <step index="2">totalAssets() returns balance excluding previously paid-out or redistributed assets</step>
+        <step index="3">Integrating protocol queries non-compliant totalAssets() to calculate share price</step>
+        <step index="4">Depositor receives inflated share amount due to artificially suppressed totalAssets denominator</step>
+      </steps>
+      <code_snippet>function totalAssets() public view override returns (uint256) {
+    return id2assets[epochId];
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault has executed asset payout or depeg event excluding distributed amounts from totalAssets()</precondition>
+      <precondition type="access" level="REQUIRED">External protocol or user relies on EIP-4626 standard compliance for deposit calculations</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">previewDeposit() implementation omits fee accounting specified in EIP-4626</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">EIP-4626 standard requires totalAssets() to return the total amount of underlying assets managed by the vault</step>
+      <step index="2">The implementation excludes assets already paid out during depeg events or epoch ends from totalAssets calculation</step>
+      <step index="3">This creates a state where the reported asset base is smaller than the economic backing or intended accounting</step>
+      <step index="4">Share price calculations using totalAssets() as denominator result in inflated share minting or failed protocol integrations</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5780</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-09-y2k-finance</source_link>
+      <quality_score>5</quality_score>
+      <tags>EIP-4626</tags>
+      <ingested_at>2026-02-19T05:18:21.836368+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="vault_yield" subcategory="share_inflation">
+    <pattern>Vault Share Inflation via Direct Asset Donation</pattern>
+    <exploit>
+      <protocol>Liquid Collective</protocol>
+      <loss>Complete loss of deposited principal without receiving shares</loss>
+      <date>N/A</date>
+      <severity>MEDIUM</severity>
+      <entry_function>SharesManager._mintShares</entry_function>
+      <steps>
+        <step index="1">Attacker monitors mempool for incoming deposit transactions targeting the vault</step>
+        <step index="2">Attacker front-runs victim by self-destructing a contract to send wei directly to the vault address, inflating oldTotalAssetBalance</step>
+        <step index="3">Victim's deposit executes using the inflated total asset balance in the share calculation formula</step>
+        <step index="4">Integer division in share calculation rounds down to zero, minting zero shares while still transferring underlyingAssetValue from victim</step>
+      </steps>
+      <code_snippet>shares = (underlyingAssetValue * totalSupply()) / oldTotalAssetBalance</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">Attacker can observe and front-run transactions in the public mempool</precondition>
+      <precondition type="state" level="REQUIRED">Vault uses proportional share minting based on total assets divided by total supply</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker has sufficient liquidity to donate amount exceeding (totalSupply * underlyingAssetValue)</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The share calculation formula computes shares proportional to deposit amount multiplied by total supply, divided by total assets</step>
+      <step index="2">Direct asset transfers to the contract increase the total assets numerator without minting corresponding shares, inflating the effective share price</step>
+      <step index="3">When total assets exceeds the product of deposit amount and total supply, the division yields a value less than one, which rounds to zero in integer arithmetic</step>
+      <step index="4">Lack of validation requiring sharesToMint &gt; 0 permits the deposit to succeed while transferring victim's assets without issuing share tokens</step>
+      <step index="5">The attacker extracts value by diluting the victim's intended share issuance to zero through balance manipulation</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7029</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/LiquidCollective-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Front-Running, Share Inflation, Validation</tags>
+      <ingested_at>2026-02-19T05:19:03.241358+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="vault_yield" subcategory="share_inflation">
+    <pattern>Premature vault redemption with incomplete reserve funding enabling share value extraction</pattern>
+    <exploit>
+      <protocol>Astaria</protocol>
+      <loss>Early redeemers receive less than pro-rata share of eventual total assets, transferring value to remaining share holders</loss>
+      <date>Audit Finding</date>
+      <severity>HIGH</severity>
+      <entry_function>redeem/withdraw</entry_function>
+      <steps>
+        <step index="1">Depositor initiates withdrawal from vault and receives proxy shares representing claim on pending withdraw reserve</step>
+        <step index="2">Attacker transfers small amount of underlying assets directly to proxy contract, satisfying totalAssets() &gt; 0 check with incomplete funding</step>
+        <step index="3">Depositor redeems proxy shares while contract holds only partial assets, receiving proportionally smaller amount than entitled to</step>
+        <step index="4">Vault subsequently transfers full withdraw reserve amount to proxy contract</step>
+        <step index="5">Remaining share holders redeem at inflated per-share value, extracting value from the premature redeemer</step>
+      </steps>
+      <code_snippet>if (s.finalAuctionEnd != 0 || totalAssets() == 0) { revert InvalidState(); }</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Proxy shares exist representing claims on pending withdrawal reserve</precondition>
+      <precondition type="state" level="REQUIRED">Auction end condition is not finalized (finalAuctionEnd == 0)</precondition>
+      <precondition type="access" level="REQUIRED">Anyone can transfer underlying assets directly to the proxy contract bypassing deposit mechanisms</precondition>
+      <precondition type="timing" level="REQUIRED">Redemption occurs before vault transfers full withdraw reserve to proxy</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Vault share redemption calculates payout based on current totalAssets divided by totalSupply of shares</step>
+      <step index="2">If redemption is permitted when totalAssets represents only partial expected funding, the redemption price per share is artificially deflated</step>
+      <step index="3">Direct asset transfers can prematurely satisfy the totalAssets &gt; 0 condition without ensuring the full expected funding is present</step>
+      <step index="4">Early redeemers receive less than their pro-rata share of the eventual total assets, effectively transferring value to remaining share holders who redeem after full funding arrives</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7308</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Astaria-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Business Logic, EIP-4626, ERC4626, Validation</tags>
+      <ingested_at>2026-02-19T05:19:41.182235+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="vault_yield" subcategory="share_inflation">
+    <pattern>ERC-4626 Yield Vault Share Inflation via Direct Asset Transfer</pattern>
+    <exploit>
+      <protocol>GoGoPool</protocol>
+      <loss>Direct theft of 25% of victim deposit (500 AVAX stolen from 2000 AVAX deposit) and denial of service for deposits below inflation threshold</loss>
+      <date>2022-12</date>
+      <severity>HIGH</severity>
+      <entry_function>depositAVAX</entry_function>
+      <steps>
+        <step index="1">Deposit 1 wei of underlying asset when vault totalSupply is zero to mint exactly 1 share</step>
+        <step index="2">Directly transfer (donate) large amount of underlying asset to vault contract to inflate totalAssets without minting new shares</step>
+        <step index="3">Call syncRewards to update reward cycle and lock the artificially inflated exchange rate</step>
+        <step index="4">Wait for minimal reward cycle duration (1 second in edge case via timestamp rounding exploitation)</step>
+        <step index="5">Victim deposits assets but receives zero or significantly fewer shares due to division rounding against inflated totalAssets</step>
+        <step index="6">Attacker redeems 1 share at inflated rate, withdrawing initial donation plus stolen portion of victim's deposit</step>
+      </steps>
+      <code_snippet>function convertToShares(uint256 assets) public view virtual returns (uint256) {
+    uint256 supply = totalSupply;
+    return supply == 0 ? assets : assets.mulDivDown(supply, totalAssets());
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault totalSupply must be zero or minimal (first deposit condition)</precondition>
+      <precondition type="access" level="REQUIRED">Reward synchronization function (syncRewards) must be callable by attacker to trigger accounting update</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker must possess sufficient capital to donate and maintain inflated asset balance relative to victim deposits</precondition>
+      <precondition type="timing" level="REQUIRED">Attack must be executed before legitimate deposits or via front-running of vault initialization</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">ERC-4626 vaults calculate shares using assets.mulDivDown(supply, totalAssets()), making share price dependent on the ratio of totalSupply to totalAssets</step>
+      <step index="2">When supply is zero, the first depositor receives shares equal to assets deposited, establishing a 1:1 ratio where 1 wei equals 1 share</step>
+      <step index="3">Direct transfers of underlying assets increase totalAssets but not totalSupply, artificially inflating the exchange rate without diluting the attacker's share</step>
+      <step index="4">Subsequent deposits calculate shares against the inflated totalAssets denominator, causing severe rounding errors or zero shares for deposits smaller than the inflation amount</step>
+      <step index="5">The attacker redeems their single share at the manipulated rate, extracting the donated amount plus a percentage of subsequent deposits, resulting in net profit from stolen funds</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>8826</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-12-gogopool</source_link>
+      <quality_score>5</quality_score>
+      <tags>First Depositor Issue, Front-Running, Share Inflation</tags>
+      <ingested_at>2026-02-19T05:20:18.155429+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

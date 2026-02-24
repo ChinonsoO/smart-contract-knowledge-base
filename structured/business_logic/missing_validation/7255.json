@@ -1,0 +1,59 @@
+{
+  "entry_id": "business_logic/missing_validation#7255",
+  "category": "business_logic",
+  "subcategory": "missing_validation",
+  "vulnerability_pattern": "Ambiguous identifier decoding due to missing validation of encoded enum/boolean field allows multiple IDs to map to the same underlying object, enabling approval/authorization confusion and unauthorized transfers",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Order-position NFT can be stolen via approval confusion: attacker retains an alternate tokenId approval that decodes to the same order key and can transfer the NFT from the victim",
+    "date": "",
+    "severity": "HIGH",
+    "entry_function": "decodeId(uint256)",
+    "steps": [
+      "Attacker creates an ASK limit order and receives an NFT with tokenId = encodeId(orderKey).",
+      "Attacker crafts an alternate tokenId by flipping a high bit (e.g., tokenId + (1 << 255)) that still decodes to the same OrderKey because isBid is derived from a uint8->bool comparison without validating the uint8 range.",
+      "Attacker sets approvals for two different tokenIds: victim is approved for the canonical tokenId, while attacker-controlled account is approved for the ambiguous tokenId.",
+      "Victim transfers the NFT using the canonical tokenId (e.g., via a marketplace flow).",
+      "Attacker-controlled account calls transferFrom using the ambiguous tokenId and steals the NFT since approvals are stored by tokenId while ownership checks resolve via decoded OrderKey."
+    ],
+    "code_snippet": "function decodeId(uint256 id) public pure returns (CloberOrderBook.OrderKey memory) {\n    uint8 isBid;\n    uint16 priceIndex;\n    uint232 orderIndex;\n    assembly {\n        orderIndex := id\n        priceIndex := shr(232, id)\n        isBid := shr(248, id)\n    }\n    return CloberOrderBook.OrderKey({\n        isBid: isBid == 1,\n        priceIndex: priceIndex,\n        orderIndex: orderIndex\n    });\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Attacker must possess an order-position NFT corresponding to an ASK limit order so that crafted tokenIds can still pass semantic checks tied to the decoded OrderKey.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must be able to call approve() for both the canonical tokenId and an ambiguous tokenId that decodes to the same OrderKey, creating separate approval entries keyed by tokenId.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Transfer/authorization logic must rely on tokenId-keyed approvals while ownership or token existence is derived from decoded OrderKey, allowing the ambiguous tokenId approval to authorize moving the same underlying NFT.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The system encodes an order key into a uint256 tokenId and later decodes it to determine the underlying order identity.",
+    "decodeId extracts an 8-bit field and converts it to a boolean using `isBid == 1` without validating that the extracted value is restricted to {0,1}.",
+    "Any value other than 1 decodes to false, so multiple distinct tokenIds (differing in high bits affecting the extracted uint8) map to the same decoded OrderKey.",
+    "Approvals are stored by tokenId; by approving different spenders for canonical vs ambiguous tokenIds, an attacker can preserve an approval path even after the NFT is transferred.",
+    "A subsequent transferFrom using the ambiguous tokenId can succeed because it resolves to the same underlying order/NFT while using a different approval slot."
+  ],
+  "metadata": {
+    "solodit_id": "7255",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Clober-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Validation"
+    ],
+    "ingested_at": "2026-02-18T18:47:22.324390+00:00",
+    "title": "OrderNFT theft due to ambiguous tokenId encoding/decoding scheme",
+    "impact": "HIGH"
+  }
+}

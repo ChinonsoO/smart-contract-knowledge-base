@@ -1,0 +1,59 @@
+{
+  "entry_id": "reentrancy/read_only_reentrancy#5643",
+  "category": "reentrancy",
+  "subcategory": "read_only_reentrancy",
+  "vulnerability_pattern": "read-only reentrancy via external callback before state synchronization in liquidity removal",
+  "exploit_instance": {
+    "protocol": "Sentiment",
+    "loss": "Unfair liquidation of collateral positions with profit from liquidation premiums exceeding manipulation costs",
+    "date": "2022-12",
+    "severity": "High",
+    "entry_function": "remove_liquidity",
+    "steps": [
+      "Flash loan substantial ETH to use as attack capital",
+      "Add liquidity to target pool to receive LP tokens and imbalance the pool",
+      "Initiate remove_liquidity which transfers ETH to attacker contract before updating internal pool balances",
+      "In the receive callback, invoke liquidation functions on lending protocol while virtual_price is temporarily depressed",
+      "Complete liquidity removal, swap seized collateral back to ETH, and repay flash loan"
+    ],
+    "code_snippet": "receive() external payable {\n    // Reenter here during remove_liquidity ETH transfer\n    // Check Virtual Price - artificially low during callback\n    emit Debug(\"Virtual Price 5\", POOL.get_virtual_price());\n    // Trigger liquidations at manipulated price\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Pool must be in transient state with ETH transferred out but internal accounting not yet updated, causing virtual_price to return artificially low values",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Value of liquidatable collateral must exceed cost of price manipulation and flash loan fees (approximately 50-60 BPS plus slippage)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must have capability to trigger liquidation logic during the reentrant execution context before the liquidity removal completes",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Liquidity pools handling native ETH execute external calls to transfer funds before updating internal balance mappings and invariants",
+    "During the ETH transfer callback, the pool's virtual price calculation uses stale balance data that doesn't reflect the outgoing transfer",
+    "This creates a transient state where the reported price is significantly lower than actual value, allowing oracle manipulation",
+    "Lending protocols querying this price during the callback receive manipulated valuations, triggering unjustified liquidations"
+  ],
+  "metadata": {
+    "solodit_id": "5643",
+    "source_link": "https://github.com/sherlock-audit/2022-12-sentiment-judging/issues/7",
+    "quality_score": 5,
+    "tags": [
+      "Read-only Reentrancy",
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T03:07:36.630513+00:00",
+    "title": "H-1: H-01 wstETH-ETH Curve LP Token Price can be manipulated to Cause Unexpected Liquidations",
+    "impact": "HIGH"
+  }
+}

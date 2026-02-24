@@ -1,0 +1,61 @@
+{
+  "entry_id": "price_manipulation/oracle_manipulation#6354",
+  "category": "price_manipulation",
+  "subcategory": "oracle_manipulation",
+  "vulnerability_pattern": "Stale Oracle Price Consumption Without Freshness Validation",
+  "exploit_instance": {
+    "protocol": "Tigris Trade",
+    "loss": "N/A (Medium severity - potential value extraction from bypassed price deviation checks)",
+    "date": "2022-12",
+    "severity": "MEDIUM",
+    "entry_function": "Trading.initiateMarketOrder",
+    "steps": [
+      "User initiates a market order triggering the price verification flow",
+      "TradingLibrary.verifyPrice retrieves oracle price using deprecated latestAnswer() function",
+      "Contract accepts potentially stale price data passing only the non-zero check without validating roundId or answeredInRound",
+      "Off-chain price appears within 2% deviation of stale oracle price while exceeding deviation from actual current price",
+      "Trade executes successfully despite violating the intended price safety threshold"
+    ],
+    "code_snippet": "if (_chainlinkEnabled && _chainlinkFeed != address(0)) {\n    int256 assetChainlinkPriceInt = IPrice(_chainlinkFeed).latestAnswer();\n    if (assetChainlinkPriceInt != 0) {\n        uint256 assetChainlinkPrice = uint256(assetChainlinkPriceInt) * 10**(18 - IPrice(_chainlinkFeed).decimals());\n        require(\n            _priceData.price < assetChainlinkPrice+assetChainlinkPrice*2/100 &&\n            _priceData.price > assetChainlinkPrice-assetChainlinkPrice*2/100, \"!chainlinkPrice\"\n        );\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Oracle returns stale price where answeredInRound < roundId or updatedAt indicates old data",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Price verification function is externally callable during trade execution",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Actual market price deviation exceeds protocol's defined safety threshold (2%)",
+      "required": false,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The protocol relies on Chainlink price feeds to validate off-chain prices against a 2% deviation threshold",
+    "Using latestAnswer() instead of latestRoundData() provides no metadata to verify price freshness (roundId, answeredInRound, updatedAt)",
+    "A stale price may satisfy the non-zero check while significantly diverging from the current market price",
+    "Comparing fresh off-chain prices against stale on-chain references invalidates the deviation check security property",
+    "This allows trades with excessive price manipulation to execute when they should revert, compromising the oracle validation mechanism"
+  ],
+  "metadata": {
+    "solodit_id": "6354",
+    "source_link": "https://code4rena.com/reports/2022-12-tigris",
+    "quality_score": 5,
+    "tags": [
+      "Chainlink",
+      "Oracle",
+      "Stale Price"
+    ],
+    "ingested_at": "2026-02-19T01:51:52.807397+00:00",
+    "title": "[M-24] Chainlink price feed is not sufficiently validated and can return stale price",
+    "impact": "MEDIUM"
+  }
+}

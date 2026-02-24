@@ -1,0 +1,56 @@
+{
+  "entry_id": "token_integration/nonstandard_approve#6046",
+  "category": "token_integration",
+  "subcategory": "nonstandard_approve",
+  "vulnerability_pattern": "Orphaned Unlimited Approvals on External Contract Migration",
+  "exploit_instance": {
+    "protocol": "Redacted Cartel",
+    "loss": "Potential theft of full GMX balance or permanent contract dysfunction",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "configureGmxState",
+    "steps": [
+      "Attacker compromises or obtains control of the previous stakedGmx contract address which retains unlimited GMX approval",
+      "Protocol migrates to a new stakedGmx address and owner calls configureGmxState, granting max approval to the new address but failing to revoke approval from the compromised old address",
+      "Attacker invokes transferFrom on the old stakedGmx contract to drain all GMX tokens from the vulnerable contract using the lingering unlimited approval"
+    ],
+    "code_snippet": "gmx.safeApprove(address(stakedGmx), type(uint256).max);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Previous external contract address holds non-zero token allowance",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "safeApprove implementation reverts when current allowance is non-zero and new allowance is non-zero",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker controls or compromises the previous external contract address",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "OpenZeppelin's safeApprove prevents changing allowance from non-zero to non-zero to mitigate front-running vectors, requiring explicit zero-reset first",
+    "The configureGmxState function updates the stakedGmx state variable and approves the new address without first resetting the allowance of the previous address to zero",
+    "This leaves unlimited spending approval active for the old contract address even after migration to a new address",
+    "If the old address is compromised or malicious, it can drain the contract's token balance at any time, or subsequent reconfiguration attempts will revert due to safeApprove's non-zero to non-zero restriction"
+  ],
+  "metadata": {
+    "solodit_id": "6046",
+    "source_link": "https://code4rena.com/reports/2022-11-redactedcartel",
+    "quality_score": 5,
+    "tags": [
+      "Approve Max"
+    ],
+    "ingested_at": "2026-02-19T03:43:05.857775+00:00",
+    "title": "[M-09] broken logic in `configureGmxState()` of PirexGmx contract because it doesn't properly call `safeApprove()` for stakedGmx address",
+    "impact": "MEDIUM"
+  }
+}

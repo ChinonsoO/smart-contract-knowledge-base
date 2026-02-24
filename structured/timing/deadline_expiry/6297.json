@@ -1,0 +1,59 @@
+{
+  "entry_id": "timing/deadline_expiry#6297",
+  "category": "timing",
+  "subcategory": "deadline_expiry",
+  "vulnerability_pattern": "Missing Transaction Expiration and Slippage Protection in Liquidity Operations",
+  "exploit_instance": {
+    "protocol": "Ajna",
+    "loss": "Potential loss of yield opportunities, locked funds, or receiving sub-optimal token amounts due to stale transaction execution against unfavorable protocol state",
+    "date": "2023-01",
+    "severity": "HIGH",
+    "entry_function": "removeQuoteToken",
+    "steps": [
+      "User submits a deposit, withdrawal, or trade transaction without specifying a deadline timestamp or minimum acceptable output amount",
+      "Transaction remains pending in the mempool for an extended period due to network congestion, gas price volatility, or targeted delaying tactics",
+      "During the delay, protocol state changes occur including shifts in the Lowest Utilized Price (LUP), bucket utilization rates, or collateral valuations",
+      "Stale transaction eventually executes against the new unfavorable state, resulting in user receiving significantly fewer tokens than expected or being unable to withdraw without triggering liquidation mechanisms"
+    ],
+    "code_snippet": "function removeQuoteToken(\n\tuint256 maxAmount_,\n\tuint256 index_\n) external override nonReentrant returns (uint256 removedAmount_, uint256 redeemedLPs_) {\n\t_revertIfAuctionClearable(auctions, loans);\n\tPoolState memory poolState = _accruePoolInterest();\n\t_revertIfAuctionDebtLocked(deposits, poolBalances, index_, poolState.inflator);\n\tuint256 newLup;\n\t(\n\t\tremovedAmount_,\n\t\tredeemedLPs_,\n\t\tnewLup\n\t) = LenderActions.removeQuoteToken(\n\t\tbuckets,\n\t\tdeposits,\n\t\tpoolState,\n\t\tRemoveQuoteParams({\n\t\t\tmaxAmount:      maxAmount_,\n\t\t\tindex:          index_,\n\t\t\tthresholdPrice: Loans.getMax(loans).thresholdPrice\n\t\t})\n\t);\n\t_updateInterestState(poolState, newLup);\n\t_transferQuoteToken(msg.sender, removedAmount_);\n}"
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "Transaction submission to execution delay exceeds user-intended validity window",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Protocol liquidity state, price references, or utilization ratios change between transaction submission and execution",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Transaction lacks minimum output amount validation allowing arbitrarily small returns",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Blockchain transactions may experience unpredictable delays in the mempool due to gas price volatility or network congestion, decoupling execution time from submission time",
+    "Time-delayed execution of financial transactions can result in execution against stale or unfavorable market conditions that did not exist at the time of user signature",
+    "Slippage protection mechanisms (minimum output amounts) are required to ensure users receive economically rational trade outcomes even if state changes occur",
+    "Deadline constraints prevent execution of transactions that have been pending beyond the user's risk tolerance window, protecting against stale execution",
+    "The absence of both protections allows for deterministic value loss when transactions execute during adverse state transitions, particularly in systems with liquidation thresholds or dynamic pricing curves"
+  ],
+  "metadata": {
+    "solodit_id": "6297",
+    "source_link": "https://github.com/sherlock-audit/2023-01-ajna-judging/issues/39",
+    "quality_score": 4,
+    "tags": [
+      "Deadline",
+      "Slippage"
+    ],
+    "ingested_at": "2026-02-19T03:28:08.561174+00:00",
+    "title": "H-11: The deposit / withdraw / trade transaction lack of expiration timestamp check and slippage control",
+    "impact": "HIGH"
+  }
+}

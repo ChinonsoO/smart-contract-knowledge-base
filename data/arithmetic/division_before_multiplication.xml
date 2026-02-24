@@ -1,0 +1,1273 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="arithmetic" subcategory="division_before_multiplication">
+  <vulnerability category="arithmetic" subcategory="division_before_multiplication">
+    <pattern>Division before multiplication with a mismatched orientation flag causes inverted arithmetic scaling and incorrect unit conversion results</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Incorrect market depth/liquidity computation (inverted) leading to wrong downstream market cap and related economic logic outputs</loss>
+      <date>unknown</date>
+      <severity>HIGH</severity>
+      <entry_function>OverlayV1UniswapV3Market.fetchPricePoint</entry_function>
+      <steps>
+        <step index="1">Deploy/configure a system where the reference feed pool (used to set the orientation flag) and the market feed pool (used to source liquidity/price) have ETH/WETH in opposite token0/token1 positions.</step>
+        <step index="2">Call fetchPricePoint so it reads liquidity from marketFeed.observe(...) but chooses the liquidity conversion branch based on ethIs0 derived from a different pool.</step>
+        <step index="3">The function applies either (liquidity &lt;&lt; 96) / sqrtPrice or liquidity * sqrtPrice / X96 with the wrong branch, effectively inverting the intended conversion and producing an incorrect marketLiquidity value in ETH terms.</step>
+        <step index="4">Any consumer (e.g., depth/market cap logic) that relies on the returned liquidity/depth uses the wrong value, impacting business logic and economic calculations.</step>
+      </steps>
+      <code_snippet>ethIs0 = IUniswapV3Pool(_ovlFeed).token0() == _eth;
+
+( _ticks, _liqs ) = IUniswapV3Pool(marketFeed).observe(_secondsAgo);
+_marketLiquidity = ethIs0
+    ? ( uint256(_liquidity) &lt;&lt; 96 ) / _sqrtPrice
+    : FullMath.mulDiv(uint256(_liquidity), _sqrtPrice, X96);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">ovlFeed and marketFeed must have different ETH/WETH token ordering (ETH is token0 in one pool and token1 in the other)</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">An external caller can invoke the code path that triggers fetchPricePoint indirectly (e.g., via depth/market cap queries) without needing privileged permissions</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Downstream protocol logic must rely on the computed depth/liquidity (e.g., for market cap or risk parameters) such that a wrong value has meaningful impact</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The function converts Uniswap V3 liquidity into an ETH-denominated liquidity using one of two formulas selected by a boolean orientation flag.</step>
+      <step index="2">The orientation flag (ethIs0) is derived from the token0 position in a different pool (ovlFeed) than the pool providing liquidity/price (marketFeed).</step>
+      <step index="3">If the token ordering differs between these pools, the selected formula is the reciprocal of what is needed, so the arithmetic applies division-before-multiplication (or the opposite) under the wrong assumption and yields an inverted/scaled incorrect result.</step>
+      <step index="4">Because this liquidity/depth feeds into other business logic (e.g., depth() and market cap computation), the error propagates and causes incorrect economic outputs.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>1062</solodit_id>
+      <source_link>https://code4rena.com/reports/2021-11-overlay</source_link>
+      <quality_score>4</quality_score>
+      <tags>Business Logic, Wrong Math</tags>
+      <ingested_at>2026-02-18T17:50:34.956695+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="division_before_multiplication">
+    <pattern>Integer division performed before applying a scaling/multiplication factor causes truncation to zero (or significant precision loss), leading to downstream arithmetic using an incorrect ratio/price and misvaluation of assets</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Collateral mispricing of Uniswap V3 LP NFT can undervalue a position and trigger unjust liquidations, causing loss of the NFT collateral or funds via liquidation</loss>
+      <date>2022-11</date>
+      <severity>HIGH</severity>
+      <entry_function>UniswapV3OracleWrapper.getTokenPrice(uint256)</entry_function>
+      <steps>
+        <step index="1">User deposits a Uniswap V3 LP NFT as collateral; protocol later calls getTokenPrice(tokenId) during health checks.</step>
+        <step index="2">Oracle data computation derives sqrtPriceX96 using an expression that divides before applying sufficient scaling, so when token1Price &gt; token0Price * 1e18 the ratio truncates to 0.</step>
+        <step index="3">sqrtPriceX96 becomes 0 and is passed into LiquidityAmounts.getAmountsForLiquidity, which treats the position as entirely in token0 (amount1 ignored).</step>
+        <step index="4">The LP NFT value is significantly undervalued (token0 is the lower-value asset), pushing the account health factor below threshold and enabling liquidation.</step>
+      </steps>
+      <code_snippet>if (oracleData.token1Decimal == oracleData.token0Decimal) {
+    oracleData.sqrtPriceX96 = uint160(
+        (SqrtLib.sqrt(
+            ((oracleData.token0Price * (10**18)) /
+                (oracleData.token1Price))
+        ) * 2**96) / 1E9
+    );
+}
+
+// When the inner division truncates to 0, sqrtPriceX96 becomes 0 and:
+if (sqrtRatioX96 &lt;= sqrtRatioAX96) {
+    amount0 = getAmount0ForLiquidity(sqrtRatioAX96, sqrtRatioBX96, liquidity);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">Price ratio must be large enough that (token0Price * 1e18) / token1Price truncates to 0 (i.e., token1Price &gt; token0Price * 1e18 under integer math).</precondition>
+      <precondition type="state" level="REQUIRED">A Uniswap V3 LP NFT position is used as collateral and its valuation depends on sqrtPriceX96 passed into liquidity amount computation.</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">A health check / account data calculation is performed after the price ratio moves into the truncation regime, before the user adjusts collateral or repays.</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">A liquidator (or any actor allowed by the protocol liquidation rules) can call liquidation once the health factor appears below threshold due to undervaluation.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The sqrtPriceX96 derivation computes a ratio using integer division before applying the large fixed-point scaling (2**96), so the intermediate can truncate to 0.</step>
+      <step index="2">When the intermediate ratio is 0, sqrt(0) is 0, making sqrtPriceX96 equal to 0 despite a nonzero real price relationship.</step>
+      <step index="3">LiquidityAmounts.getAmountsForLiquidity branches on sqrtRatioX96; if it is 0 it deterministically falls into the lowest-price branch and attributes all liquidity to amount0.</step>
+      <step index="4">Misattributing liquidity composition undervalues the LP position (especially when token0 is lower value), reducing computed collateral value and enabling improper liquidation.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>15982</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-11-paraspace</source_link>
+      <quality_score>5</quality_score>
+      <tags>Precision Loss, Uniswap</tags>
+      <ingested_at>2026-02-18T17:50:52.483286+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="division_before_multiplication">
+    <pattern>Royalties for multiple items are computed using an averaged (salePrice / itemCount) per-item price, causing incorrect proportional payouts when item prices or per-token royalty rates differ; the division is applied before weighting/multiplying per item.</pattern>
+    <exploit>
+      <protocol>Code4rena (Caviar)</protocol>
+      <loss>Misdistribution of royalties: higher-priced or higher-royalty NFTs are underpaid while lower-priced NFTs are overpaid, leading to loss of entitled funds/yield for some royalty recipients.</loss>
+      <date>2023-04</date>
+      <severity>MEDIUM</severity>
+      <entry_function>PrivatePool.buy(...) (royalty calculation during purchase settlement; ERC2981 royaltyInfo queried per token id using an averaged salePrice)</entry_function>
+      <steps>
+        <step index="1">Prepare a purchase containing multiple NFTs with materially different relative values/weights (e.g., weights 1 and 10) and set per-token royalty recipients and fee rates via ERC2981 per-id royalty configuration.</step>
+        <step index="2">Execute the buy path for the batch (compute total weight, obtain quote, then call buy with sufficient payment) so the contract computes royalties for each NFT using salePrice divided equally across all NFTs in the batch.</step>
+        <step index="3">Observe that royalty payouts are based on the averaged per-item salePrice rather than each NFT's relative value/weight, resulting in underpayment to the expensive/high-fee NFT recipient and overpayment to the cheaper/low-fee recipient.</step>
+      </steps>
+      <code_snippet>// Conceptual faulty pattern (simplified)
+uint256 perItemSalePrice = salePrice / tokenIds.length; // division before considering per-item weight/value
+for (uint256 i = 0; i &lt; tokenIds.length; i++) {
+    (address recipient, uint256 royalty) = IERC2981(nft).royaltyInfo(tokenIds[i], perItemSalePrice);
+    // pay royalty to recipient
+}
+</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">Batch purchase contains NFTs with different effective prices/values (e.g., different weights) and/or different per-token royalty rates such that proportionality matters.</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">The system queries and pays ERC2981 royalties per token id during a batch buy, while using a per-item salePrice derived by equally dividing the total sale price across items.</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Attacker/buyer can choose which token ids to include in a single purchase (compose an uneven batch) and thereby trigger the averaged-price royalty calculation.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The royalty algorithm derives a per-item salePrice by dividing the batch sale price equally among the NFTs in that purchase.</step>
+      <step index="2">Equal division implicitly assumes each NFT in the batch has the same economic value; this fails when NFTs have different weights/prices.</step>
+      <step index="3">Because ERC2981 royaltyInfo is queried per token id, per-token royalty recipients and fee rates can differ, amplifying the impact of using an incorrect per-item salePrice.</step>
+      <step index="4">In uneven batches, expensive/high-royalty NFTs are underpaid and cheaper/low-royalty NFTs are overpaid, resulting in measurable misdistribution (loss of entitled royalties/yield) rather than a mere rounding issue.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>16252</solodit_id>
+      <source_link>https://code4rena.com/reports/2023-04-caviar</source_link>
+      <quality_score>5</quality_score>
+      <tags>ERC2981, NFT, Royalty, Wrong Math</tags>
+      <ingested_at>2026-02-18T17:51:08.456488+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="division_before_multiplication">
+    <pattern>Integer arithmetic mis-ordered operations where division occurs after multiplication instead of before, causing incorrect linear scaling and percentage outputs (division_before_multiplication).</pattern>
+    <exploit>
+      <protocol>Hans</protocol>
+      <loss>Users can be slashed an incorrect amount on unstaking, potentially losing assets due to wrong non-slash rate calculation.</loss>
+      <date>unknown</date>
+      <severity>HIGH</severity>
+      <entry_function>MetaManager::getNonSlashRate(uint8)</entry_function>
+      <steps>
+        <step index="1">A user initiates an unstake/redeem path that relies on getNonSlashRate(timeInDays) to compute the redeemable percentage.</step>
+        <step index="2">The contract computes `slope` and then calculates `result = 50 + ((timeInDays - minDays) * slope) / Constants.PINT`, placing `slope` in the numerator.</step>
+        <step index="3">Because the intended formula requires dividing by slope (or equivalently defining slope as an inverse), the returned rate deviates from the intended 50%-100% range mapping.</step>
+        <step index="4">Downstream redemption/slashing logic uses this wrong rate, resulting in the user being over-slashed or under-slashed compared to the intended schedule.</step>
+      </steps>
+      <code_snippet>uint256 slope = ((maxExitCycle - minExitCycle) * Constants.PINT) / (50 * Constants.ONE_DAY);
+uint256 result = 50 + ((timeInDays - minDays) * slope) / Constants.PINT; // wrong: slope should be in denominator (or defined inversely)</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED" inferred="true">getNonSlashRate output is used by unstake/withdraw accounting to determine redeemable amount or slash rate.</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Parameters `minExitCycle`, `maxExitCycle`, and `Constants.PINT/ONE_DAY` are set such that the incorrect formula meaningfully changes the computed percentage (i.e., slope != 0 and timeInDays &gt; minDays).</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Any user can trigger an unstake/redeem flow that uses this calculation by providing or being associated with a `timeInDays` value.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The finding describes a linear percentage computation intended to map a time interval to a 50%-100% non-slash rate.</step>
+      <step index="2">In the original code, the computed `slope` is multiplied by `(timeInDays - minDays)` and only then divided by `Constants.PINT`, effectively placing slope in the numerator.</step>
+      <step index="3">The recommendation (and later fix) indicates the intended relationship requires dividing by slope (or redefining slope as its inverse) to preserve the correct scaling.</step>
+      <step index="4">Because Solidity uses integer arithmetic with truncation, changing the order/placement of multiplication and division changes results materially and can lead to incorrect slashing amounts.</step>
+      <step index="5">The protocol team fix confirms the root cause by redefining `slope` as `(50 * PINT * ONE_DAY)/(maxExitCycle - minExitCycle)` and keeping the multiply-then-divide pattern, which is algebraically consistent with the intended formula.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>19110</solodit_id>
+      <source_link>https://github.com/solodit/solodit_content/blob/main/reports/Hans/2023-07-13-Meta.md</source_link>
+      <quality_score>4</quality_score>
+      <tags>Wrong Math</tags>
+      <ingested_at>2026-02-18T17:51:26.222174+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="division_before_multiplication">
+    <pattern>Incorrect fixed-point decimal scaling in exponential/logarithmic pricing math due to multiplying values with mismatched decimal bases (missing division by the fixed-point scale before applying to price)</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Incorrect auction quote amounts due to mispriced exponential/logarithmic adapter output when component/quote tokens have different decimals (e.g., 18dp to 6dp), leading to trades executing at unintended prices</loss>
+      <date>2023-06</date>
+      <severity>MEDIUM</severity>
+      <entry_function>BoundedStepwiseExponentialPriceAdapter.getPrice (also affects BoundedStepwiseLogarithmicPriceAdapter.getPrice) -&gt; AuctionRebalanceModuleV1._calculateQuoteAssetQuantity</entry_function>
+      <steps>
+        <step index="1">Configure an auction where the component token has higher decimals than the quote token (e.g., 18dp component sold for 6dp quote).</step>
+        <step index="2">Adapter computes an exponential/logarithmic price update using FixedPointMathLib.expWad/lnWad, but applies scalingFactor via raw multiplication rather than fixed-point multiplication (no /1e18 normalization).</step>
+        <step index="3">Because priceChange is computed in the wrong magnitude for the intended price decimals, the returned _componentPrice is mis-scaled and then used directly by preciseMul/preciseMulCeil in _calculateQuoteAssetQuantity.</step>
+        <step index="4">The resulting quoteAssetQuantity is wrong, causing the auction to sell/buy at an unintended effective price.</step>
+      </steps>
+      <code_snippet>function _calculateQuoteAssetQuantity(bool isSellAuction, uint256 _componentQuantity, uint256 _componentPrice) private pure returns (uint256) {
+    return isSellAuction ? _componentQuantity.preciseMulCeil(_componentPrice) : _componentQuantity.preciseMul(_componentPrice);
+}
+
+uint256 expExpression = uint256(FixedPointMathLib.expWad(expArgument));
+uint256 priceChange = scalingFactor * expExpression - WAD;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">Auction uses exponential/logarithmic price adapter output directly as a fixed-point price in quote-quantity conversion (via preciseMul/preciseMulCeil).</precondition>
+      <precondition type="state" level="REQUIRED">Component and quote assets have mismatched decimals such that the intended price scale is not 18 decimals (e.g., selling 18dp asset for 6dp asset).</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">Auction pricing depends on elapsed time buckets (timeBucket = _timeElapsed / bucketSize) such that expArgument/lnArgument is derived from timestamp-driven progression.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The adapter pricing path uses expWad/lnWad which operate on 1e18-scaled fixed-point (WAD) inputs/outputs.</step>
+      <step index="2">The auction module converts component quantity to quote quantity using preciseMul/preciseMulCeil, which assumes the price operand is WAD-scaled (1e18).</step>
+      <step index="3">The adapter computes priceChange as `scalingFactor * expExpression - WAD` using raw multiplication, which fails to normalize by WAD; if scalingFactor is meant to be WAD-scaled, this yields a WAD^2 magnitude, and if it is not WAD-scaled, the expression is inconsistent with expWad’s WAD output.</step>
+      <step index="4">With mismatched token decimals (e.g., 18dp to 6dp), the expected price magnitude differs from WAD unless carefully normalized, so the unnormalized multiplication produces a mis-scaled _componentPrice.</step>
+      <step index="5">The mis-scaled _componentPrice flows into quote-asset quantity computation, producing incorrect transfer amounts and therefore incorrect effective auction pricing.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>20908</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Assembly, Decimals, Wrong Math</tags>
+      <ingested_at>2026-02-18T17:51:40.663071+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="division_before_multiplication">
+    <pattern>Incorrect liquidation incentive math where a fixed percentage reward is applied on seized collateral, causing post-liquidation collateral ratio to decrease for certain undercollateralized ranges due to division computed after subtracting rewarded collateral (division_before_multiplication-style ratio evaluation error/oversight).</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Potential accumulation of bad debt and cascading liquidations because liquidations can make positions less healthy, eventually becoming unprofitable for liquidators and leaving insolvent debt.</loss>
+      <date>2023-06</date>
+      <severity>MEDIUM</severity>
+      <entry_function>liquidation</entry_function>
+      <steps>
+        <step index="1">Identify a vault position with collateral ratio below the liquidation threshold and specifically at or below ~110% where fixed liquidator reward dominates the ratio effect.</step>
+        <step index="2">Liquidate the maximum allowed portion of collateral (e.g., 50% of collateral) and apply the fixed reward percentage on the seized collateral (e.g., 10% extra collateral to liquidator).</step>
+        <step index="3">Recompute the position collateral ratio after liquidation using remaining collateral value divided by remaining debt; observe the ratio decreases (position becomes unhealthier).</step>
+        <step index="4">Repeat partial liquidations until liquidations become unprofitable, leaving the protocol with persistent bad debt risk.</step>
+      </steps>
+      <code_snippet>// Simplified illustration of the problematic math relationship
+// preCR = (collateral * price) / debt
+// liquidation removes seizedCollateral plus fixedReward% extra collateral,
+// while debt is only reduced by repaid amount.
+// postCR = ((collateral - seizedCollateral * (1 + rewardPct)) * price) / (debt - repaidDebt)
+// For sufficiently low preCR (e.g., &lt;= ~110% with 10% reward), postCR can be &lt; preCR.</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">Liquidator reward is a fixed percentage of collateral seized (e.g., 10%) rather than dynamically adjusted based on collateral ratio or discount.</precondition>
+      <precondition type="state" level="REQUIRED">A position's collateral ratio must fall to a low band (around &lt;= 110%) such that removing (seized + reward) collateral reduces the ratio more than the debt repayment improves it.</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">Protocol allows partial liquidation up to a maximum fraction (e.g., 50% of collateral) with reward taken from collateral, enabling repeated cycles.</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Price and position parameters make the liquidation still executable and initially profitable (collateral value sufficient to cover repaid debt plus reward), enabling the first iterations.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Liquidations should improve a vault's health by increasing the collateral ratio after debt is repaid and collateral is seized.</step>
+      <step index="2">When the liquidator receives a fixed extra percentage of collateral, the liquidation removes more collateral value than the corresponding debt reduction would justify at low collateral ratios.</step>
+      <step index="3">Because the collateral ratio is computed as (collateral_value / debt), applying the collateral subtraction with reward before evaluating the division can produce a strictly lower post-liquidation ratio for certain starting ratios (e.g., ~108% in the example).</step>
+      <step index="4">This creates a feedback loop where successive liquidations further deteriorate positions, eventually making liquidation unprofitable and risking protocol bad debt/cascading liquidations unless the reward is adjusted dynamically.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>21165</solodit_id>
+      <source_link>https://code4rena.com/reports/2023-06-lybra</source_link>
+      <quality_score>4</quality_score>
+      <tags>Wrong Math</tags>
+      <ingested_at>2026-02-18T17:51:59.544134+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="division_before_multiplication">
+    <pattern>Incorrect arithmetic due to division-before-multiplication / wrong sequencing in price computation causing systematic overvaluation of a pooled asset</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Protocol insolvency / bad debt from overborrowing against overvalued LP collateral</loss>
+      <date>2023-07</date>
+      <severity>HIGH</severity>
+      <entry_function>StableBPTOracle.getPrice (price calculation returning minPrice * getRate)</entry_function>
+      <steps>
+        <step index="1">Attacker supplies Stable BPT (Balancer stable pool LP) as collateral to the lending protocol.</step>
+        <step index="2">Oracle computes collateral value using the minimum underlying token price multiplied by the pool rate, which overvalues certain pools relative to their true redeemable value.</step>
+        <step index="3">Attacker borrows up to the inflated collateral limit, extracting more assets than the collateral can realistically cover.</step>
+        <step index="4">When the position is liquidated or unwound, the collateral sale/redeem value is insufficient, leaving the protocol with unrecoverable debt.</step>
+      </steps>
+      <code_snippet>uint256 minPrice = base.getPrice(tokens[0]);
+for(uint256 i = 1; i != length; ++i) {
+    uint256 price = base.getPrice(tokens[i]);
+    minPrice = (price &lt; minPrice) ? price : minPrice;
+}
+return minPrice.mulWadDown(pool.getRate());</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">Oracle pricing formula must overvalue the specific Stable BPT pool relative to its true redeemable value (e.g., due to pool composition and rate behavior).</precondition>
+      <precondition type="state" level="REQUIRED">Protocol must accept the affected Stable BPT as collateral and use this oracle output for borrow limits/liquidation thresholds.</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Attacker must be able to acquire and deposit the Stable BPT and open a borrowing position (permissionless user actions).</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The oracle returns a Stable BPT price derived as min(underlying token prices) * pool.getRate().</step>
+      <step index="2">For Balancer stable pools, this arithmetic ordering/model does not represent actual LP value and can materially overestimate it (example cited ~12% overvaluation).</step>
+      <step index="3">Overstated collateral valuation increases borrowing power, enabling extraction of excess borrowable assets compared to what the LP can repay upon liquidation.</step>
+      <step index="4">This mismatch converts into bad debt during liquidation/unwind, creating a path to protocol insolvency.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>24316</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Oracle, Wrong Math</tags>
+      <ingested_at>2026-02-18T17:52:18.773686+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="division_before_multiplication">
+    <pattern>Incorrect arithmetic ordering and unit handling caused by dividing a computed USD-denominated value by a price feed (division-before/after scaling) which converts the result into the wrong denomination and misprices assets</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>LP token price is undervalued, causing healthy positions to be liquidated</loss>
+      <date>2023-07</date>
+      <severity>HIGH</severity>
+      <entry_function>CurveTricryptoOracle#getPrice</entry_function>
+      <steps>
+        <step index="1">Oracle computes an LP price using virtual price and underlying token prices intended to represent a USD value.</step>
+        <step index="2">Implementation applies an extra division by the ETH price feed after scaling: `(lpPrice(...) * 1e18) / ethPrice`.</step>
+        <step index="3">Returned value is denominated incorrectly (effectively in ETH terms instead of USD), undervaluing LP collateral and triggering liquidations of otherwise safe positions.</step>
+      </steps>
+      <code_snippet>(lpPrice(
+    virtualPrice,
+    base.getPrice(tokens[1]),
+    ethPrice,
+    base.getPrice(tokens[0])
+) * 1e18) / ethPrice;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED" inferred="true">The oracle output is used by the protocol to value LP collateral and determine collateralization/liquidation thresholds.</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">ETH price feed is non-zero and materially affects the post-division result; higher ETH/USD increases undervaluation when dividing.</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Any user can open/maintain positions that rely on this oracle price (no special privileges needed to be affected).</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The code multiplies the computed `lpPrice(...)` by `1e18` and then divides by `ethPrice`, introducing a division that changes the unit of account.</step>
+      <step index="2">If `lpPrice(...)` is already in USD (as asserted in the finding), dividing by an ETH/USD price converts the output into ETH-denominated terms, not USD.</step>
+      <step index="3">This arithmetic/unit mismatch leads to systematic undervaluation of LP collateral in downstream risk checks.</step>
+      <step index="4">Undervalued collateral makes positions appear undercollateralized and can trigger liquidations even when they are actually healthy.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>24318</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Decimals, Oracle, Wrong Math</tags>
+      <ingested_at>2026-02-18T17:52:31.017806+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="division_before_multiplication">
+    <pattern>Division performed before multiplication (or use of post-event ratios) in reward/accounting math causes truncation or applies a newer exchange rate to earlier-accrued amounts, misaccounting user rewards when parameters change over time.</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Users receive fewer (or zero) AURA/CVX rewards than owed when withdrawals/claims span emission cliffs; already-claimed rewards sit in the contract but become unclaimable by affected users due to recalculation with the latest cliff rate.</loss>
+      <date>2023-07</date>
+      <severity>HIGH</severity>
+      <entry_function>WAuraPools._getAuraPendingReward</entry_function>
+      <steps>
+        <step index="1">User A and User B deposit into the same pool; rewards accrue over time while AURA emission rate changes across cliffs.</step>
+        <step index="2">User A withdraws (burns position), triggering a global claim via the rewarder so rewards for multiple participants are realized and transferred to the wrapper/contract.</step>
+        <step index="3">User B delays withdrawal until after a later cliff; pending reward is recomputed using current (post-cliff) emission parameters/exchange rate, yielding less (or zero) owed despite previously-claimed rewards being held by the contract.</step>
+        <step index="4">User B withdraws and cannot claim the earlier accrued portion; the difference remains stranded, causing a loss of rewards.</step>
+      </steps>
+      <code_snippet>uint256 reduction = ((totalCliffs - cliff) * 5) / 2 + 700;
+mintAmount = (mintRequestAmount * reduction) / totalCliffs;
+uint256 amtTillMax = emissionMaxSupply - emissionsMinted;
+if (mintAmount &gt; amtTillMax) {
+    mintAmount = amtTillMax;
+}
+</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Reward emission schedule must have multiple cliffs and the cliff index must advance between the time rewards are claimed into the contract and the time a given user later withdraws/claims.</precondition>
+      <precondition type="timing" level="REQUIRED">At least one user withdraws before a cliff transition (triggering claim), while another user withdraws after the cliff transition so that the later calculation uses a different (reduced) rate.</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Withdraw path triggers claiming rewards for the vault/position via an external rewarder (e.g., withdraw(..., true) leading to getReward), causing rewards to be realized earlier than individual user withdrawals.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Pending reward computation uses current supply/emission state (current cliff/reduction) instead of the state at the time rewards were actually realized into the contract.</step>
+      <step index="2">A withdrawal with claim enabled causes rewards to be claimed and moved immediately, effectively fixing an exchange-rate moment for accrued rewards.</step>
+      <step index="3">When later users compute pending rewards after a cliff change, the formula applies the newer (lower) cliff reduction, so the computed mintAmount underestimates what is already sitting in the contract attributable to them.</step>
+      <step index="4">Because the contract does not cache reward-per-token (or equivalent accounting) at claim time, the earlier realized rewards become unaccounted for in later user claims, leading to systematic reward loss at cliff boundaries.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>24319</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Wrong Math</tags>
+      <ingested_at>2026-02-18T17:52:41.788005+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="division_before_multiplication">
+    <pattern>Using the wrong supply denominator in arithmetic pricing (selecting a nominal token total supply instead of an adjusted/virtual/actual supply), causing systematic mispricing due to division before subsequent multiplications/assumptions</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Incorrect USD price for LP token leading to wrong valuations and downstream decisions (no direct on-chain loss quantified in finding)</loss>
+      <date>2023-07</date>
+      <severity>MEDIUM</severity>
+      <entry_function>getPrice</entry_function>
+      <steps>
+        <step index="1">A pricing oracle computes LP token price by deriving pool invariant/value and dividing by a supply figure.</step>
+        <step index="2">The implementation always uses `totalSupply` as the divisor, even for pool types where effective supply should be `getActualSupply` or `getVirtualSupply` due to pre-minted tokens/protocol fees.</step>
+        <step index="3">Because `totalSupply` does not reflect the adjusted supply, the division produces an incorrect per-token price, which is then used as the final quoted USD value and can mislead integrations relying on it.</step>
+      </steps>
+      <code_snippet>WeightedBPTOracle.getPrice uses `totalSupply` at https://github.com/sherlock-audit/2023-07-blueberry/blob/main/blueberry-core/contracts/oracle/WeightedBPTOracle.sol#L71-L73</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">The LP/pool token has pre-minted BPT and/or accrued protocol fees such that adjusted supply differs from `totalSupply` (i.e., `getActualSupply`/`getVirtualSupply` would return a different value).</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Consumers must rely on the oracle's `getPrice` output for valuation decisions (e.g., collateral checks, accounting, UI quotes).</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Material impact occurs only if the price discrepancy is large enough to change thresholds/decisions (e.g., risk parameters, perceived value).</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The oracle computes a per-LP price by dividing some pool value measure by a supply figure, so choosing the correct denominator is critical.</step>
+      <step index="2">Balancer pool types expose different supply functions because `totalSupply` may not represent the economically relevant circulating/adjusted supply.</step>
+      <step index="3">Always using `totalSupply` in cases with pre-minted tokens/protocol fees makes the division yield a systematically wrong per-token result.</step>
+      <step index="4">This wrong arithmetic output propagates to downstream systems as an incorrect USD price, causing incorrect assumptions/valuations.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>24322</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>Wrong Math</tags>
+      <ingested_at>2026-02-18T17:52:58.210746+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="division_before_multiplication">
+    <pattern>Division performed on an inflated/incorrect denominator due to using pre-update and post-update state inconsistently (division-before-multiplication style fraction calculation), causing over-distribution when integer math computes a share of a pool.</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Excess reward tokens are distributed to reward recipients by counting pending reserves twice, reducing the prize pool reserve for others.</loss>
+      <date>2023-08</date>
+      <severity>HIGH</severity>
+      <entry_function>rngComplete(uint256 _sequenceId, uint256 _randomNumber, AuctionResult[] calldata auctionResults)</entry_function>
+      <steps>
+        <step index="1">A bot calls computeRewards() off-chain/on-chain to estimate payout using totalReserve = reserve() + reserveForOpenDraw() for the currently open draw.</step>
+        <step index="2">The bot decides to finalize and triggers rngComplete(), which first closes the draw via closeDraw(_randomNumber), moving the previously open draw's reserveForOpenDraw into reserve().</step>
+        <step index="3">rngComplete() then computes futureReserve = reserve() + reserveForOpenDraw() again after the state transition, unintentionally including pending reserves for the next draw as well.</step>
+        <step index="4">Reward calculation distributes a fraction of this inflated base, resulting in higher-than-intended rewards paid out immediately.</step>
+      </steps>
+      <code_snippet>uint32 drawId = prizePool.closeDraw(_randomNumber);
+
+uint256 futureReserve = prizePool.reserve() + prizePool.reserveForOpenDraw();
+uint256[] memory _rewards = RewardLib.rewards(auctionResults, futureReserve);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">The entry function must call a state-changing draw finalization (e.g., closeDraw) that moves the previous open draw's pending reserve into the main reserve before rewards are computed.</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">There must exist a separate pending-reserve bucket (reserveForOpenDraw) that is non-zero and is re-populated for the next draw immediately after closing the current draw.</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">An externally callable path exists for a relayer/bot to invoke the completion function that both closes the draw and triggers reward distribution.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Rewards are computed as a fraction of a reserve-like value, so the base (denominator/amount) used in the fraction must match the intended accounting snapshot.</step>
+      <step index="2">Before closing, reserve() excludes the current draw's pending amount, so adding reserveForOpenDraw() yields the correct base for rewards tied to that draw.</step>
+      <step index="3">After closeDraw(), the previous reserveForOpenDraw() has already been incorporated into reserve(), so adding reserveForOpenDraw() again includes an extra (next-draw) pending amount.</step>
+      <step index="4">Using this inflated base in integer fraction math overpays rewards, systematically distributing too many tokens whenever completion happens under these state conditions.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>25959</solodit_id>
+      <source_link>https://code4rena.com/reports/2023-08-pooltogether</source_link>
+      <quality_score>5</quality_score>
+      <tags>Business Logic, Wrong Math</tags>
+      <ingested_at>2026-02-18T17:53:24.335011+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="division_before_multiplication">
+    <pattern>Fee/ratio computation uses a reciprocal form with integer division (division-before-multiplication / premature division), introducing systematic rounding bias that undercharges compared to the intended linear formula.</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Protocol fee under-collection due to imprecise discounted fee formula (e.g., ~43 charged instead of 45 on amount=1000 with 5% fee and 10% discount).</loss>
+      <date>2022</date>
+      <severity>MEDIUM</severity>
+      <entry_function>JBPayoutRedemptionPaymentTerminal._feeAmount(uint256,uint256,uint256)</entry_function>
+      <steps>
+        <step index="1">Call the fee calculation with a nonzero fee and nonzero feeDiscount such that the discounted fee is fractional in rational terms (e.g., fee=5, feeDiscount=10, MAX_FEE_DISCOUNT=100).</step>
+        <step index="2">Let the implementation compute the fee using the reciprocal-style formula: amount - (amount * MAX_FEE) / (discountedFee + MAX_FEE), which is sensitive to integer rounding in the division.</step>
+        <step index="3">Observe that the returned fee amount is smaller than the intended proportional fee (amount * discountedFee / MAX_FEE), causing systematic underpayment of fees across affected operations.</step>
+      </steps>
+      <code_snippet>function _feeAmount(
+    uint256 _amount,
+    uint256 _fee,
+    uint256 _feeDiscount
+  ) internal pure returns (uint256) {
+    // Calculate the discounted fee.
+    uint256 _discountedFee = _fee -
+      PRBMath.mulDiv(_fee, _feeDiscount, JBConstants.MAX_FEE_DISCOUNT);
+
+    // The amount of tokens from the `_amount` to pay as a fee.
+    return
+      _amount - PRBMath.mulDiv(_amount, JBConstants.MAX_FEE, _discountedFee + JBConstants.MAX_FEE);
+  }</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">A nonzero base fee must be applied and the discounted fee must be less than the base fee (i.e., feeDiscount &gt; 0) so that the discounted fee path is exercised and rounding can reduce collected fees.</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">The computation is pure/deterministic and depends only on input parameters and constants; no on-chain state changes are needed to trigger the undercharge.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The implementation computes a discounted fee rate correctly, but then derives the fee amount via a reciprocal-style expression that subtracts a quotient from the original amount.</step>
+      <step index="2">This form effectively computes amount * discountedFee / (discountedFee + MAX_FEE) (up to algebraic transformation), which is not equivalent to the intended amount * discountedFee / MAX_FEE for fee extraction.</step>
+      <step index="3">Because Solidity integer arithmetic rounds toward zero, the division inside mulDiv and the reciprocal form introduce a consistent downward bias in the resulting fee amount.</step>
+      <step index="4">Using the direct proportional formula (mulDiv(amount, discountedFee, MAX_FEE)) preserves the intended rate application and avoids under-collection caused by division-before-multiplication structure.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>2963</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-07-juicebox</source_link>
+      <quality_score>4</quality_score>
+      <tags>Wrong Math</tags>
+      <ingested_at>2026-02-18T17:53:39.765827+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="division_before_multiplication">
+    <pattern>Refund/withdrawal logic uses original per-user contribution amounts instead of pro-rata share of remaining pool assets, causing imbalance after intermediate pool-changing actions; compounded by integer-division ordering/rounding when computing shares (division before multiplication) leading to under/over-refunds.</pattern>
+    <exploit>
+      <protocol>Code4rena (Fractional, 2022-07)</protocol>
+      <loss>Users can lose funds or be unable to withdraw; early/attacking withdrawers may receive assets belonging to other users when the contract attempts to refund fixed original amounts despite a deficit.</loss>
+      <date>2022-07</date>
+      <severity>HIGH</severity>
+      <entry_function>Migration.withdrawContribution(uint256 _proposalId)</entry_function>
+      <steps>
+        <step index="1">Multiple users contribute ETH and fractions to a migration proposal; the contract records each user's original contributed amounts in per-user mappings.</step>
+        <step index="2">The proposal gets committed and external interactions (e.g., fraction purchases) change the pool balances so that fewer tokens/ETH are returned to the migration contract than the sum of original contributions.</step>
+        <step index="3">A user calls withdrawContribution; the contract attempts to transfer back the user's original recorded amounts rather than a pro-rata share of what remains/was returned.</step>
+        <step index="4">If the contract balance is insufficient, the withdrawal can revert (user cannot recover funds); if there are other users' assets in the contract, the withdrawer may receive those, leaving others short.</step>
+      </steps>
+      <code_snippet>uint256 userFractions = userProposalFractions[_proposalId][msg.sender];
+IFERC1155(token).safeTransferFrom(address(this), msg.sender, id, userFractions, &quot;&quot;);
+uint256 userEth = userProposalEth[_proposalId][msg.sender];
+payable(msg.sender).transfer(userEth);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">The proposal has been committed and later ends unsuccessfully such that a refund path (withdrawContribution) is used.</precondition>
+      <precondition type="state" level="REQUIRED">Pool balances returned to the refunding contract differ from the sum of recorded original contributions (e.g., due to intermediate buy/sell/transfer actions affecting token/ETH balances).</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">There exists a deficit (contract holds less ETH/tokens than the total of users' recorded contributions), creating competition over limited remaining assets.</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Any contributor can call the withdrawal function for their proposal position; no privileged role is needed to trigger the faulty refund calculation.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The contract stores per-user contribution amounts at deposit time and later reuses those exact values for refunds.</step>
+      <step index="2">External actions between deposit and refund can change the actual pool balances, so the contract may not hold enough assets to pay every user their original amounts.</step>
+      <step index="3">Using fixed original amounts instead of computing each user's proportional share of whatever assets were returned creates a mismatch between liabilities (recorded contributions) and assets (actual balances).</step>
+      <step index="4">When users withdraw sequentially, earlier withdrawals can drain the limited remaining balance, causing later users to revert or receive less, effectively redistributing losses; share calculations, if attempted with division-before-multiplication, can further skew payouts via rounding.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>2986</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-07-fractional</source_link>
+      <quality_score>5</quality_score>
+      <tags>Business Logic, Wrong Math</tags>
+      <ingested_at>2026-02-18T17:53:54.520146+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="division_before_multiplication">
+    <pattern>Tax/fee refund miscalculation caused by applying a percentage to the wrong base amount, effectively using an incomplete numerator before division (refund computed from only the leftover amount instead of leftover plus tax-free portion).</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Users receive an under-refund of paid tax because the refund calculation excludes the tax-free-eligible portion when the purchased share exceeds the tax-free allocation.</loss>
+      <date>2024-03</date>
+      <severity>HIGH</severity>
+      <entry_function>claim()</entry_function>
+      <steps>
+        <step index="1">User deposits funds during the private period and tax is charged/recorded (s.taxAmount &gt; 0).</step>
+        <step index="2">After the private period ends, the sale is oversubscribed so the user only gets a partial share (s.share) and has a leftover amount (left) to be returned.</step>
+        <step index="3">User has a non-zero tax-free allocation that is less than the final share (taxFreeAllc &lt; s.share).</step>
+        <step index="4">User calls claim(); refundTaxAmount is computed as (left * tax) / POINT_BASE, omitting the tax-free-eligible base, resulting in a smaller tax refund than intended.</step>
+      </steps>
+      <code_snippet>uint256 refundTaxAmount;
+if (s.taxAmount &gt; 0) {
+    uint256 tax = userTaxRate(s.amount, msg.sender);
+    uint256 taxFreeAllc = _maxTaxfreeAllocation(msg.sender) * PCT_BASE;
+    if (taxFreeAllc &gt;= s.share) {
+        refundTaxAmount = s.taxAmount;
+    } else {
+        refundTaxAmount = (left * tax) / POINT_BASE;
+    }
+    usdc.safeTransferFrom(marketingWallet, msg.sender, refundTaxAmount);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">Claim occurs only after the private period/epoch has finished and claiming is allowed (uint8(epoch) &gt; 1 and not blocked).</precondition>
+      <precondition type="state" level="REQUIRED">Sale is oversubscribed or otherwise results in a non-zero leftover for the user such that left &gt; 0 after _claim(s).</precondition>
+      <precondition type="state" level="REQUIRED">Tax was charged/recorded for the user (s.taxAmount &gt; 0).</precondition>
+      <precondition type="economic" level="AMPLIFYING">User has a positive tax-free allocation that is smaller than the resulting share (0 &lt; taxFreeAllc &lt; s.share), so the code takes the else-branch refundTaxAmount = (left * tax) / POINT_BASE.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The refund logic branches on whether the user’s tax-free allocation covers the user’s final share; if not, it computes the refund solely from the leftover amount.</step>
+      <step index="2">When taxFreeAllc &lt; s.share, the refund formula uses (left * tax) / POINT_BASE, which applies the tax rate to an incomplete base and excludes any intended tax-free portion that should also contribute to the refund amount.</step>
+      <step index="3">In oversubscription scenarios, left can be large while taxFreeAllc is also non-zero; excluding taxFreeAllc from the numerator results in a deterministic under-refund relative to the intended policy described in the finding.</step>
+      <step index="4">The impact is user loss (insufficient tax returned) rather than direct protocol fund loss, and it is triggered by normal user actions (deposit then claim) under common sale conditions (partial fill plus tax-free allocation).</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>31190</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Wrong Math</tags>
+      <ingested_at>2026-02-18T17:54:11.473974+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="division_before_multiplication">
+    <pattern>Fee computation uses the wrong value domain/denomination (e.g., using a raw asset amount instead of its base-currency value), causing arithmetic to be applied before the necessary value conversion and resulting in inconsistent, price-dependent fees</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Users may overpay or underpay fees due to asset/PAR price fluctuations; underpayment can reduce operator incentive to execute rebalances, increasing risk of liquidation and potential user fund loss</loss>
+      <date>2022-08</date>
+      <severity>MEDIUM</severity>
+      <entry_function>MIMOManagedRebalance.sol#rebalance</entry_function>
+      <steps>
+        <step index="1">A rebalance is initiated using a flashloan denominated in a collateral asset while fees are paid out in a different unit (PAR).</step>
+        <step index="2">The contract computes the variable manager fee by multiplying the flashloan collateral amount by varFee without converting that amount into the payout denomination first.</step>
+        <step index="3">Because the collateral/PAR exchange rate changes over time, the computed fee in PAR becomes unpredictable and can be too high (user overpays) or too low (manager under-incentivized).</step>
+        <step index="4">If the fee becomes insufficient, the manager may delay/avoid calling rebalances, allowing a vault to drift into liquidation conditions and potentially causing user losses.</step>
+      </steps>
+      <code_snippet>uint256 managerFee = managedVault.fixedFee + flData.amount.wadMul(managedVault.varFee);
+
+IERC20(a.stablex()).safeTransfer(managedVault.manager, managerFee);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">The fee payout denomination differs from the flashloan amount denomination, and the exchange rate between them can fluctuate (non-pegged or variable pricing).</precondition>
+      <precondition type="state" level="REQUIRED">The variable fee is computed directly from the raw flashloan amount without first converting it into the payout currency value.</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">A price movement between the time the flashloan amount is determined and the time the fee is assessed/payed makes the fee materially different from the intended value-based fee.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The fee formula applies varFee to a quantity measured in the collateral token, but the transfer pays in PAR, mixing denominations in a single arithmetic expression.</step>
+      <step index="2">When denominational conversion is omitted, the numeric result implicitly assumes a fixed 1:1 relationship between collateral units and PAR, which is not true under fluctuating prices.</step>
+      <step index="3">This leads to unpredictable outcomes: a collateral price drop increases the effective PAR cost to the user, while a price increase can reduce the manager's effective compensation.</step>
+      <step index="4">Reduced manager incentive can cause rebalances to be skipped or delayed, which can increase the probability of liquidation and associated user losses.</step>
+      <step index="5">Converting the rebalance amount to the payout denomination before multiplying by varFee restores a stable, value-based fee calculation.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3147</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-08-mimo</source_link>
+      <quality_score>4</quality_score>
+      <tags>Business Logic, Wrong Math</tags>
+      <ingested_at>2026-02-18T17:54:27.827215+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="division_before_multiplication">
+    <pattern>Inconsistent maximize/minimize logic caused by dividing by the wrong extremal price (min vs max) and applying slippage in the wrong direction, leading to non-monotonic valuation outputs</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>NAV/totalAssets misestimation; can mis-set critical parameters and lead to incorrect accounting/decision thresholds (no direct quantified loss provided)</loss>
+      <date>2022-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>DnGmxJuniorVaultManager#_totalAssets</entry_function>
+      <steps>
+        <step index="1">Call _totalAssets(state, maximize=true) expecting the returned NAV to be &gt;= the value returned with maximize=false.</step>
+        <step index="2">Function converts USDC-denominated components to GLP amounts using mulDivDown(PRICE_PRECISION, _getGlpPrice(state, !maximize)), i.e., uses the opposite price extremum for both assets and debt conversions.</step>
+        <step index="3">Because both unhedged asset GLP and borrow-value GLP are divided by the same (wrong) extremal price, maximize=true can simultaneously reduce the computed asset value (inconsistent with maximizing NAV) and reduce debt value, producing non-monotonic results where maximize=true &lt; maximize=false in some states.</step>
+        <step index="4">When minimize is requested (!maximize), the function applies slippage by subtracting bps for both assets and debt, incorrectly implying debt repayment would cost less under slippage; correct behavior would increase the debt under slippage when minimizing NAV.</step>
+      </steps>
+      <code_snippet>uint256 unhedgedGlp = (state.unhedgedGlpInUsdc + dnUsdcDepositedPos).mulDivDown(
+    PRICE_PRECISION,
+    _getGlpPrice(state, !maximize)
+);
+
+(uint256 currentBtc, uint256 currentEth) = _getCurrentBorrows(state);
+uint256 totalCurrentBorrowValue = _getBorrowValue(state, currentBtc, currentEth);
+
+uint256 borrowValueGlp = (totalCurrentBorrowValue + dnUsdcDepositedNeg).mulDivDown(
+    PRICE_PRECISION,
+    _getGlpPrice(state, !maximize)
+);
+
+if (!maximize) unhedgedGlp = unhedgedGlp.mulDivDown(MAX_BPS - state.slippageThresholdGmxBps, MAX_BPS);
+if (!maximize) borrowValueGlp = borrowValueGlp.mulDivDown(MAX_BPS - state.slippageThresholdGmxBps, MAX_BPS);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED" inferred="true">State must have non-zero asset and/or borrow components (e.g., unhedgedGlpInUsdc, dnUsdcDepositedPos/Neg, and borrow values) so that price/slippage direction meaningfully affects the computed NAV</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">The price oracle path `_getGlpPrice(state, flag)` must return different values depending on the maximize/minimize flag (i.e., there exists a spread or selection between min and max prices)</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Downstream logic relies on `_totalAssets` for parameterization/accounting (e.g., thresholds, share pricing, or risk limits), so valuation non-monotonicity can influence economically relevant decisions</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The function is intended to provide a NAV estimate that is maximized when `maximize=true` and minimized when `maximize=false`.</step>
+      <step index="2">It converts USDC-denominated quantities into GLP units by dividing by a GLP price; dividing by a smaller price increases the resulting GLP amount, while dividing by a larger price decreases it.</step>
+      <step index="3">Using `_getGlpPrice(state, !maximize)` for both assets and debt mixes the intended directions: the same extremal price is applied to both sides, so the output is not guaranteed to be monotonic in `maximize`.</step>
+      <step index="4">Slippage is applied by subtracting bps for both assets and debt during minimization; for debt repayment minimization should assume worse execution (higher cost), meaning the debt component should increase (add bps), not decrease.</step>
+      <step index="5">These math-direction mistakes can cause `maximize=true` to yield a lower NAV than `maximize=false`, breaking caller assumptions and producing inaccurate critical values.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3518</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Wrong Math</tags>
+      <ingested_at>2026-02-18T17:54:43.978311+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="division_before_multiplication">
+    <pattern>Division performed before full fee normalization causes rounding/miscalculation in arithmetic that should apply a proportional fee formula</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Protocol under-collects settlement fees; traders obtain a larger-than-intended position size for the same fee payment (e.g., pays 100 USDC fee but receives ~192 USDC-equivalent amount instead of ~160 in the example).</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>checkParams(OptionParams)</entry_function>
+      <steps>
+        <step index="1">User supplies OptionParams such that totalFee is non-zero and within per-tx fee limits, producing newFee.</step>
+        <step index="2">Contract computes unitFee via _fees(10**decimals(), settlementFeePercentage), where total = premium + settlementFee.</step>
+        <step index="3">Contract computes amount = (newFee * 10**decimals()) / unitFee, effectively dividing by (0.5 + sf) instead of using the correct inverse-fee formula, inflating amount for the same fee.</step>
+        <step index="4">User receives an oversized amount/position relative to fees paid, leading to fee shortfall for the protocol over time.</step>
+      </steps>
+      <code_snippet>        (uint256 unitFee, , ) = _fees(10**decimals(), settlementFeePercentage);
+        amount = (newFee * 10**decimals()) / unitFee;
+
+    function _fees(uint256 amount, uint256 settlementFeePercentage)
+        internal
+        pure
+        returns (
+            uint256 total,
+            uint256 settlementFee,
+            uint256 premium
+        )
+    {
+        premium = amount / 2;
+        settlementFee = (amount * settlementFeePercentage) / 1e4;
+        total = settlementFee + premium;
+    }</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Fee cap logic must not reduce newFee to zero (i.e., min(optionParams.totalFee, maxPerTxnFee) &gt; 0) so that the incorrect amount computation has effect.</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Caller must be able to invoke the quoting/parameter-check flow that uses checkParams (any external user interacting with the option purchase path).</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Settlement fee percentage is non-zero (or sufficiently large) so the difference between intended and computed amount is meaningful; higher sf amplifies the mispricing.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The contract derives unitFee by calling _fees on a base amount of 10**decimals, where total = amount/2 + (amount*sf)/1e4.</step>
+      <step index="2">It then computes amount by scaling newFee and dividing by unitFee, which effectively treats unitFee as a simple linear price per unit without inverting the intended fee relationship.</step>
+      <step index="3">Because the premium component is fixed at 50% of amount, the correct formula should solve for amount given total_fee, yielding amount = total_fee * 10000 / (5000 + sf) (or equivalently total_fee = (5000*amount)/(10000 - sf) depending on how sf is defined/applied).</step>
+      <step index="4">Using amount = newFee * base / unitFee produces an inflated amount (example: 100e6/520000 ≈ 192) versus the intended result (≈160), so the protocol systematically under-collects fees relative to position sizes.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3629</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>Wrong Math</tags>
+      <ingested_at>2026-02-18T17:55:02.414324+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="division_before_multiplication">
+    <pattern>Division performed after multiplying multiple scaled factors (percent basis points, time units, and notionals) uses an unintended numerator term, so the effective rate is computed on the wrong base (overbalanced side only) rather than the intended imbalance, leading to systematic mispricing of fees</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Economic mispricing: funding fees can be drastically under- or over-charged relative to actual imbalance, causing undercompensation of balancing liquidity and distorted incentives (e.g., 900x more balancing earns 1000x less fees in provided example)</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>Funding rate / totalFunding calculation in market core logic</entry_function>
+      <steps>
+        <step index="1">Set parameters such as fundingRateMultiplier (in bps) and an epoch length (time fraction of a year).</step>
+        <step index="2">Create two market states with different long/short effective liquidity distributions where the required balancing (difference between sides) varies significantly.</step>
+        <step index="3">Trigger the funding computation that calculates totalFunding as a function of 2 * overbalancedValue * fundingRateMultiplier * epochLength divided by (year * 10000).</step>
+        <step index="4">Observe that totalFunding scales with the overbalanced side alone, not with the actual imbalance between long and short liquidity, yielding counterintuitive results (small imbalance can pay large fees; large imbalance can pay tiny fees).</step>
+      </steps>
+      <code_snippet>uint256 totalFunding = (2 * overbalancedValue * fundingRateMultiplier * oracleManager.EPOCH_LENGTH()) / (365.25 days * 10000);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">Market must have long/short effective liquidity such that one side is overbalanced (overbalancedValue is defined and non-zero), and participants rely on the computed funding to compensate balancing liquidity.</precondition>
+      <precondition type="state" level="REQUIRED">Funding computation uses overbalancedValue as the sole notional base in the numerator rather than an intended imbalance term (e.g., overbalancedValue - underbalancedValue).</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">Funding is computed per epoch using EPOCH_LENGTH and annualized division by (365.25 days), so the mispricing manifests whenever epochs elapse and funding is settled.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The intended objective is to charge funding proportional to the pool’s required balancing exposure, which depends on the gap between long and short effective liquidity.</step>
+      <step index="2">The implemented formula multiplies by overbalancedValue (and a fixed factor 2) before dividing by (year * 10000), so the computed funding is proportional to the larger side rather than the imbalance.</step>
+      <step index="3">Because the numerator base is wrong, two states with vastly different imbalance can yield inverted fee outcomes: near-balanced markets can pay more than highly imbalanced ones.</step>
+      <step index="4">This systematic mispricing can undercompensate the balancing provider in high-imbalance scenarios, risking losses and creating perverse incentives, matching the described impact.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3754</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>Wrong Math</tags>
+      <ingested_at>2026-02-18T17:55:17.615528+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="division_before_multiplication">
+    <pattern>Reward distribution uses stale account/total indexes due to ordering (distribute-before-accrue), causing incorrect proportional calculations and value leakage over time</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Misallocated reward emissions: some users can receive more than their fair share while others receive less; overall distribution deviates from intended proportions (value leakage via accounting error).</loss>
+      <date>2021-07</date>
+      <severity>HIGH</severity>
+      <entry_function>LendingPair.accrueAccount(address)</entry_function>
+      <steps>
+        <step index="1">Two users deposit equal amounts in the same block, receiving equal share of supply tokens; total supply reflects both deposits.</step>
+        <step index="2">After many blocks, one user calls the account accrual function; rewards are distributed using the pre-accrual total supply and pre-updated user balance/index, so the payout fraction is computed on stale state.</step>
+        <step index="3">The function then accrues interest and updates the caller's balance (minting additional supply/debt tokens), increasing total supply after rewards were already computed.</step>
+        <step index="4">On a later call, rewards are again distributed before accrual; now the caller's larger balance is used against a total that was updated after prior distributions, leading to a payout fraction that exceeds the original equal-share proportion.</step>
+        <step index="5">The other user, who did not trigger the same sequence, receives a correspondingly reduced fraction of rewards despite identical initial deposits and timing.</step>
+      </steps>
+      <code_snippet>function accrueAccount(address _account) public {
+  // distributes before updating accrual state
+  _distributeReward(_account);
+  accrue();
+  _accrueAccountInterest(_account);
+
+  if (_account != feeRecipient()) {
+    _accrueAccountInterest(feeRecipient());
+  }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Reward calculation depends on user balance/index and global totals (e.g., total supply/total debt) that can change when interest is accrued/minted.</precondition>
+      <precondition type="timing" level="REQUIRED">At least one account must call the accrual function in a sequence where reward distribution occurs before global/user index updates, and calls can be separated by enough blocks for rewards/interest to accumulate.</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Rewards are emitted proportionally to balance/total (share-of-pool) over time; mis-ordering changes the computed fraction and thus the economic payout.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The entry function distributes rewards before calling global accrual and per-account interest updates, so reward math uses stale indexes and stale balances/totals.</step>
+      <step index="2">When interest accrual mints additional supply/debt to the caller after distribution, the caller's share of the pool changes but the earlier reward payout was computed as if it had not.</step>
+      <step index="3">Repeating the same ordering over multiple calls lets a caller receive rewards based on a mix of old totals and newly increased personal balances, deviating from the intended proportional distribution.</step>
+      <step index="4">A concrete two-user example with equal deposits shows the first caller can receive &gt;50% of rewards over time while the second receives &lt;50%, demonstrating systematic misallocation/value leakage even without deposits/withdrawals.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>467</solodit_id>
+      <source_link>https://code4rena.com/reports/2021-07-wildcredit</source_link>
+      <quality_score>5</quality_score>
+      <tags>Wrong Math</tags>
+      <ingested_at>2026-02-18T17:55:34.562663+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="division_before_multiplication">
+    <pattern>Fee undercharge due to integer division performed before multiplication or using a denominator that includes the fee, causing systematic rounding down and compounding shortfalls across iterative swap steps</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Liquidity providers and protocol collect less swap fees than intended (reported ~0.1% fee deficit single-bin; up to ~1.6% deficit observed in multi-bin paths; example estimate $79,160/week at ~$1.979B volume with 1% avg fee and 0.4% avg deficit)</loss>
+      <date>2022-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>LBPair.swap / LBRouter.getSwapOut / SwapHelper.getAmounts</entry_function>
+      <steps>
+        <step index="1">A user initiates a swap that routes through one or more liquidity bins.</step>
+        <step index="2">The swap simulation/execution computes fees using a helper that derives feeAmount via a formula that divides by (precision + fee) or otherwise applies division too early, rounding down versus the intended (amountIn * fee / precision).</step>
+        <step index="3">Because the rounded-down fee is applied per bin (and can influence bin overflow/deactivation branching), the realized fee collected is consistently below the configured fee parameters, with deficits compounding over multi-bin swaps.</step>
+      </steps>
+      <code_snippet>fees = fp.getFeeAmountDistribution(fp.getFeeAmount(_maxAmountInToBin));
+
+if (_maxAmountInToBin + fees.total &lt;= amountIn) {
+    // ...
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">Swap must traverse at least one bin where fee is computed from an amount subject to integer rounding (and deficit grows with more bins/iterations).</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Fee parameters (totalFee/precision) are non-zero and fee computation uses the undercharging formula/path (e.g., fee derived 'from' an amount with denominator including fee or division performed before applying full multiplication).</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">Bin liquidity and swap size are such that the logic branch using the flawed comparison/fee basis is exercised (e.g., enough liquidity or overflow check path triggers).</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Fee computation uses integer arithmetic, so the order of operations and denominator choice materially affect rounding.</step>
+      <step index="2">The reported implementation computes fee using a 'from' formula (amount * fee / (precision + fee)) when the correct intent is amount * fee / precision for this context, which systematically produces a smaller fee.</step>
+      <step index="3">This undercharge repeats across bins during multi-bin swaps, so the deficit can grow as the number of fee applications increases.</step>
+      <step index="4">The same miscomputed fee is also used in conditional checks (e.g., maxAmountInToBin comparisons), which can alter control flow (false positives) and further affect outcomes such as bin deactivation behavior.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5717</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-10-traderjoe</source_link>
+      <quality_score>4</quality_score>
+      <tags>Wrong Math</tags>
+      <ingested_at>2026-02-18T17:55:50.860556+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="division_before_multiplication">
+    <pattern>Integer arithmetic that applies scaling/division in the wrong order when normalizing values across differing decimal precisions, causing truncation or incorrect magnitude (division performed before the full precision-preserving multiplication/normalization).</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Incorrect oracle ratio/peg value due to mis-handled price feed decimals; can return 0 (for 18-decimal feeds) or values off by orders of magnitude, potentially triggering/avoiding depeg logic incorrectly.</loss>
+      <date>2022-09</date>
+      <severity>HIGH</severity>
+      <entry_function>PegOracle.getOraclePrice() (used by Controller depeg checks)</entry_function>
+      <steps>
+        <step index="1">Use or configure an oracle/price feed whose `decimals()` is not 8 (e.g., 18-decimal USD/ETH feed or a 6-decimal mock feed).</step>
+        <step index="2">Call the oracle pricing path (e.g., `PegOracle.getOraclePrice()` via the controller/market checks) which computes a ratio and then applies decimal scaling.</step>
+        <step index="3">Observe truncation/magnitude errors: for 18-decimal feeds the intermediate ratio scaled by 10000 becomes &lt; 1 and integer-divides to 0; for 6-decimal feeds the output has excess decimals and is orders of magnitude off, impacting depeg decisions.</step>
+      </steps>
+      <code_snippet>nowPrice = (price1 * 10000) / price2;
+nowPrice = nowPrice * int256(10**(18 - priceFeed1.decimals()));
+return nowPrice / 1000000;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">At least one referenced price feed returns a `decimals()` value different from the implicitly assumed 8 (e.g., 6 or 18).</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Attacker or system configuration must be able to select/add/use such a feed for a market/oracle path that influences peg/depeg logic.</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">The protocol relies on the computed oracle ratio for economic decisions (e.g., depeg event detection, market settlement, or pricing-dependent state transitions).</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The computation first forms an integer ratio `(price1 * 10000) / price2`, adding 4 decimals but also introducing integer-division truncation.</step>
+      <step index="2">It then applies a scaling factor based on `(18 - decimals)`, effectively adding `(18 - d)` decimals after truncation has already occurred.</step>
+      <step index="3">Finally it divides by 1e6, netting an output scale of `(16 - d)` decimals, which only matches expectations when `d = 8`.</step>
+      <step index="4">For `d = 18`, the ratio multiplied by 10000 is often still &lt; 1, so integer division yields 0 and later scaling cannot recover lost precision; for other `d` values (e.g., 6) the output magnitude is wrong by orders of magnitude, breaking downstream depeg logic.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5773</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-09-y2k-finance</source_link>
+      <quality_score>5</quality_score>
+      <tags>Decimals, Oracle, Wrong Math</tags>
+      <ingested_at>2026-02-18T17:56:05.353943+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="division_before_multiplication">
+    <pattern>Arithmetic logic error caused by mixing indices/IDs across parallel state arrays/mappings, leading to a wrong denominator in a proportional payout formula (miscomputed aggregate weight), so users redeem an incorrect share of funds.</pattern>
+    <exploit>
+      <protocol>Code4rena (Juicebox)</protocol>
+      <loss>Users redeem more or less than their eligible share due to miscalculated total redemption weight (incorrect proportional distribution of non-locked/overflow funds).</loss>
+      <date>2022-10</date>
+      <severity>HIGH</severity>
+      <entry_function>redeemParams (calls _totalRedemptionWeight via DelegateStore)</entry_function>
+      <steps>
+        <step index="1">Configure multiple tiers where each tier has different reserved-minted counts (or one tier effectively empty/low reserves minted).</step>
+        <step index="2">Trigger minting/reserve minting across tiers so that reserved minted differs between adjacent tier IDs.</step>
+        <step index="3">Call redemption (e.g., via redeemParams) so the contract computes user share using _base = mulDiv(overflow, redemptionWeight, totalRedemptionWeight).</step>
+        <step index="4">During _totalRedemptionWeight, the loop fetches storedTier for (i+1) but calls _numberOfReservedTokensOutstandingFor with tierId=i, pulling reserved-minted state from the wrong tier.</step>
+        <step index="5">The resulting inflated/deflated totalRedemptionWeight skews the denominator, causing the redeemer to receive less or more payout than intended.</step>
+      </steps>
+      <code_snippet>for (uint256 _i; _i &lt; _maxTierId; ) {
+  _storedTier = _storedTierOf[_nft][_i + 1];
+  weight +=
+    (_storedTier.contributionFloor *
+      (_storedTier.initialQuantity - _storedTier.remainingQuantity)) +
+    _numberOfReservedTokensOutstandingFor(_nft, _i, _storedTier);
+  unchecked { ++_i; }
+}
+
+// later used as denominator in redemption share
+uint256 _base = PRBMath.mulDiv(_data.overflow, _redemptionWeight, _total);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">There must be at least two tiers (or otherwise a meaningful mismatch between tierId i and stored tier i+1) so that using reserved-minted state from the wrong tier changes the computed total weight.</precondition>
+      <precondition type="state" level="REQUIRED">Reserved-minted or reserved-outstanding counts must differ across adjacent tier IDs (or tier 0/previous tier has a different value), so the off-by-one tierId passed into _numberOfReservedTokensOutstandingFor affects the sum.</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">There must be redeemable non-locked funds (overflow) so that an incorrect denominator produces an observable payout difference.</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Caller must be able to redeem (i.e., hold redeemable NFTs/tokens and be permitted by the protocol to invoke redemption path).</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Redemption payout is computed as a proportion of overflow using mulDiv(overflow, userWeight, totalWeight), so correctness of totalWeight is critical.</step>
+      <step index="2">totalWeight is aggregated per tier using stored tier parameters (contributionFloor, initialQuantity, remainingQuantity) plus a reserved-outstanding term.</step>
+      <step index="3">In the loop, stored tier is fetched with index (i+1) but reserved-outstanding is queried with tierId=i, mixing two different tiers' state in the same term.</step>
+      <step index="4">This index mismatch produces a systematically wrong totalWeight (denominator), which shifts every user’s computed share, yielding under- or over-payment on redemption depending on relative reserved-minted values across tiers.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5807</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-10-juicebox</source_link>
+      <quality_score>5</quality_score>
+      <tags>Wrong Math</tags>
+      <ingested_at>2026-02-18T17:56:20.270026+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="division_before_multiplication">
+    <pattern>Ratio comparison performed via truncated fixed-point division loses ordering information, allowing two distinct fractions to collapse to the same quotient and break strict bid sorting/tie-breaking; a better fraction can be treated as equal/worse due to division-before-multiplication precision loss.</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Seller receives fewer quote tokens than the best available bid would pay due to non-strict sorting (e.g., gets K instead of K+1 in the PoC).</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>finalize</entry_function>
+      <steps>
+        <step index="1">Create an auction with a base amount around the fixed-point precision boundary (e.g., K = 1&lt;&lt;64, baseToSell = K + 2).</step>
+        <step index="2">Place two bids whose true ratios differ but whose computed fixed-point quotients collide after mulDivDown-based division (e.g., (quote,base) = (K, K+1) and (K+1, K+2)).</step>
+        <step index="3">Attempt to finalize with the economically better bid ordered first; finalization reverts because the on-chain sorting check cannot distinguish the ratios under the truncated representation.</step>
+        <step index="4">Finalize using the forced/accepted order that prefers the earlier/worse bid at the same computed quotient, resulting in lower proceeds for the seller.</step>
+      </steps>
+      <code_snippet>uint256 quotePerBase = FixedPointMathLib.mulDivDown(b.quoteAmount, type(uint128).max, baseAmount);
+if (quotePerBase &gt;= data.previousQuotePerBase) {
+    // If last bid was the same price, make sure we filled the earliest bid first
+    if (quotePerBase == data.previousQuotePerBase) {
+        // Colliding quotients can cause a strictly better ratio to be treated as equal
+        if (data.previousIndex &gt; bidIndex) revert InvalidSorting();
+    } else {
+        revert InvalidSorting();
+    }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">Auction must be at/after end time so the seller can call finalization with revealed bids and sorting indices.</precondition>
+      <precondition type="economic" level="REQUIRED">At least two bids must have distinct true quote/base ratios but map to the same (or insufficiently discriminative) fixed-point `quotePerBase` after truncating division at the chosen precision.</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Finalization enforces a monotonic ordering constraint based on the computed `quotePerBase`, and ties are broken by earliest index rather than by an exact cross-multiplication comparison.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The protocol sorts bids using a derived metric `quotePerBase` computed via fixed-point division with rounding down, which can collapse nearby ratios into the same quotient.</step>
+      <step index="2">When two different fractions produce the same truncated `quotePerBase`, the sorting check treats them as equal-priced bids and applies a tie-breaker (earliest bid first).</step>
+      <step index="3">A strictly better bid (higher quote/base) can therefore be forced behind a worse bid because the comparison uses division output instead of an exact cross-multiplication inequality.</step>
+      <step index="4">This mis-ordering changes which bids get filled first and can reduce the seller's realized quote proceeds, as demonstrated by the PoC where the seller receives K instead of K+1.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5824</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-11-size</source_link>
+      <quality_score>5</quality_score>
+      <tags>Wrong Math</tags>
+      <ingested_at>2026-02-18T17:56:37.176793+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="division_before_multiplication">
+    <pattern>Division-before-multiplication reward-per-share accounting that includes newly deposited principal in the numerator, allowing rounding/ordering effects to misclassify deposits as distributable rewards and over-credit existing shares</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>New stakers' ETH deposits can be redistributed to earlier LP holders (e.g., an old staker with 4 ETH worth of shares can steal the full amount of a later depositor's ETH).</loss>
+      <date>2022-11</date>
+      <severity>HIGH</severity>
+      <entry_function>depositETHForStaking</entry_function>
+      <steps>
+        <step index="1">Attacker deposits a small amount early to obtain LP shares for a given staking key, then waits until the validator is registered and derivatives/LP shares are minted.</step>
+        <step index="2">A new user deposits ETH for staking (potentially for a different key) into the same vault contract, increasing the vault's ETH balance.</step>
+        <step index="3">During the deposit flow, the contract updates accumulated reward-per-share using the current contract balance (which already includes the fresh deposit), so the deposit is treated as unprocessed 'rewards'.</step>
+        <step index="4">Attacker calls the rewards claim function and receives ETH equal to the mis-accounted amount, effectively withdrawing the new user's deposit.</step>
+      </steps>
+      <code_snippet>uint256 received = totalRewardsReceived();
+uint256 unprocessed = received - totalETHSeen;
+...
+accumulatedETHPerLPShare += (unprocessed * PRECISION) / _numOfShares;
+...
+uint256 due = ((accumulatedETHPerLPShare * balance) / PRECISION) - claimed[_user][_token];</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Reward-per-share update reads an aggregate 'received' value derived from the vault's ETH balance, and that balance includes newly deposited principal at the time of updating.</precondition>
+      <precondition type="timing" level="REQUIRED" inferred="true">The accounting update is executed before the depositor's LP balance/shares are reflected (or before excluding the deposit amount), so the new deposit affects 'unprocessed' while shares remain based on the old supply.</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Attacker can call the public reward-claiming function for their LP position and choose a recipient address to receive the payout.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The system uses a cumulative reward-per-share accumulator updated by adding (unprocessed * PRECISION) / shares, then pays users due = (accumulator * userBalance) / PRECISION - claimed.</step>
+      <step index="2">The 'unprocessed' amount is computed from a received-total that is based on contract ETH balance, not strictly on external reward inflows.</step>
+      <step index="3">When a new deposit arrives, contract balance increases immediately, so the next accumulator update treats that increase as unprocessed rewards and divides it across the existing share supply.</step>
+      <step index="4">Because the attacker already holds shares, they can immediately claim the newly credited 'rewards', which are actually the new depositor's principal, resulting in theft of deposits.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5905</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-11-stakehouse</source_link>
+      <quality_score>4</quality_score>
+      <tags>Wrong Math</tags>
+      <ingested_at>2026-02-18T17:57:07.267261+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="division_before_multiplication">
+    <pattern>Division-after-multiplication rounding causes identical borrow and liquidation thresholds, leaving no safety buffer; taking the maximum allowed debt can immediately satisfy the liquidation condition due to equality edge cases and price-kind overlap.</pattern>
+    <exploit>
+      <protocol>Papr (Backed) - Code4rena audit finding [H-04]</protocol>
+      <loss>User can be liquidated immediately after borrowing the maximum, incurring liquidation penalties and potential collateral loss; protocol may accrue uncovered/bad debt due to forced liquidations at the boundary.</loss>
+      <date>2022-12</date>
+      <severity>HIGH</severity>
+      <entry_function>startLiquidationAuction</entry_function>
+      <steps>
+        <step index="1">User deposits collateral and computes maximum borrowable debt from collateral value and target price.</step>
+        <step index="2">User borrows exactly up to the maximum allowed debt (passes the borrow-side check).</step>
+        <step index="3">In the same block, an actor initiates liquidation using an oracle price kind that can match the borrow-side price, making the liquidation threshold equal to the borrowed amount.</step>
+        <step index="4">Because liquidation uses a strict inequality (`&lt;`) instead of `&lt;=`, the position is considered liquidatable at exact equality and collateral can be seized/auctioned.</step>
+      </steps>
+      <code_snippet>function _maxDebt(uint256 totalCollateraValue, uint256 cachedTarget) internal view returns (uint256) {
+    uint256 maxLoanUnderlying = totalCollateraValue * maxLTV;
+    return maxLoanUnderlying / cachedTarget;
+}
+
+// borrowing allows equality
+if (newDebt &gt; max) revert IPaprController.ExceedsMaxDebt(newDebt, max);
+
+// liquidation triggers at equality due to strict '&lt;'
+if (info.debt &lt; _maxDebt(oraclePrice * info.count, cachedTarget)) {
+    revert IPaprController.NotLiquidatable();
+}
+</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">Borrow-side maximum LTV and liquidation threshold are derived from the same `_maxDebt` formula, so there is no intentional buffer between 'max borrow' and 'liquidatable'.</precondition>
+      <precondition type="timing" level="REQUIRED">Liquidation can be executed in the same block after borrowing, allowing immediate boundary liquidation before the user can react (add collateral/repay).</precondition>
+      <precondition type="state" level="AMPLIFYING">Oracle price used for liquidation (e.g., TWAP) can equal the price used for borrowing (e.g., LOWER is min(SPOT,TWAP)), so the computed max debt can match across both paths.</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">An external liquidator/MEV actor is able to call the liquidation entry point when the liquidation condition is satisfied.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Both borrowing and liquidation compute the threshold debt using the same multiply-then-divide math: `totalCollateralValue * maxLTV / target`, which can produce identical boundary values.</step>
+      <step index="2">Borrowing permits `newDebt == max` because it only reverts on `newDebt &gt; max`.</step>
+      <step index="3">Liquidation considers a position liquidatable when `info.debt &gt;= maxDebt` because it only blocks liquidation when `info.debt &lt; maxDebt`; equality passes the check.</step>
+      <step index="4">Since the liquidation oracle price kind can match the borrow-side price (LOWER can equal TWAP), a user who borrows the maximum can immediately satisfy liquidation conditions, enabling same-block liquidation and associated losses.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6205</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-12-backed</source_link>
+      <quality_score>4</quality_score>
+      <tags>Liquidation, Wrong Math</tags>
+      <ingested_at>2026-02-18T17:57:26.071497+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="division_before_multiplication">
+    <pattern>Fee calculation applies a percentage to a net (post-fee) amount, causing incorrect fee reconstruction due to missing division by (1 - feeRate) before multiplication/subtraction</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Accounting error: under/over-reported fees paid (e.g., short trade net quote used as base for fee %) leading to inaccurate totalFeesPaid and downstream discrepancies</loss>
+      <date>2023-01</date>
+      <severity>MEDIUM</severity>
+      <entry_function>PerpDepository#_placePerpOrder</entry_function>
+      <steps>
+        <step index="1">Open a short position with exact input such that the returned quote amount is net of exchange fees</step>
+        <step index="2">Compute feeAmount as quoteAmount * feeRate using the net quoteAmount</step>
+        <step index="3">Record the miscomputed fee into totalFeesPaid, causing persistent incorrect fee accounting</step>
+      </steps>
+      <code_snippet>function _placePerpOrder(
+    uint256 amount,
+    bool isShort,
+    bool amountIsInput,
+    uint160 sqrtPriceLimit
+) private returns (uint256, uint256) {
+    uint256 upperBound = 0;
+
+    IClearingHouse.OpenPositionParams memory params = IClearingHouse.OpenPositionParams({
+        baseToken: market,
+        isBaseToQuote: isShort,
+        isExactInput: amountIsInput,
+        amount: amount,
+        oppositeAmountBound: upperBound,
+        deadline: block.timestamp,
+        sqrtPriceLimitX96: sqrtPriceLimit,
+        referralCode: 0x0
+    });
+
+    (uint256 baseAmount, uint256 quoteAmount) = clearingHouse.openPosition(params);
+
+    uint256 feeAmount = _calculatePerpOrderFeeAmount(quoteAmount);
+    totalFeesPaid += feeAmount;
+
+    emit PositionOpened(isShort, amount, amountIsInput, sqrtPriceLimit);
+    return (baseAmount, quoteAmount);
+}
+
+function _calculatePerpOrderFeeAmount(uint256 amount) internal view returns (uint256) {
+    return amount.mulWadUp(getExchangeFeeWad());
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">Trade must be a short (base-to-quote) where the returned quoteAmount is net of fees, so reconstructing fees requires dividing by (1 - feeRate) before subtracting</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Contract must track/consume totalFeesPaid (directly or indirectly) so that misaccounting has observable impact (e.g., reporting, limits, settlement, or downstream calculations)</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The fee is computed as amount * feeRate using quoteAmount returned by openPosition.</step>
+      <step index="2">For shorts with exact input, the protocol returns quoteAmount after deducting fees (a net amount).</step>
+      <step index="3">Applying feeRate to a net amount produces the wrong fee because the correct gross-to-net relationship is net = gross * (1 - feeRate).</step>
+      <step index="4">Therefore the correct reconstruction for shorts is fee = net/(1 - feeRate) - net, otherwise totalFeesPaid becomes inaccurate and can propagate errors to any logic relying on it.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6269</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>Wrong Math</tags>
+      <ingested_at>2026-02-18T17:57:47.597735+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="division_before_multiplication">
+    <pattern>Incorrect arithmetic ordering where a payout/reward base is computed from an intermediate discounted value (apply fee factor too early) instead of recomputing as price * amount, leading to systematic under/over-payment</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Kicker reward is underpaid in the quote-token-constrained take path because bondChange uses scaledQuoteTokenAmount equal to C*p*(1-BFP) instead of C*p, yielding (1-BFP)*BFP proportional payout instead of BFP</loss>
+      <date>2023-01</date>
+      <severity>HIGH</severity>
+      <entry_function>_calculateTakeFlowsAndBondChange</entry_function>
+      <steps>
+        <step index="1">Trigger the quote-token-constraining branch by ensuring scaledQuoteTokenAmount &lt;= borrowerDebt and scaledQuoteTokenAmount &lt;= borrowerCollateralValue</step>
+        <step index="2">Ensure vars.isRewarded is true (borrowerPrice &lt; auctionPrice), so bondChange is computed with +bpf on scaledQuoteTokenAmount</step>
+        <step index="3">In this branch, scaledQuoteTokenAmount remains the constraint-derived discounted amount (effectively C*p*(1-BFP)) rather than being updated to collateralAmount*auctionPrice (C*p)</step>
+        <step index="4">bondChange is computed from the wrong base, causing the kicker reward to be reduced by a factor of (1-BFP)</step>
+      </steps>
+      <code_snippet>if (vars.scaledQuoteTokenAmount &lt;= vars.borrowerDebt &amp;&amp; vars.scaledQuoteTokenAmount &lt;= borrowerCollateralValue) {
+    // quote token used to purchase is constraining factor
+    vars.collateralAmount         = _roundToScale(Maths.wdiv(vars.scaledQuoteTokenAmount, borrowerPrice), collateralScale_);
+    vars.t0RepayAmount            = Maths.wdiv(vars.scaledQuoteTokenAmount, inflator_);
+    vars.unscaledQuoteTokenAmount = vars.unscaledDeposit;
+    // missing: vars.scaledQuoteTokenAmount = Maths.wmul(vars.collateralAmount, vars.auctionPrice);
+}
+...
+if (vars.isRewarded) {
+    vars.bondChange = Maths.wmul(vars.scaledQuoteTokenAmount, uint256(vars.bpf));
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Execution must enter the quote-token-constrained branch: scaledQuoteTokenAmount &lt;= borrowerDebt AND scaledQuoteTokenAmount &lt;= borrowerCollateralValue</precondition>
+      <precondition type="state" level="REQUIRED">Rewarded case must apply (vars.isRewarded == true), i.e. borrowerPrice &lt; auctionPrice so bondChange uses +bpf</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Non-zero bond payoff factor (bpf &gt; 0) so the miscomputed base meaningfully changes bondChange; larger bpf increases the absolute discrepancy</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">In the quote-token-constrained path, scaledQuoteTokenAmount is first used as a spending/repayment constraint derived from the depositor amount and scaling.</step>
+      <step index="2">When isRewarded is true, borrowerPrice is discounted by (1-bpf), so dividing the constrained quote amount by borrowerPrice computes collateralAmount such that the borrower effectively pays less per unit collateral.</step>
+      <step index="3">After collateralAmount is determined, the correct base for kicker reward should be the sale value at auction terms, i.e. C*p = collateralAmount * auctionPrice.</step>
+      <step index="4">Because scaledQuoteTokenAmount is not updated in this branch, bondChange is computed from a discounted/intermediate value (C*p*(1-bpf)) rather than C*p, producing (1-bpf)*bpf scaling instead of bpf and underpaying rewards.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6290</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>Wrong Math</tags>
+      <ingested_at>2026-02-18T17:58:01.576947+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="division_before_multiplication">
+    <pattern>Precision loss from performing integer division before later multiplication in fixed-point arithmetic, causing truncation and materially incorrect results when intermediate values round down.</pattern>
+    <exploit>
+      <protocol>Code4rena (Numoen)</protocol>
+      <loss>Unnecessary truncation reduces computed interest accrual and/or invariant scaling values; can under-accrue fees/rewards or produce incorrect invariant checks due to rounded-down intermediates.</loss>
+      <date>2023-01</date>
+      <severity>MEDIUM</severity>
+      <entry_function>_accrueInterest (also affects invariant calculation)</entry_function>
+      <steps>
+        <step index="1">Call the interest accrual path when `totalSupply &gt; 0`, `totalLiquidityBorrowed &gt; 0`, and `timeElapsed &gt; 0`.</step>
+        <step index="2">Compute an intermediate rate amount using `mulDiv(borrowRate, totalLiquidityBorrowed, 1e18)`, which performs division early and truncates fractional precision.</step>
+        <step index="3">Multiply the truncated intermediate by `timeElapsed` and divide by `365 days`, compounding the earlier truncation into a smaller `dilutionLPRequested` than intended.</step>
+        <step index="4">In the invariant path, compute `FullMath.mulDiv(amount, 1e18, liquidity) * tokenScale`; if `liquidity` is large, the mulDiv result can truncate to 0 before scaling, yielding incorrect scaled values.</step>
+      </steps>
+      <code_snippet>uint256 dilutionLPRequested = (FullMath.mulDiv(borrowRate, _totalLiquidityBorrowed, 1e18) * timeElapsed) / 365 days;
+
+uint256 scale0 = FullMath.mulDiv(amount0, 1e18, liquidity) * token0Scale;
+uint256 scale1 = FullMath.mulDiv(amount1, 1e18, liquidity) * token1Scale;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Interest accrual precision loss manifests only when `totalSupply != 0` and `totalLiquidityBorrowed != 0`.</precondition>
+      <precondition type="timing" level="REQUIRED">`timeElapsed &gt; 0` (i.e., `block.timestamp - lastUpdate &gt; 0`) so the truncated intermediate is further used in time-based scaling.</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">Invariant scaling precision loss becomes severe when `liquidity` is large relative to `amount0/amount1` such that `amount * 1e18 / liquidity` truncates to 0 before multiplying by token scale.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">In fixed-point integer math, dividing early discards fractional components because Solidity integer division truncates toward zero.</step>
+      <step index="2">Using `mulDiv(a,b,c)` computes `a*b/c`; if the result is then multiplied by another factor, the multiply cannot recover the truncated fraction.</step>
+      <step index="3">The accrual formula computes `borrowRate*borrowed/1e18` first, truncating precision before applying `timeElapsed/365 days`, which can materially reduce accrued dilution amounts.</step>
+      <step index="4">Similarly, computing `amount*1e18/liquidity` before applying token scaling can yield 0 for small amounts or large liquidity, leading to incorrect scaled values and potentially incorrect invariant checks.</step>
+      <step index="5">Reordering to multiply first (or combining factors into a single `mulDiv` with a larger numerator / final division) preserves precision by performing the division last.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6516</solodit_id>
+      <source_link>https://code4rena.com/reports/2023-01-numoen</source_link>
+      <quality_score>5</quality_score>
+      <tags>Precision Loss</tags>
+      <ingested_at>2026-02-18T17:58:38.835946+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="division_before_multiplication">
+    <pattern>Division before applying decimal normalization causes slippage/min-out to be computed in the wrong unit scale when tokens have different decimals, leading to an effectively too-low or too-high minimum and broken protection.</pattern>
+    <exploit>
+      <protocol>Spearbit</protocol>
+      <loss>Users can be sandwiched due to a min-out set far too low when output token has more decimals, or swaps/bridges can revert and get stuck due to a min-out set far too high when output token has fewer decimals.</loss>
+      <date>unknown</date>
+      <severity>MEDIUM</severity>
+      <entry_function>AssetLogic._swapAsset</entry_function>
+      <steps>
+        <step index="1">User sets a percentage slippage tolerance and initiates a swap/transfer between two tokens with different decimals.</step>
+        <step index="2">Contract computes `minReceived = (_amount * _slippageTol) / DENOMINATOR` using the input amount scale, without converting for output token decimals.</step>
+        <step index="3">If output has more decimals than input, `minReceived` becomes orders of magnitude too small, allowing an attacker to sandwich the swap while still satisfying min-out.</step>
+        <step index="4">If output has fewer decimals than input, `minReceived` becomes orders of magnitude too large, causing swaps to revert and potentially leaving the cross-chain transfer stuck.</step>
+      </steps>
+      <code_snippet>uint256 minReceived = (_amount * _slippageTol) / s.LIQUIDITY_FEE_DENOMINATOR;
+...
+return (pool.swapExact(_amount, _assetIn, _assetOut, minReceived), _assetOut);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">The swap path involves `assetIn` and `assetOut` with different decimal counts (e.g., 6 vs 18).</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">There is sufficient liquidity and MEV opportunity such that a sandwich/manipulation can move execution price while still meeting an erroneously low min-out.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Slippage tolerance is expressed as a percentage, so the minimum acceptable output should be computed in the output token's unit scale.</step>
+      <step index="2">The code derives `minReceived` directly from `_amount` (input token units) and a denominator, then passes it as the min-out parameter to the swap.</step>
+      <step index="3">When token decimals differ, the raw `_amount`-scaled calculation produces a min-out off by 10^(decimalsOut-decimalsIn), making protection ineffective (too low) or overly strict (too high).</step>
+      <step index="4">An overly low min-out enables trades to succeed even after severe price movement, exposing users to sandwich attacks; an overly high min-out causes consistent reverts and operational failure (stuck transfers).</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7237</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Connext-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Decimals, Wrong Math</tags>
+      <ingested_at>2026-02-18T17:58:53.452824+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="division_before_multiplication">
+    <pattern>Incorrect aggregation of heterogeneous token balances by normalizing decimals and summing without value conversion, enabling share/accounting manipulation and value extraction in multi-asset pools</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Attacker withdraws more valuable assets than deposited by exploiting mispriced multi-token vault accounting; net loss borne by other vault users</loss>
+      <date>2021-09</date>
+      <severity>HIGH</severity>
+      <entry_function>Vault.balance() / Vault.balanceOfThis() (used for vault total balance accounting that affects withdrawals)</entry_function>
+      <steps>
+        <step index="1">Identify a multi-token vault where token prices deviate (e.g., stablecoins trading off-peg) but the vault sums normalized token amounts as if equal value.</step>
+        <step index="2">Deposit a large amount of the relatively cheaper token (e.g., USDT at $0.95) to inflate the vault's total 'balance' measured in normalized units.</step>
+        <step index="3">Trigger a withdrawal sized to the deposit such that the vault returns a mix of tokens based on the flawed total balance calculation.</step>
+        <step index="4">Receive a disproportionate amount of higher-priced tokens (e.g., DAI at $1.05 and USDC at $0.98) whose real-world value exceeds the deposited cheaper token value.</step>
+        <step index="5">Repeat while price discrepancies persist to drain value from the vault at the expense of other depositors.</step>
+      </steps>
+      <code_snippet>function balanceOfThis() public view returns (uint256 _balance) {
+    address[] memory _tokens = manager.getTokens(address(this));
+    for (uint8 i; i &lt; _tokens.length; i++) {
+        address _token = _tokens[i];
+        _balance = _balance.add(_normalizeDecimals(_token, IERC20(_token).balanceOf(address(this))));
+    }
+}
+
+function balance() public view override returns (uint256 _balance) {
+    return balanceOfThis().add(IController(manager.controllers(address(this))).balanceOf());
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault must support multiple tokens and compute total balance by summing normalized token amounts (decimals normalization only) without converting to a common value unit via prices/oracle.</precondition>
+      <precondition type="economic" level="REQUIRED">At least two supported tokens must have a meaningful price/value deviation (e.g., stablecoin depeg), creating an exchange-rate mismatch exploitable via deposits/withdrawals.</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Attacker can deposit and withdraw from the vault (no restrictive allowlist preventing arbitrary user interactions).</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">Exploit is performed while the relative token prices remain skewed enough to overcome fees/slippage and before rebalancing or external arbitrage restores parity.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The vault computes its total balance by iterating supported tokens and summing their balances after only decimals normalization, treating 1 unit of any token as equal value.</step>
+      <step index="2">In a multi-asset vault, tokens can differ in market value; summing amounts without value conversion misstates total vault value and distorts share/withdrawal accounting.</step>
+      <step index="3">An attacker can deposit a token that is cheaper per normalized unit, increasing the reported balance, then withdraw and receive a basket containing relatively more expensive tokens.</step>
+      <step index="4">The example demonstrates depositing 3M of a $0.95 token and withdrawing 2M of a $1.05 token plus 1M of a $0.98 token, yielding higher total value than deposited and transferring the deficit to other users.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>771</solodit_id>
+      <source_link>https://code4rena.com/reports/2021-09-yaxis</source_link>
+      <quality_score>5</quality_score>
+      <tags>Wrong Math</tags>
+      <ingested_at>2026-02-18T17:59:06.976624+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

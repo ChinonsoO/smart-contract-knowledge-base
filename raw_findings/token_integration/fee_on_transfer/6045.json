@@ -1,0 +1,99 @@
+{
+  "assignment": {
+    "category": "token_integration",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "token_integration.fee_on_transfer"
+    ],
+    "subcategory": "fee_on_transfer"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\n<https://github.com/code-423n4/2022-11-redactedcartel/blob/03b71a8d395c02324cb9fdaf92401357da5b19d1/src/vaults/AutoPxGlp.sol#L367>\n\n<https://github.com/code-423n4/2022-11-redactedcartel/blob/03b71a8d395c02324cb9fdaf92401357da5b19d1/src/PirexGmx.sol#L583>\n\n### Impact\n\nIn `PirexGmx` and `AutoPxGlp` you have function `depositGlp()`, which accepts any ERC20 token from whitelist.\n\nNow there are 9 tokens (see here: <https://arbiscan.io/address/0x489ee077994b6658eafa855c308275ead8097c4a#readContract>):\n\n`WBTC, WETH, USDC, LINK, UNI, USDT, MIM, FRAX, DAI`\nAnd the list may extend\n\nSo any user can deposit any of those tokens and receive pxGlp token:\n\n        function testUSDTDepositGlp() external {\n            // 0 USDT TOKENS\n            address myAddress = address(this);\n            assertEq(usdt.balanceOf(myAddress), 0);\n\n            // The one with many USDT tokens\n            vm.prank(0xB6CfcF89a7B22988bfC96632aC2A9D6daB60d641);\n            uint256 amount = 100000;\n            usdt.transfer(myAddress, amount);\n\n            // amount USDT TOKENS\n            assertEq(usdt.balanceOf(myAddress), amount);\n\n            // DEPOSIT USDT TOKENS\n            usdt.approve(address(pirexGmx), amount);\n            pirexGmx.depositGlp(address(usdt), amount, 1, 1, address(this));\n            \n            // SUCCESSSFULLY DEPOSITED\n            assertEq(usdt.balanceOf(address(this)), 0);\n            assertEq(pxGlp.balanceOf(address(this)), 118890025839780442);\n        }\n\nBut if any of these tokens will start charge fee on transfers, the logic will be broken and calls to `depositGlp()` with suck token will fail.\n\nBecause here you use the amount of tokens sent from user wallet: <https://github.com/code-423n4/2022-11-redactedcartel/blob/03b71a8d395c02324cb9fdaf92401357da5b19d1/src/PirexGmx.sol#L512>\n\n                t.safeTransferFrom(msg.sender, address(this), tokenAmount);\n\n                // Mint and stake GLP using ERC20 tokens\n                deposited = gmxRewardRouterV2.mintAndStakeGlp(\n                    token,\n                    tokenAmount,\n                    minUsdg,\n                    minGlp\n                );\n\nAnd then `gmxRewardRouterV2` tries to transfer tokens to his balance from your balance:\n\n    IERC20(_token).safeTransferFrom(_fundingAccount, address(vault), _amount);\n\n(See <https://arbiscan.io/address/0x321f653eed006ad1c29d174e17d96351bde22649#code> - GlpManager and\n<https://arbiscan.io/address/0xA906F338CB21815cBc4Bc87ace9e68c87eF8d8F1#code> - RewardRouterV2)\n\nBut you received less than `tokenAmount` tokens because of fee. The transaction will fail.\n\n### Proof of Concept\n\nLet's imagine USDT in arbitrub started to charge fees 1% per transfer.\n\nAlice wants to deposit 100 USDT through `PirexGmx.depositGlp()`\n\nThen you do\n`t.safeTransferFrom(Alice, address(this), 100);`\n\nYou will receive only 99 USDT\n\nBut in the next line you will try to send 100 USDT:\n\n    deposited = gmxRewardRouterV2.mintAndStakeGlp(\n                    token,\n                    tokenAmount,\n                    minUsdg,\n                    minGlp\n                );\n\nSo transaction fails and Alice can't get pxGlp tokens.\n\n### Tools Used\n\nVS Code\n\n### Recommended Mitigation Steps\n\nUSDT already has fees in other blockchains.\n\nMany of these tokens use proxy pattern (and USDT too). It's quite probably that in one day one of the tokens will start charge fees. Or you would like to add one more token to whitelist and the token will be with fees.\n\nThats why I consider finding as Medium severity.\n\nTo avoid problems, use common pattern, when you check your balance before operation and balance after, like that:\n\n                uint256 balanceBefore = t.balanceOf(address(this));\n                t.safeTransferFrom(msg.sender, address(this), tokenAmount);\n                uint256 balanceAfter = t.balanceOf(address(this));\n\n                uint256 tokenAmount = balanceAfter - balanceBefore;\n\n                // Mint and stake GLP using ERC20 tokens\n                deposited = gmxRewardRouterV2.mintAndStakeGlp(\n                    token,\n                    tokenAmount,\n                    minUsdg,\n                    minGlp\n                );\n\n**[drahrealm (Redacted Cartel) confirmed](https://github.com/code-423n4/2022-11-redactedcartel-findings/issues/196)** \n\n**[Picodes (judge) commented](https://github.com/code-423n4/2022-11-redactedcartel-findings/issues/196#issuecomment-1368081026):**\n > As USDT is already an accepted underlying token, Medium severity is appropriate.\n\n***\n\n",
+    "contest_id": "183",
+    "contest_link": "https://code4rena.com/contests/2022-11-redacted-cartel-contest",
+    "contest_prize_txt": "$90,500 USDC",
+    "finders_count": 2,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 4,
+    "github_link": "https://github.com/code-423n4/2022-11-redactedcartel-findings/issues/196",
+    "id": "6045",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "kyteg"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "R2"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Fee On Transfer"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "97",
+    "protocol_name": "Redacted Cartel",
+    "protocols_protocol": {
+      "name": "Redacted Cartel",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Staking Pool"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-08-tokens-with-fees-will-break-the-depositglp-logic-code4rena-redacted-cartel-redacted-cartel-contest-git",
+    "source_link": "https://code4rena.com/reports/2022-11-redactedcartel",
+    "sponsor_link": "https://twitter.com/redactedcartel",
+    "sponsor_name": "Redacted Cartel",
+    "summary": "\nThis bug report is about a vulnerability in the code of two functions, ``PirexGmx`` and ``AutoPxGlp``, which accept any ERC20 token from a whitelist of nine tokens (WBTC, WETH, USDC, LINK, UNI, USDT, MIM, FRAX, DAI). The vulnerability is that if one of these tokens starts to charge a fee on transfers, the logic of the code will be broken and calls to ``depositGlp()`` with such token will fail. \n\nThis is because the code uses the amount of tokens sent from the user wallet, which will be less than the amount of tokens sent due to the fee. The proof of concept is that if, for example, USDT in arbitrub starts to charge a fee of 1%, then Alice will try to deposit 100 USDT through ``PirexGmx.depositGlp()`` and only receive 99 USDT. But in the next line the code will try to send 100 USDT, which would fail. \n\nThe tool used is VS Code, and the recommended mitigation step to avoid this problem is to use a common pattern when checking the balance before and after the operation, as demonstrated in the code snippet. This vulnerability is considered to be of medium severity.",
+    "title": "[M-08] Tokens with fees will break the ``depositGlp()`` logic"
+  }
+}

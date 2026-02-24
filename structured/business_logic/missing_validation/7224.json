@@ -1,0 +1,58 @@
+{
+  "entry_id": "business_logic/missing_validation#7224",
+  "category": "business_logic",
+  "subcategory": "missing_validation",
+  "vulnerability_pattern": "Missing validation for consistent native-asset representation across interacting components causes incompatible assumptions (e.g., one module requires a zero-address sentinel while another forbids it), leading to execution failure and potential stuck/failed flows.",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Denial of service for execute flows involving external callees and native tokens; transactions revert and intended execution cannot complete (may strand bridging intent until retried via alternate asset handling).",
+    "date": "unknown",
+    "severity": "HIGH",
+    "entry_function": "BridgeFacet._handleExecuteTransaction()",
+    "steps": [
+      "User initiates an execute-style transaction that must forward native token value to an external callee via the executor.",
+      "The bridge component attempts to pre-fund the executor by calling a contract-level asset transfer helper with the native asset identifier.",
+      "The asset transfer helper enforces a rule that the native asset identifier (zero address) is invalid and reverts.",
+      "Because the pre-funding step reverts, the subsequent executor call is never reached (or the flow fails), breaking execute for native tokens with external callees."
+    ],
+    "code_snippet": "AssetLogic.transferAssetFromContract(_asset, address(s.executor), _amount); // _asset may not be 0\n...\nbool isNative = _args.assetId == address(0);\n...\nif (_assetId == address(0)) revert AssetLogic__transferAssetFromContract_notNative();"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The execution path uses the native token representation expected by the executor (assetId == address(0)) rather than a wrapped-token address.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The bridge pre-funding step uses transfer-from-contract logic that rejects native assets (reverts when assetId == address(0)).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "The executor entrypoint is restricted (only authorized caller can invoke execute), so failure is triggered through the authorized bridge call path rather than arbitrary external calls.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "One component identifies native assets using the zero address sentinel, while another component explicitly forbids the zero address in its transfer helper.",
+    "The bridge flow pre-funds the executor using the transfer helper before calling the executor, so any mismatch in native-asset representation manifests prior to execution.",
+    "When the assetId corresponds to native (address(0)), the transfer helper reverts, preventing the system from reaching the executor call and completing the execute flow.",
+    "The root cause is missing validation/enforcement of a single canonical native-asset representation across modules, allowing incompatible assumptions and breaking business logic."
+  ],
+  "metadata": {
+    "solodit_id": "7224",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Connext-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic",
+      "Validation"
+    ],
+    "ingested_at": "2026-02-18T18:47:06.953581+00:00",
+    "title": "Executor andAssetLogic deals with the native tokens inconsistently that breaks execute()",
+    "impact": "HIGH"
+  }
+}

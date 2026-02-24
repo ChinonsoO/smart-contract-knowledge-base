@@ -1,0 +1,59 @@
+{
+  "entry_id": "price_manipulation/oracle_manipulation#31171",
+  "category": "price_manipulation",
+  "subcategory": "oracle_manipulation",
+  "vulnerability_pattern": "oracle_expired_version_validity_mismatch",
+  "exploit_instance": {
+    "protocol": "Perennial V2",
+    "loss": "Orders remain active instead of being invalidated, causing broken market functionality and execution of trades against stale oracle prices",
+    "date": "2024-02",
+    "severity": "HIGH",
+    "entry_function": "_commitRequested",
+    "steps": [
+      "User initiates market action requesting a new oracle version timestamp",
+      "Keepers fail to commit price within the timeout window, causing the version to expire",
+      "Keeper commits the expired version, which sets the price to the previous valid version's price instead of zero or invalid flag",
+      "Market queries oracle.at(timestamp) which returns valid=true because the inherited price is non-zero",
+      "Market processes order without invalidation, executing trade against stale price data"
+    ],
+    "code_snippet": "function _commitRequested(OracleVersion memory version) private returns (bool) {\n    if (block.timestamp <= (next() + timeout)) {\n        if (!version.valid) revert KeeperOracleInvalidPriceError();\n        _prices[version.timestamp] = version.price;\n    } else {\n        _prices[version.timestamp] = _prices[_global.latestVersion];\n    }\n    _global.latestIndex++;\n    return true;\n}"
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "Commit transaction must be executed after timeout period expires (block.timestamp > next() + timeout)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Previous valid oracle version must have a non-zero price stored",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "STATE",
+      "condition": "Oracle version must be requested but not committed before timeout elapses",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Oracle contract handles expired versions by copying the previous valid price instead of marking the version as invalid",
+    "Validity flag is determined solely by checking if the stored price is non-zero (valid = !price.isZero())",
+    "Expired versions therefore inherit valid=true status from the previous price despite representing stale or missing data",
+    "Market contract relies on the validity flag to invalidate orders when oracle versions are unavailable",
+    "Consequently, orders execute using stale prices rather than being invalidated, violating protocol price freshness guarantees"
+  ],
+  "metadata": {
+    "solodit_id": "31171",
+    "source_link": "https://github.com/sherlock-audit/2024-02-perennial-v2-3-judging/issues/6",
+    "quality_score": 5,
+    "tags": [
+      "Oracle"
+    ],
+    "ingested_at": "2026-02-19T01:46:18.276360+00:00",
+    "title": "H-2: Requested oracle versions, which have expired, must return this oracle version as invalid, but they return it as a normal version with previous version's price instead",
+    "impact": "HIGH"
+  }
+}

@@ -1,0 +1,64 @@
+{
+  "entry_id": "business_logic/missing_validation#3235",
+  "category": "business_logic",
+  "subcategory": "missing_validation",
+  "vulnerability_pattern": "missing liveness/staleness validation for a price-dependent mechanism allowing actions while oracle/heartbeat data is out of sync",
+  "exploit_instance": {
+    "protocol": "Olympus (Code4rena 2022-08)",
+    "loss": "Arbitrage drains inventory by trading against stale wall pricing at a losing rate",
+    "date": "2022-08",
+    "severity": "MEDIUM",
+    "entry_function": "swap() (gated by onlyWhileActive modifier without beat/price sync validation)",
+    "steps": [
+      "System sets wall prices using a moving average spread around an initial price X and enables large-capacity swaps.",
+      "Oracle updates stop or heartbeat function beat() is not called for an extended period, so wall pricing becomes stale/out of sync.",
+      "Market price drops to Y such that Y is below the stale low wall price derived from X.",
+      "Attacker buys the asset cheaply on external markets at Y and sells to the protocol at the stale low wall price, capturing the spread repeatedly until capacity is exhausted."
+    ],
+    "code_snippet": "modifier onlyWhileActive { require(active, \"Inactive\"); _; }\n\n// Recommended: add staleness/liveness check\nif (block.timestamp > lastBeat + SYNC_THRESHOLD * frequency()) revert(\"OutOfSync\");"
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "Heartbeat/oracle update (beat()) is not executed for longer than a configured sync threshold, leaving lastBeat stale.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Swap functionality remains enabled/active despite stale heartbeat data (onlyWhileActive checks activity but not sync).",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "External market price deviates enough from stale wall price to make arbitrage profitable (e.g., market price falls below low wall).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker can call the public swap entrypoint and trade sufficient size within available wall capacity.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The mechanism offers large-capacity, low-slippage swaps at prices derived from a moving average, so correctness depends on timely price/heartbeat updates.",
+    "The gating modifier checks only that the mechanism is active, but does not validate that heartbeat/oracle data is fresh (no lastBeat staleness check).",
+    "If beat() is not called or the oracle stops updating, wall prices can remain anchored to an outdated price, creating a predictable mispricing versus the real market.",
+    "An attacker can arbitrage by buying on the external market and selling to the protocol at the stale wall price, extracting value until inventory/capacity is depleted."
+  ],
+  "metadata": {
+    "solodit_id": "3235",
+    "source_link": "https://code4rena.com/reports/2022-08-olympus",
+    "quality_score": 4,
+    "tags": [
+      "Stale Price",
+      "Validation"
+    ],
+    "ingested_at": "2026-02-18T18:41:37.120213+00:00",
+    "title": "[M-31] Protocol's Walls / cushion bonds remain active even if heart is not beating",
+    "impact": "MEDIUM"
+  }
+}

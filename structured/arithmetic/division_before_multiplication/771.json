@@ -1,0 +1,64 @@
+{
+  "entry_id": "arithmetic/division_before_multiplication#771",
+  "category": "arithmetic",
+  "subcategory": "division_before_multiplication",
+  "vulnerability_pattern": "Incorrect aggregation of heterogeneous token balances by normalizing decimals and summing without value conversion, enabling share/accounting manipulation and value extraction in multi-asset pools",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Attacker withdraws more valuable assets than deposited by exploiting mispriced multi-token vault accounting; net loss borne by other vault users",
+    "date": "2021-09",
+    "severity": "HIGH",
+    "entry_function": "Vault.balance() / Vault.balanceOfThis() (used for vault total balance accounting that affects withdrawals)",
+    "steps": [
+      "Identify a multi-token vault where token prices deviate (e.g., stablecoins trading off-peg) but the vault sums normalized token amounts as if equal value.",
+      "Deposit a large amount of the relatively cheaper token (e.g., USDT at $0.95) to inflate the vault's total 'balance' measured in normalized units.",
+      "Trigger a withdrawal sized to the deposit such that the vault returns a mix of tokens based on the flawed total balance calculation.",
+      "Receive a disproportionate amount of higher-priced tokens (e.g., DAI at $1.05 and USDC at $0.98) whose real-world value exceeds the deposited cheaper token value.",
+      "Repeat while price discrepancies persist to drain value from the vault at the expense of other depositors."
+    ],
+    "code_snippet": "function balanceOfThis() public view returns (uint256 _balance) {\n    address[] memory _tokens = manager.getTokens(address(this));\n    for (uint8 i; i < _tokens.length; i++) {\n        address _token = _tokens[i];\n        _balance = _balance.add(_normalizeDecimals(_token, IERC20(_token).balanceOf(address(this))));\n    }\n}\n\nfunction balance() public view override returns (uint256 _balance) {\n    return balanceOfThis().add(IController(manager.controllers(address(this))).balanceOf());\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Vault must support multiple tokens and compute total balance by summing normalized token amounts (decimals normalization only) without converting to a common value unit via prices/oracle.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "At least two supported tokens must have a meaningful price/value deviation (e.g., stablecoin depeg), creating an exchange-rate mismatch exploitable via deposits/withdrawals.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker can deposit and withdraw from the vault (no restrictive allowlist preventing arbitrary user interactions).",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "Exploit is performed while the relative token prices remain skewed enough to overcome fees/slippage and before rebalancing or external arbitrage restores parity.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The vault computes its total balance by iterating supported tokens and summing their balances after only decimals normalization, treating 1 unit of any token as equal value.",
+    "In a multi-asset vault, tokens can differ in market value; summing amounts without value conversion misstates total vault value and distorts share/withdrawal accounting.",
+    "An attacker can deposit a token that is cheaper per normalized unit, increasing the reported balance, then withdraw and receive a basket containing relatively more expensive tokens.",
+    "The example demonstrates depositing 3M of a $0.95 token and withdrawing 2M of a $1.05 token plus 1M of a $0.98 token, yielding higher total value than deposited and transferring the deficit to other users."
+  ],
+  "metadata": {
+    "solodit_id": "771",
+    "source_link": "https://code4rena.com/reports/2021-09-yaxis",
+    "quality_score": 5,
+    "tags": [
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T17:59:06.976624+00:00",
+    "title": "[H-10] An attacker can steal funds from multi-token vaults",
+    "impact": "HIGH"
+  }
+}

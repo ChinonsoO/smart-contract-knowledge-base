@@ -1,0 +1,94 @@
+{
+  "assignment": {
+    "category": "arithmetic",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "arithmetic.rounding_error"
+    ],
+    "subcategory": "rounding_error"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\nIf the user deposits too little GMX compared to other users (or total supply of pxGMX), the user will not be able to receive rewards after calling the `PirexRewards.claim` function. Subsequently, their accrued rewards will be cleared out (set to zero), and they will lose their rewards.\n\nThe amount of reward tokens that are claimable by a user is computed in Line 403 of the `PirexRewards.claim` function.\n\nIf the balance of pxGMX of a user is too small compared to other users (or total supply of pxGMX), the code below will always return zero due to rounding issues within solidity.\n\n```solidity\nuint256 amount = (rewardState * userRewards) / globalRewards;\n```\n\nSince the user's accrued rewards is cleared at Line 391 within the `PirexRewards.claim` function (`p.userStates[user].rewards = 0;`), the user's accrued rewards will be lost.\n\n<https://github.com/code-423n4/2022-11-redactedcartel/blob/03b71a8d395c02324cb9fdaf92401357da5b19d1/src/PirexRewards.sol#L373>\n\n```solidity\nFile: PirexRewards.sol\n368:     /**\n369:         @notice Claim rewards\n370:         @param  producerToken  ERC20    Producer token contract\n371:         @param  user           address  User\n372:     */\n373:     function claim(ERC20 producerToken, address user) external {\n374:         if (address(producerToken) == address(0)) revert ZeroAddress();\n375:         if (user == address(0)) revert ZeroAddress();\n376: \n377:         harvest();\n378:         userAccrue(producerToken, user);\n379: \n380:         ProducerToken storage p = producerTokens[producerToken];\n381:         uint256 globalRewards = p.globalState.rewards;\n382:         uint256 userRewards = p.userStates[user].rewards;\n383: \n384:         // Claim should be skipped and not reverted on zero global/user reward\n385:         if (globalRewards != 0 && userRewards != 0) {\n386:             ERC20[] memory rewardTokens = p.rewardTokens;\n387:             uint256 rLen = rewardTokens.length;\n388: \n389:             // Update global and user reward states to reflect the claim\n390:             p.globalState.rewards = globalRewards - userRewards;\n391:             p.userStates[user].rewards = 0;\n392: \n393:             emit Claim(producerToken, user);\n394: \n395:             // Transfer the proportionate reward token amounts to the recipient\n396:             for (uint256 i; i < rLen; ++i) {\n397:                 ERC20 rewardToken = rewardTokens[i];\n398:                 address rewardRecipient = p.rewardRecipients[user][rewardToken];\n399:                 address recipient = rewardRecipient != address(0)\n400:                     ? rewardRecipient\n401:                     : user;\n402:                 uint256 rewardState = p.rewardStates[rewardToken];\n403:                 uint256 amount = (rewardState * userRewards) / globalRewards;\n404: \n405:                 if (amount != 0) {\n406:                     // Update reward state (i.e. amount) to reflect reward tokens transferred out\n407:                     p.rewardStates[rewardToken] = rewardState - amount;\n408: \n409:                     producer.claimUserReward(\n410:                         address(rewardToken),\n411:                         amount,\n412:                         recipient\n413:                     );\n414:                 }\n415:             }\n416:         }\n417:     }\n```\n\nThe graph below represents the amount of GMX tokens Alice and Bob staked in `PirexGmx` for each second during the period. Note that the graph is not drawn proportionally.\n\nGreen = Number of GMX tokens staked by Alice\n\nBlue = Number of GMX tokens staked by Bob\n\n![](https://user-images.githubusercontent.com/102820284/204132852-f76c8959-5040-46bf-9529-edd0d4a98e41.png)\n\nBased on the above graph:\n\n*   Alice staked 1 GMX token for 4 seconds (From T80 to T85)\n*   Bob staked 99999 GMX tokens for 4 seconds (From T80 to T85)\n\nAssume that the emission rate is 0.1 esGMX per 1 GMX staked per second.\n\nIn this case, the state variable will be as follows at the end of T83, assuming both the global and all user states have been updated and rewards have been harvested.\n\n*   rewardState = 60,000 esGMX tokens (600,000 \\* 0.1)\n*   globalRewards = 600,000 (100,000 \\* 6)\n*   Accrued `userRewards` of Alice = 6\n*   Accrued `userRewards` of Bob = 599,994 (99,999 \\* 6)\n\nFollowing is the description of `rewardState` for reference:\n\n> The `rewardState` represents the total number of a specific ERC20 reward token (e.g. WETH or esGMX) held by a producer (e.g. pxGMX or pxGPL).\n>\n> The `rewardState` of each reward token (e.g. WETH or esGMX) will increase whenever the rewards are harvested by the producer (e.g. `PirexRewards.harvest` is called). On the other hand, the `rewardState` will decrease if the users claim the rewards.\n\nAt the end of T85, Alice should be entitled to 1.2 esGMX tokens (0.2/sec \\* 6).\n\nFollowing is the formula used in the `PirexRewards` contract to compute the number of reward tokens a user is entitled to.\n\n```solidity\namount = (rewardState * userRewards) / globalRewards;\n```\n\nIf Alice claims the rewards at the end of T85, she will get zero esGMX tokens instead of 1.2 esGMX tokens.\n\n```solidity\namount = (rewardState * userRewards) / globalRewards;\n60,000 * 6 / 600,000\n360,000/600,000 = 0.6 = 0\n```\n\nSince Alice's accrued rewards are cleared at Line 391 within the `PirexRewards.claim` function (`p.userStates[user].rewards = 0;`), Alice's accrued rewards will be lost. Alice will have to start accruing the rewards from zero after calling the `PirexRewards.claim` function.\n\nAnother side effect is that since the 1.2 esGMX tokens that belong to Alice are still in the contract, they will be claimed by other users.\n\n### Impact\n\nUsers who deposit too little GMX compared to other users (or total supply of pxGMX), the user will not be able to receive rewards after calling the `PirexRewards.claim` function. Also, their accrued rewards will be cleared out (set to zero). Loss of reward tokens for the users.\n\nAdditionally, the `PirexRewards.claim` function is permissionless, and anyone can trigger the claim on behalf of any user. A malicious user could call the `PirexRewards.claim` function on behalf of a victim at the right time when the victim's accrued reward is small enough to cause a rounding error or precision loss, thus causing the victim accrued reward to be cleared out (set to zero).\n\n### Recommended Mitigation Steps\n\nFollowing are some of the possible remediation actions:\n\n#### 1. Use ` RewardPerToken  ` approach\n\nAvoid calculating the rewards that the users are entitled based on the ratio of `userRewards` and `globalRewards`.\n\nInstead, consider implementing the RewardPerToken for users and global, as seen in many of the well-established reward contracts below, which are not vulnerable to this issue:\n\n*   <https://github.com/fei-protocol/flywheel-v2/blob/dbe3cb81a3dc2e46536bb8af9c2bdc585f63425e/src/FlywheelCore.sol#L226>\n*   <https://github.com/Synthetixio/synthetix/blob/2cb4b23fe409af526de67dfbb84aae84b2b13747/contracts/StakingRewards.sol#L61>\n\n#### 2. Fallback logic if`amount ==  0`\n\nIf the `amount` is zero, revert the transaction. Alternatively, if the `amount` is zero, do not clear out the user's accrued reward state variable since the user did not receive anything yet.\n\n```diff\nfunction claim(ERC20 producerToken, address user) external {\n..SNIP..\n\t\t\tuint256 amount = (rewardState * userRewards) / globalRewards;\n\n\t\t\tif (amount != 0) {\n\t\t\t\t// Update reward state (i.e. amount) to reflect reward tokens transferred out\n\t\t\t\tp.rewardStates[rewardToken] = rewardState - amount;\n\n\t\t\t\tproducer.claimUserReward(\n\t\t\t\t\taddress(rewardToken),\n\t\t\t\t\tamount,\n\t\t\t\t\trecipient\n\t\t\t\t);\n-\t\t\t}\n+\t\t\t} else {\n+\t\t\t\trevert ZeroRewardTokens();\n+\t\t\t}\n..SNIP..\n}\n```\n\n**[kphed (Redacted Cartel) confirmed](https://github.com/code-423n4/2022-11-redactedcartel-findings/issues/184)** \n\n\n***\n\n",
+    "contest_id": "183",
+    "contest_link": "https://code4rena.com/contests/2022-11-redacted-cartel-contest",
+    "contest_prize_txt": "$90,500 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 4,
+    "github_link": "https://github.com/code-423n4/2022-11-redactedcartel-findings/issues/184",
+    "id": "6035",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "xiaoming90"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Rounding"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "97",
+    "protocol_name": "Redacted Cartel",
+    "protocols_protocol": {
+      "name": "Redacted Cartel",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Staking Pool"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "h-04-users-accrued-rewards-will-be-lost-code4rena-redacted-cartel-redacted-cartel-contest-git",
+    "source_link": "https://code4rena.com/reports/2022-11-redactedcartel",
+    "sponsor_link": "https://twitter.com/redactedcartel",
+    "sponsor_name": "Redacted Cartel",
+    "summary": "\nA bug report has been made for the PirexRewards smart contract, which is used to distribute rewards to users. If the user deposits too little GMX compared to other users (or total supply of pxGMX), the user will not be able to receive rewards after calling the `PirexRewards.claim` function. Subsequently, their accrued rewards will be cleared out (set to zero), and they will lose their rewards.\n\nThe amount of reward tokens that are claimable by a user is computed in Line 403 of the `PirexRewards.claim` function. If the balance of pxGMX of a user is too small compared to other users (or total supply of pxGMX), the code below will always return zero due to rounding issues within solidity.\n\n```solidity\nuint256 amount = (rewardState * userRewards) / globalRewards;\n```\n\nSince the user's accrued rewards is cleared at Line 391 within the `PirexRewards.claim` function (`p.userStates[user].rewards = 0;`), the user's accrued rewards will be lost. The graph below represents the amount of GMX tokens Alice and Bob staked in `PirexGmx` for each second during the period. Note that the graph is not drawn proportionally.\n\nThe impact of this bug is that users who deposit too little GMX compared to other users (or total supply of pxGMX), the user will not be able to receive rewards after calling the `PirexRewards.claim` function. Also, their accrued rewards will be cleared out (set to zero). Loss of reward tokens for the users. Additionally, the `PirexRewards.claim` function is permissionless, and anyone can trigger the claim on behalf of any user. A malicious user could call the `PirexRewards.claim` function on behalf of a victim at the right time when the victim's accrued reward is small enough to cause a rounding error or precision loss, thus causing the victim accrued reward to be cleared out (set to zero).\n\nRecommended mitigation steps include using the RewardPerToken approach, which avoids calculating the rewards that the users are entitled based on the ratio of `userRewards` and `globalRewards`, and implementing a fallback logic if `amount ==  0",
+    "title": "[H-04] User's Accrued Rewards Will Be Lost"
+  }
+}

@@ -1,0 +1,111 @@
+{
+  "assignment": {
+    "category": "vault_yield",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "vault_yield.share_inflation"
+    ],
+    "subcategory": "share_inflation"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2024-01-napier-judging/issues/94 \n\nThe protocol has acknowledged this issue.\n\n## Found by \nBandit, LTDingZhen, cawfree, jennifer37, xAlismx, xiaoming90\n## Summary\n\nVictim's funds can be stolen by malicious users by exploiting the rounding error and through exchange rate manipulation.\n\n## Vulnerability Detail\n\nThe LST Adaptor attempts to guard against the well-known vault inflation attack by reverting the TX when the amount of shares minted is rounded down to zero in Line 78 below.\n\nhttps://github.com/sherlock-audit/2024-01-napier/blob/main/napier-v1/src/adapters/BaseLSTAdapter.sol#L71\n\n```solidity\nFile: BaseLSTAdapter.sol\n71:     function prefundedDeposit() external nonReentrant returns (uint256, uint256) {\n72:         uint256 bufferEthCache = bufferEth; // cache storage reads\n73:         uint256 queueEthCache = withdrawalQueueEth; // cache storage reads\n74:         uint256 assets = IWETH9(WETH).balanceOf(address(this)) - bufferEthCache; // amount of WETH deposited at this time\n75:         uint256 shares = previewDeposit(assets);\n76: \n77:         if (assets == 0) return (0, 0);\n78:         if (shares == 0) revert ZeroShares();\n```\n\nHowever, this control alone is not sufficient to guard against vault inflation attacks. \n\nLet's assume the following scenario (ignoring fee for simplicity's sake):\n\n1. The victim initiates a transaction that deposits 10 ETH as the underlying asset when there are no issued estETH shares.\n2. The attacker observes the victim\u2019s transaction and deposits 1 wei of ETH (issuing 1 wei of estETH share) before the victim\u2019s transaction. 1 wei of estETH share worth of PT and TY will be minted to the attacker.\n3. Then, the attacker executes a transaction to directly transfer 5 stETH to the adaptor. The exchange rate at this point is `1 wei / (5 ETH + 1 wei)`. Note that the [`totalAssets`](https://github.com/sherlock-audit/2024-01-napier/blob/main/napier-v1/src/adapters/lido/StEtherAdapter.sol#L115) function uses the `balanceOf` function to compute the total underlying assets owned by the adaptor. Thus, this direct transfer will increase the total assets amount.\n4. When the victim\u2019s transaction is executed, the number of estETH shares issued is calculated as `10 ETH * 1 wei / (5 ETH + 1 wei)`, resulting in 1 wei being issued due to round-down.\n5. The attacker will combine the PT + YT obtained earlier to redeem 1 wei of estETH share from the adaptor.\n6. The attacker, holding 50% of the issued estETH shares (indirectly via the PT+YT he owned), receives `(15 ETH + 1 wei) / 2` as the underlying asset. \n7. The attacker seizes 25% of the underlying asset (2.5 ETH) deposited by the victim.\n\nThis scenario demonstrates that even when a revert is triggered due to the number of issued estETH share being 0, it does not prevent the attacker from capturing the user\u2019s funds through exchange rate manipulation.\n\n## Impact\n\nLoss of assets for the victim.\n\n## Code Snippet\n\nhttps://github.com/sherlock-audit/2024-01-napier/blob/main/napier-v1/src/adapters/BaseLSTAdapter.sol#L71\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nFollowing are some of the measures that could help to prevent such an attack:\n\n- Mint a certain amount of shares to zero address (dead address) during contract deployment (similar to what has been implemented in Uniswap V2)\n- Avoid using the `balanceOf` so that malicious users cannot transfer directly to the contract to increase the assets per share. Track the total assets internally via a variable.\n\n\n\n## Discussion\n\n**massun-onibakuchi**\n\nOpenzeppelin's ERC4626 with a decimalsOffset=0 in the virtual share mitigates the issue, but it is recognized that it does not completely resolve it. We plan to deposit a small amount of tokens after deployment.\n\n**ydspa**\n\nEscalate\nThis finding is not high.\nThis attack would be success only if the protocol team doesn't provide and keep any initial liquidity for the vault. However, in practical, we merely find protocol teams don't provide any fund to bootstrap projects. The likelihood of this attack is very low.\n\n**sherlock-admin2**\n\n> Escalate\n> This finding is not high.\n> This attack would be success only if the protocol team doesn't provide and keep any initial liquidity for the vault. However, in practical, we merely find protocol teams don't provide any fund to bootstrap projects. The likelihood of this attack is very low.\n\nYou've created a valid escalation!\n\nTo remove the escalation from consideration: Delete your comment.\n\nYou may delete or edit your escalation comment anytime before the 48-hour escalation window closes. After that, the escalation becomes final.\n\n**massun-onibakuchi**\n\n> Escalate This finding is not high. This attack would be success only if the protocol team doesn't provide and keep any initial liquidity for the vault. However, in practical, we merely find protocol teams don't provide any fund to bootstrap projects. The likelihood of this attack is very low.\n\nAgree. This kind of inflation attack is not listed as a finding in the Mixbytes audit, which is still unpublished.\n\n**MehdiKarimi81**\n\nIf the protocol team doesn't provide initial liquidity it would be high, since it's not listed as a known issue and the protocol team didn't clear that they plan to provide initial liquidity, it can be considered as a high severity. \n\n**xiaoming9090**\n\nThe mitigation of minting some shares in advance to prevent this issue was not documented in the contest\u2019s README. Thus, the issue remains valid and as it is, as mitigation cannot be applied retrospectively after the contest. Otherwise, it would be unfair to the Watsons to raise an issue that only gets invalid by a mitigation shared after the contest/audit.\n\n**cvetanovv**\n\nI disagree with the escalation and this report should remain a valid High. Nowhere in the Readme or Documentation is it described that the protocol knows and can prevent this attack.\n\n**Czar102**\n\nUncommunicated plans for issue mitigation don't constitute a reason for invalidation. I believe this was correctly judged \u2013 planning to reject the escalation and leave the issue as is.\n\n**Czar102**\n\nResult:\nHigh\nHas duplicates\n\n**sherlock-admin3**\n\nEscalations have been resolved successfully!\n\nEscalation status:\n- [ydspa](https://github.com/sherlock-audit/2024-01-napier-judging/issues/94/#issuecomment-1985343164): rejected",
+    "contest_id": "171",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/171",
+    "contest_prize_txt": "29500 USDC",
+    "finders_count": 6,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 1.5,
+    "github_link": "https://github.com/sherlock-audit/2024-01-napier-judging/issues/94",
+    "id": "30578",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "jennifer37"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "LTDingZhen"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "xiaoming90"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Bit"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "xAlismx"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "cawfree"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Vault"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "First Depositor Issue"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "ERC4626"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "1263",
+    "protocol_name": "Napier",
+    "protocols_protocol": {
+      "name": "Napier",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 1954.351532908873
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Staking Pool"
+          },
+          "score": 1
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "h-4-victims-fund-can-be-stolen-due-to-rounding-error-and-exchange-rate-manipulation-sherlock-napier-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "",
+    "summary": "\nThis bug report discusses a vulnerability in the protocol that allows malicious users to steal funds from victims. The issue is caused by a rounding error and exchange rate manipulation. The protocol has acknowledged the issue, but their current control is not enough to prevent such attacks. The impact of this bug is the loss of assets for the victim. The report suggests some measures to prevent this attack, such as minting shares to a dead address during contract deployment and avoiding the use of the `balanceOf` function. The tool used for this report is a manual review. There is a discussion among the team members regarding the severity of this issue, but it has been ultimately classified as High. ",
+    "title": "H-4: Victim's fund can be stolen due to rounding error and exchange rate manipulation"
+  }
+}

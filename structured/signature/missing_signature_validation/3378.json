@@ -1,0 +1,60 @@
+{
+  "entry_id": "signature/missing_signature_validation#3378",
+  "category": "signature",
+  "subcategory": "missing_signature_validation",
+  "vulnerability_pattern": "ecdsa_signature_malleability",
+  "exploit_instance": {
+    "protocol": "Harpie",
+    "loss": "Theft of user funds via unauthorized reversion of recipient address to attacker-controlled address",
+    "date": "2022-09",
+    "severity": "MEDIUM",
+    "entry_function": "changeRecipientAddress()",
+    "steps": [
+      "User submits a signed transaction to changeRecipientAddress() to set recipient to Address A (potentially compromised)",
+      "User detects the error and submits a second signed transaction to changeRecipientAddress() to correct recipient to Address B",
+      "Attacker malleates the signature from the first transaction by computing the complementary s-value (mod n), creating a distinct but cryptographically valid signature bytes array",
+      "Attacker submits the malleated signature before the first request's expiry, bypassing replay protection that tracks used signature hashes",
+      "Contract accepts the malleated signature and reverts the recipient to Address A, allowing attacker to withdraw funds to the compromised address"
+    ],
+    "code_snippet": "ECDSA.recover() using OpenZeppelin contracts version < 4.7.3 without s-value normalization, allowing signature replay via malleability"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The original signature request is still within its validity expiration window and has not been marked as consumed by the malleated variant",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker can observe and access the original signature bytes submitted on-chain or in mempool",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Contract employs signature uniqueness (hash-based replay protection) rather than nonce-based replay protection",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "ECDSA signatures have mathematical malleability where both (r, s) and (r, -s mod n) are valid signatures for the identical message and signer public key",
+    "The vulnerable contract uses signature byte uniqueness as replay protection, storing hashes of consumed signatures to prevent reuse",
+    "Malleated signatures produce different keccak256 hashes while remaining cryptographically valid, allowing them to bypass the used-signature mapping",
+    "When a user attempts to correct a recipient address change, the attacker can replay the malleated variant of the original signature to revert the state",
+    "This forces the contract to accept the outdated malicious recipient configuration, resulting in unauthorized fund transfers to attacker-controlled addresses"
+  ],
+  "metadata": {
+    "solodit_id": "3378",
+    "source_link": "https://github.com/sherlock-audit/2022-09-harpie-judging/tree/main/010-M",
+    "quality_score": 5,
+    "tags": [
+      "ECDSA",
+      "Signature Malleability"
+    ],
+    "ingested_at": "2026-02-19T03:10:53.185668+00:00",
+    "title": "M-6: Signature malleability not protected against",
+    "impact": "MEDIUM"
+  }
+}

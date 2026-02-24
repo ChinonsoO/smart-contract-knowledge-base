@@ -1,0 +1,59 @@
+{
+  "entry_id": "vault_yield/first_depositor#30578",
+  "category": "vault_yield",
+  "subcategory": "first_depositor",
+  "vulnerability_pattern": "First Depositor Vault Inflation Attack",
+  "exploit_instance": {
+    "protocol": "Napier",
+    "loss": "25% of victim deposit (2.5 ETH in demonstrated scenario)",
+    "date": "2024-01",
+    "severity": "HIGH",
+    "entry_function": "prefundedDeposit",
+    "steps": [
+      "Attacker deposits 1 wei of underlying asset to mint 1 share as the first depositor in an empty vault",
+      "Attacker directly transfers substantial underlying assets to the vault contract to inflate totalAssets without minting new shares, manipulating exchange rate to 1 wei / (donated_amount + 1 wei)",
+      "Victim deposits significant assets (e.g., 10 ETH) but receives only 1 wei of shares due to rounding down in the ERC4626 share calculation",
+      "Attacker redeems their 1 wei share for 50% of total vault assets, recovering the donation plus approximately half of the victim's deposit"
+    ],
+    "code_snippet": "function prefundedDeposit() external nonReentrant returns (uint256, uint256) {\n    uint256 assets = IWETH9(WETH).balanceOf(address(this)) - bufferEthCache;\n    uint256 shares = previewDeposit(assets);\n    if (assets == 0) return (0, 0);\n    if (shares == 0) revert ZeroShares();"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Vault totalSupply must be zero or extremely small (fresh deployment)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must be able to execute transactions before the first legitimate deposit (frontrunning capability)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must possess sufficient capital to donate assets for exchange rate manipulation while maintaining profit margin",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "ERC4626 vaults calculate shares using the formula shares = assets * totalSupply / totalAssets, which is highly sensitive to rounding when totalSupply is minimal",
+    "Direct token transfers to the contract increase totalAssets (tracked via balanceOf) without minting corresponding shares, artificially inflating the exchange rate per share",
+    "When totalSupply equals 1 wei and totalAssets is inflated to a large value, subsequent deposits of moderate size calculate to fractional shares that round down to 1 wei or zero",
+    "The attacker redeems their disproportionately valuable initial share(s) for a percentage of the inflated total assets, extracting value from the rounding error and the victim's deposit"
+  ],
+  "metadata": {
+    "solodit_id": "30578",
+    "source_link": "https://github.com/sherlock-audit/2024-01-napier-judging/issues/94",
+    "quality_score": 5,
+    "tags": [
+      "ERC4626",
+      "First Depositor Issue",
+      "Vault"
+    ],
+    "ingested_at": "2026-02-19T04:58:54.955873+00:00",
+    "title": "H-4: Victim's fund can be stolen due to rounding error and exchange rate manipulation",
+    "impact": "HIGH"
+  }
+}

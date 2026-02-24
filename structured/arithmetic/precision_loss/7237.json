@@ -1,0 +1,59 @@
+{
+  "entry_id": "arithmetic/precision_loss#7237",
+  "category": "arithmetic",
+  "subcategory": "precision_loss",
+  "vulnerability_pattern": "Precision loss in minimum-output (slippage) calculation due to missing decimal normalization between input and output token units",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "User funds exposed to excessive slippage (sandwich risk) or swaps reverting/stalling when token decimals differ",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "AssetLogic._swapAsset",
+    "steps": [
+      "User submits a swap/transfer specifying `_amount` and a percentage-based `_slippageTol` expecting `minReceived` to reflect the output token units.",
+      "Contract computes `minReceived = (_amount * _slippageTol) / LIQUIDITY_FEE_DENOMINATOR` using the input token amount without adjusting for `assetIn` vs `assetOut` decimal differences.",
+      "If `assetOut` has more decimals than `assetIn`, `minReceived` becomes too small, allowing an attacker or adverse routing to deliver far fewer effective output units while still passing the minimum check.",
+      "If `assetOut` has fewer decimals than `assetIn`, `minReceived` becomes too large, causing the swap to revert or the transfer flow to get stuck due to an unattainable minimum output."
+    ],
+    "code_snippet": "uint256 minReceived = (_amount * _slippageTol) / s.LIQUIDITY_FEE_DENOMINATOR;\n...\nreturn (pool.swapExact(_amount, _assetIn, _assetOut, minReceived), _assetOut);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The swap path involves two assets with differing decimals (e.g., 6 vs 18), and the implementation does not normalize `_amount` into the output token's precision before setting `minReceived`.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "There is sufficient price impact/MEV opportunity such that receiving an amount far below the user's intended minimum is profitable (when `minReceived` is under-scaled).",
+      "required": false,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "An adversary can observe the transaction in-flight and manipulate execution conditions (e.g., sandwich) before inclusion when `minReceived` is too low.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The minimum received check is derived directly from `_amount` and a tolerance ratio, which implicitly assumes input and output assets share the same base unit scale.",
+    "When `assetIn.decimals != assetOut.decimals`, the computed `minReceived` is expressed in the wrong magnitude for `assetOut`, leading to a systematic over- or under-estimate by 10^(decimal difference).",
+    "Under-estimated `minReceived` weakens slippage protection and can allow materially worse execution to pass, increasing susceptibility to value extraction (e.g., sandwiching).",
+    "Over-estimated `minReceived` makes the minimum unattainable, causing swap failure and potentially stalling downstream flows that depend on successful execution.",
+    "Normalizing by token precision multipliers or `decimals()` aligns the minimum-output computation with the output asset's units and restores intended slippage guarantees."
+  ],
+  "metadata": {
+    "solodit_id": "7237",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Connext-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Decimals",
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T18:08:44.995452+00:00",
+    "title": "_slippageTol does not adjust for decimal differences",
+    "impact": "MEDIUM"
+  }
+}

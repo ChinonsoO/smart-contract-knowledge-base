@@ -1,0 +1,61 @@
+{
+  "entry_id": "flash_loan/flash_loan_price_manipulation#3366",
+  "category": "flash_loan",
+  "subcategory": "flash_loan_price_manipulation",
+  "vulnerability_pattern": "ERC4626 Vault Share Price Oracle Manipulation",
+  "exploit_instance": {
+    "protocol": "Sentiment",
+    "loss": "0",
+    "date": "2022-08",
+    "severity": "MEDIUM",
+    "entry_function": "ERC4626Oracle.getPrice",
+    "steps": [
+      "Attacker obtains flash loan of underlying asset to acquire large capital without collateral",
+      "Attacker deposits flash-loaned assets into target ERC4626 vault to artificially inflate totalAssets/totalSupply ratio",
+      "Attacker triggers oracle price update which calls previewRedeem using the manipulated spot state variables",
+      "Attacker exploits inflated collateral valuation to borrow excess assets or causes premature liquidation of other users",
+      "Attacker redeems shares to withdraw deposit and repays flash loan, pocketing the profit from manipulation"
+    ],
+    "code_snippet": "function getPrice(address token) external view returns (uint) {\n    uint decimals = IERC4626(token).decimals();\n    return IERC4626(token).previewRedeem(\n        10 ** decimals\n    ).mulDivDown(\n        oracleFacade.getPrice(IERC4626(token).asset()),\n        10 ** decimals\n    );\n}\n\nfunction convertToAssets(uint256 shares) public view virtual returns (uint256) {\n    uint256 supply = totalSupply;\n    return supply == 0 ? shares : shares.mulDivDown(totalAssets(), supply);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "ERC4626 vault state variables totalAssets or totalSupply can be modified within a single transaction via deposit, mint, withdraw, or redeem functions",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Oracle queries spot price via previewRedeem without TWAP or time-weighted averaging mechanism",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Flash loan liquidity exists sufficient to move the vault's totalAssets value by a margin that impacts collateral calculations",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "ERC4626 vault share price is calculated in convertToAssets as shares multiplied by totalAssets divided by totalSupply",
+    "Both totalAssets and totalSupply are spot state variables that can be manipulated via deposits or redemptions within the same block",
+    "previewRedeem relies on convertToAssets, making it return manipulable values based on instantaneous vault state",
+    "ERC4626Oracle.getPrice uses previewRedeem directly without time-delay or manipulation resistance mechanisms",
+    "Attacker can leverage flash loans to temporarily distort the vault's asset-to-share ratio, causing the oracle to report inflated or deflated prices for collateral valuation or liquidation triggers"
+  ],
+  "metadata": {
+    "solodit_id": "3366",
+    "source_link": "https://github.com/sherlock-audit/2022-08-sentiment-judging/tree/main/133-M",
+    "quality_score": 5,
+    "tags": [
+      "ERC4626",
+      "Flash Loan",
+      "Oracle"
+    ],
+    "ingested_at": "2026-02-19T00:11:07.361414+00:00",
+    "title": "M-10: ERC4626Oracle Vulnerable To Price Manipulation",
+    "impact": "MEDIUM"
+  }
+}

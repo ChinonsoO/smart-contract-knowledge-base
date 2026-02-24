@@ -1,0 +1,94 @@
+{
+  "assignment": {
+    "category": "frontrunning_mev",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "frontrunning_mev.tx_ordering_dependence"
+    ],
+    "subcategory": "tx_ordering_dependence"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "## Lines of code\n\nhttps://github.com/code-423n4/2022-05-rubicon/blob/8c312a63a91193c6a192a9aab44ff980fbfd7741/contracts/rubiconPools/BathToken.sol#L756-L759\n\n\n## Vulnerability details\n\nhttps://github.com/code-423n4/2022-05-rubicon/blob/8c312a63a91193c6a192a9aab44ff980fbfd7741/contracts/rubiconPools/BathToken.sol#L756-L759\n\n```solidity\nfunction underlyingBalance() public view returns (uint256) {\n    uint256 _pool = IERC20(underlyingToken).balanceOf(address(this));\n    return _pool.add(outstandingAmount);\n}\n```\n\nhttps://github.com/code-423n4/2022-05-rubicon/blob/8c312a63a91193c6a192a9aab44ff980fbfd7741/contracts/rubiconPools/BathToken.sol#L294-L303\n\n```solidity\nfunction removeFilledTradeAmount(uint256 amt) external onlyPair {\n    outstandingAmount = outstandingAmount.sub(amt);\n    emit LogRemoveFilledTradeAmount(\n        IERC20(underlyingToken),\n        amt,\n        underlyingBalance(),\n        outstandingAmount,\n        totalSupply\n    );\n}\n```\n\nFor `BathToken`, there will be non-underlyingToken assets sitting on the contract that have filled to the contract and are awaiting rebalancing by strategists.\n\nWe assume the rebalance will happen periodically, between one rebalance to the next rebalance, `underlyingBalance()` will decrease over time as the orders get filled, so that the price per share will get lower while the actual equity remain relatively stable. This kind of price deviation will later be corrected by rebalancing.\n\nEvery time a `BathPair.sol#rebalancePair()` get called, there will be a surge of price per share for the `BathToken`, as a certain amount of `underlyingToken` will be transferred into the contract. \n\nThis enables a well known attack vector, which allows the pending yields to be stolen by front run the strategist's `BathPair.sol#rebalancePair()` transaction, deposit and take a large share of the vault, and `withdraw()` right after the `rebalancePair()` transaction for instant profit.\n\n### PoC\n\nGiven:\n\n- Current `underlyingBalance()` is `100,000 USDC`;\n- Pending rebalancing amount is `1000 USDC`;\n\n1. `strategist` calls `rebalancePair()`;\n2. The attacker sends a deposit tx with a higher gas price to deposit `100,000 USDC`, take 50% share of the pool;\n3. After the transaction in step 1 is mined, the attacker calls `withdraw()` and retireve `100,500 USDC`.\n\nAs a result, the attacker has stolen half of the pending yields in about 1 block of time.\n\n### Recommendation\n\nConsider adding a new variable to track rebalancingAmount on `BathToken`.\n\n`BathToken` should be notified for any pending rebalancing amount changes via `BathPair` in order to avoid sudden surge of pricePerShare over `rebalancePair()`.\n\n`rebalancingAmount` should be considered as part of `underlyingBalance()`.",
+    "contest_id": "129",
+    "contest_link": "https://code4rena.com/contests/2022-05-rubicon-contest",
+    "contest_prize_txt": "$50,000 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 4,
+    "github_link": "https://github.com/code-423n4/2022-05-rubicon-findings/issues/337",
+    "id": "2496",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "WatchPug"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Front-Running"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "216",
+    "protocol_name": "Rubicon",
+    "protocols_protocol": {
+      "name": "Rubicon",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield Aggregator"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "RWA"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "h-09-bathpairsolrebalancepair-can-be-front-run-to-steal-the-pending-rebalancing-amount-code4rena-rubicon-rubicon-contest-git",
+    "source_link": "https://code4rena.com/reports/2022-05-rubicon",
+    "sponsor_link": "https://twitter.com/rubicondefi",
+    "sponsor_name": "Rubicon",
+    "summary": "\nThis bug report concerns the BathToken contract, which is part of the 2022-05-rubicon project. The vulnerability occurs when the strategist calls the rebalancePair() function, which can lead to a theft of the pending yields. A proof of concept is given to demonstrate how the attack works. \n\nThe underlyingBalance() function in the BathToken contract returns the balance of the underlying token, plus the outstandingAmount. The outstandingAmount is the amount of the underlying token that has been filled to the contract and is awaiting rebalancing by the strategist. The rebalancePair() function will cause a surge in the price per share of the BathToken, as it will transfer a certain amount of the underlying token into the contract. \n\nThe attacker can exploit this vulnerability by front running the strategist's rebalancePair() transaction. They can deposit a large amount of the underlying token, take a large share of the pool, and withdraw right after the rebalancePair() transaction for an instant profit. \n\nThe bug report recommends adding a new variable to track the rebalancingAmount on the BathToken, and for the BathToken to be notified of any pending rebalancing amount changes via the BathPair. The rebalancingAmount should also be considered as part of the underlyingBalance().",
+    "title": "[H-09] BathPair.sol#rebalancePair() can be front run to steal the pending rebalancing amount"
+  }
+}

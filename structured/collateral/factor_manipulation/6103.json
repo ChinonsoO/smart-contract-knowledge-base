@@ -1,0 +1,63 @@
+{
+  "entry_id": "collateral/factor_manipulation#6103",
+  "category": "collateral",
+  "subcategory": "factor_manipulation",
+  "vulnerability_pattern": "Spot-price oracle derived from manipulable on-chain balances enables collateral/factor manipulation via direct token transfers",
+  "exploit_instance": {
+    "protocol": "Caviar (Code4rena 2022-12)",
+    "loss": "Attacker can induce an incorrect spot price and exploit third-party integrations that treat it as an oracle, potentially stealing funds via mispriced collateral/quotes (exact amount integration-dependent).",
+    "date": "2022-12",
+    "severity": "MEDIUM",
+    "entry_function": "Pair.price (reads reserves via baseTokenReserves()/fractionalTokenReserves() -> balance-based)",
+    "steps": [
+      "Identify an integration that uses the pair's exposed spot `price` as an oracle input for lending/valuation/quoting decisions.",
+      "Directly transfer base token (or fractional token) to the Pair contract address without using the normal swap/mint/burn flows.",
+      "Call (or cause the integration to call) `Pair.price`, which now reflects manipulated reserves derived from current balances rather than tracked reserves/invariant-updated reserves.",
+      "Use the distorted price to borrow/withdraw/execute a trade in the integration at favorable terms, extracting value; optionally unwind by reversing transfers/trades if profitable."
+    ],
+    "code_snippet": "function baseTokenReserves() public view returns (uint256) {\n    return _baseTokenReserves();\n}\n\nfunction _baseTokenReserves() internal view returns (uint256) {\n    return baseToken == address(0)\n        ? address(this).balance - msg.value // subtract the msg.value if the base token is ETH\n        : ERC20(baseToken).balanceOf(address(this));\n}\n\nfunction fractionalTokenReserves() public view returns (uint256) {\n    return balanceOf[address(this)];\n}\n"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must be able to transfer the base or fractional token to the pair contract (permissionless ERC20 transfer / send ETH if baseToken is ETH).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must supply enough tokens via direct transfer to move the computed spot price sufficiently to make the downstream manipulation profitable after costs (capital + fees/slippage).",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "STATE",
+      "condition": "A third-party system must be using the exposed spot `price` (or reserve-derived value) as a trusted oracle factor for collateralization/valuation decisions.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Manipulated balance must persist at the moment the integration reads `price` (single-transaction read possible if attacker can sequence actions or trigger the read immediately after transfer).",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The contract's price inputs are derived from `balanceOf(address(this))`/ETH balance rather than internally tracked reserves updated only during swaps/liquidity events.",
+    "ERC20 transfers (and ETH sends) can change contract balances without invoking swap/mint logic, bypassing any invariant or reserve-update checks tied to normal pool actions.",
+    "Because `Pair.price` is publicly exposed, an external integration may treat it as an oracle; the manipulated balances then directly translate into a manipulated spot price factor.",
+    "A manipulated oracle factor can be used to misprice collateral/borrowing power or quotes in dependent systems, enabling extraction of funds from those systems rather than from the pool invariant itself."
+  ],
+  "metadata": {
+    "solodit_id": "6103",
+    "source_link": "https://code4rena.com/reports/2022-12-caviar",
+    "quality_score": 5,
+    "tags": [
+      "Lending Pool"
+    ],
+    "ingested_at": "2026-02-18T18:54:26.791679+00:00",
+    "title": "[M-05] Pair price may be manipulated by direct transfers",
+    "impact": "MEDIUM"
+  }
+}

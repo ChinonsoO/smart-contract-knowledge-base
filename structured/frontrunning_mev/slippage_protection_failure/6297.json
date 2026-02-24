@@ -1,0 +1,58 @@
+{
+  "entry_id": "frontrunning_mev/slippage_protection_failure#6297",
+  "category": "frontrunning_mev",
+  "subcategory": "slippage_protection_failure",
+  "vulnerability_pattern": "absence_of_slippage_protection_and_transaction_deadline",
+  "exploit_instance": {
+    "protocol": "Ajna",
+    "loss": "Potential economic loss from execution at sub-optimal prices and temporary fund lockup due to state changes",
+    "date": "2023",
+    "severity": "HIGH",
+    "entry_function": "removeQuoteToken",
+    "steps": [
+      "User submits transaction to remove liquidity or deposit tokens without specifying deadline or minimum output amount",
+      "Transaction remains pending in mempool due to gas price volatility or network congestion",
+      "Pool state changes significantly (utilization shifts, price movements) while transaction is pending",
+      "Transaction executes after delay at degraded state, returning fewer tokens than expected or depositing into unfavorable position"
+    ],
+    "code_snippet": "function removeQuoteToken(\n    uint256 maxAmount_,\n    uint256 index_\n) external override nonReentrant returns (uint256 removedAmount_, uint256 redeemedLPs_) {\n    // No deadline check\n    // No minimum output/slippage protection\n    (removedAmount_, redeemedLPs_, newLup) = LenderActions.removeQuoteToken(...);\n    _transferQuoteToken(msg.sender, removedAmount_);\n}"
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "Transaction remains pending in mempool for extended period allowing block timestamp to exceed reasonable execution window",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Pool liquidity utilization or price state changes between transaction submission and execution",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Price volatility affects exchange rate of assets being deposited or withdrawn",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Deadline parameters ensure transactions revert if not included within a user-specified timeframe, preventing execution during stale market conditions",
+    "Slippage protection via minimum output parameters ensures users receive at least expected amounts despite price movements during pending state",
+    "Without these protections, validators can delay transaction inclusion until conditions favor MEV extraction or market movements harm the user",
+    "In automated market maker and lending contexts, delayed execution can result in reduced output amounts, failed price expectations, or changed position eligibility"
+  ],
+  "metadata": {
+    "solodit_id": "6297",
+    "source_link": "https://github.com/sherlock-audit/2023-01-ajna-judging/issues/39",
+    "quality_score": 4,
+    "tags": [
+      "Deadline",
+      "Slippage"
+    ],
+    "ingested_at": "2026-02-19T00:20:55.209321+00:00",
+    "title": "H-11: The deposit / withdraw / trade transaction lack of expiration timestamp check and slippage control",
+    "impact": "HIGH"
+  }
+}

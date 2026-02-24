@@ -1,0 +1,58 @@
+{
+  "entry_id": "reentrancy/cross_function_reentrancy#32190",
+  "category": "reentrancy",
+  "subcategory": "cross_function_reentrancy",
+  "vulnerability_pattern": "Cross-function reentrancy via ERC721 callback with deferred state update in reward distribution",
+  "exploit_instance": {
+    "protocol": "AI Arena",
+    "loss": "Excess NFT minting (attacker received 7 NFTs instead of entitled 3)",
+    "date": "2024-02",
+    "severity": "HIGH",
+    "entry_function": "claimRewards",
+    "steps": [
+      "Attacker wins fighting rounds and accumulates unclaimed reward claims",
+      "Attacker invokes claimRewards through a malicious smart contract implementing onERC721Received",
+      "During NFT mint execution, the onERC721Received callback triggers before state variables are updated",
+      "Attacker reenters claimRewards recursively during the callback, exploiting stale state to mint additional tokens beyond the entitled amount"
+    ],
+    "code_snippet": "function onERC721Received(address, address, uint256 tokenId, bytes calldata) public returns (bytes4) {\n    reenter();\n    return IERC721Receiver.onERC721Received.selector;\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must be a smart contract implementing IERC721Receiver interface to receive mint callbacks",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The claimed rounds tracking variable must be updated after the external NFT mint call rather than before",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Attacker address must have unclaimed rewards allocated from winning previous rounds",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The claimRewards function iterates through winner rounds and mints NFTs using safeMint which invokes an external callback on the recipient",
+    "The state update marking rounds as claimed occurs after the entire minting loop completes, violating the Checks-Effects-Interactions pattern",
+    "When minting to a contract address, the onERC721Received hook executes before the internal state is modified, creating a reentrancy window",
+    "The attacker reenters claimRewards during the callback hook, reading the unmodified claimed-rounds state and repeating the reward distribution logic",
+    "Each recursive layer mints additional NFTs until the recursion limit is reached, resulting in balance inflation beyond the intended reward amount"
+  ],
+  "metadata": {
+    "solodit_id": "32190",
+    "source_link": "https://code4rena.com/reports/2024-02-ai-arena",
+    "quality_score": 5,
+    "tags": [
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:49:58.470493+00:00",
+    "title": "[H-08] Player can mint more fighter NFTs during claim of rewards by leveraging reentrancy on the `claimRewards() function`",
+    "impact": "HIGH"
+  }
+}

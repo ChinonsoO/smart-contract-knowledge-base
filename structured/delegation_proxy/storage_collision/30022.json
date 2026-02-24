@@ -1,0 +1,65 @@
+{
+  "entry_id": "delegation_proxy/storage_collision#30022",
+  "category": "delegation_proxy",
+  "subcategory": "storage_collision",
+  "vulnerability_pattern": "Unbounded growth of on-chain storage in a fixed-size state account (delegate/proxy-style state container), enabling storage exhaustion and permanent denial-of-service.",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Permanent denial-of-service of new deposits once the fixed-size state account storage is exhausted (no further deposits possible).",
+    "date": "2023-12",
+    "severity": "HIGH",
+    "entry_function": "deposit()",
+    "steps": [
+      "Identify that each call to deposit() appends new entries to multiple storage collections without any cap or reclamation.",
+      "Call deposit() repeatedly using the minimum possible position size to minimize cost while maximizing the number of stored entries.",
+      "Continue until the fixed-size data account reaches its maximum allocated size, causing subsequent deposit() calls to fail due to insufficient storage.",
+      "After exhaustion, observe that no user can successfully deposit anymore, creating a permanent DoS until state is migrated or resized (if possible)."
+    ],
+    "code_snippet": "function deposit(...) external {\n    // ...\n    positionAccounts.push(positionAccount);\n    mapPositionAccountPdaAta[positionAccount] = pdaAta;\n    mapPositionAccountLiquidity[positionAccount] = liquidity;\n    // ...\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Contract state is stored in a fixed-size on-chain data account with a hard size limit (e.g., ~10 KiB) that cannot be resized by the deployed program/compiler toolchain.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "deposit() grows multiple persistent storage structures (array + mappings) per call and does not prune/clear entries on withdrawal or otherwise reclaim space.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Minimum deposit/position size is sufficiently small (or not enforced), allowing an attacker to perform many deposits at low cost to accelerate state growth.",
+      "required": false,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "deposit() is publicly callable without privileged access controls that would limit an attacker from spamming deposits.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The program stores its state in a single fixed-size data account with a maximum allocation, so total writable storage is bounded.",
+    "Each deposit() call adds new persistent entries to multiple storage variables, monotonically increasing total state size.",
+    "Because there is no cap on the number of deposits (and no effective storage reclamation), an attacker can force the state to reach the allocation limit by repeating deposits.",
+    "Once the allocation limit is hit, subsequent writes revert/fail due to insufficient space, preventing any further deposits and producing a permanent denial-of-service for normal users."
+  ],
+  "metadata": {
+    "solodit_id": "30022",
+    "source_link": "https://code4rena.com/reports/2023-12-autonolas",
+    "quality_score": 4,
+    "tags": [
+      "DOS",
+      "Denial-Of-Service",
+      "Storage Collision"
+    ],
+    "ingested_at": "2026-02-18T18:58:40.376084+00:00",
+    "title": "[H-01] Permanent DOS in `liquidity_lockbox` for under $10",
+    "impact": "HIGH"
+  }
+}

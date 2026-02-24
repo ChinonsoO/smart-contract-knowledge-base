@@ -1,0 +1,60 @@
+{
+  "entry_id": "staking_rewards/reward_rate_manipulation#6641",
+  "category": "staking_rewards",
+  "subcategory": "reward_rate_manipulation",
+  "vulnerability_pattern": "Incomplete Interest Accrual Across Multi-Token Positions",
+  "exploit_instance": {
+    "protocol": "Blueberry",
+    "loss": "Accumulation of bad debt from unliquidated underwater positions",
+    "date": "2023-02",
+    "severity": "HIGH",
+    "entry_function": "execute",
+    "steps": [
+      "User establishes a position with outstanding debt across multiple tokens (e.g., Token A and Token B)",
+      "User interacts with the protocol via borrow/repay/lend/withdrawLend on Token A, triggering poke(TokenA) only",
+      "Protocol evaluates isLiquidatable by iterating through all position debts, using stale totalDebt values for Token B",
+      "Position appears solvent due to understated debt values for non-updated tokens, bypassing liquidation revert",
+      "User continues operating an effectively insolvent position, exacerbating protocol bad debt"
+    ],
+    "code_snippet": "bank.totalDebt is read for all debt tokens without prior poke() accrual (BlueBerryBank.sol#L451-L475); isLiquidatable check occurs after single-token poke (BlueBerryBank.sol#L607)"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Position holds active debt in two or more distinct tokens simultaneously",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Secondary debt tokens (not interacted with) have pending accrued interest since last poke",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "No concurrent transaction has triggered poke() on secondary debt tokens immediately prior",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Lending protocols calculate current debt by multiplying principal by an increasing interest accumulation index that grows over time",
+    "To optimize gas costs, protocols implement lazy interest accrual via poke() functions that update indices only when a specific token is interacted with",
+    "When a position contains multiple debt tokens, operations on one token only trigger poke() for that specific token, leaving other tokens' interest indices stale",
+    "Liquidation eligibility checks iterate over all position debts using bank.totalDebt, which relies on the last updated interest index for each token",
+    "Stale indices for non-interacted tokens report lower debt values than actual, causing the total position debt to be understated and allowing insolvent positions to evade liquidation"
+  ],
+  "metadata": {
+    "solodit_id": "6641",
+    "source_link": "https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/140",
+    "quality_score": 5,
+    "tags": [
+      "Deposit/Reward tokens",
+      "Missing-Logic"
+    ],
+    "ingested_at": "2026-02-19T03:23:56.857451+00:00",
+    "title": "H-4: Fail to accrue interests on multiple token positions",
+    "impact": "HIGH"
+  }
+}

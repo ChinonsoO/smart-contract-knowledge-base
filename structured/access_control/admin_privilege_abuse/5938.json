@@ -1,0 +1,64 @@
+{
+  "entry_id": "access_control/admin_privilege_abuse#5938",
+  "category": "access_control",
+  "subcategory": "admin_privilege_abuse",
+  "vulnerability_pattern": "Unrestricted privileged-like state transition enabling repeated griefing of pooled assets (economic access control bypass via low-cost/temporary stake gate)",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Denial-of-service / operational disruption: pooled holdings can be repeatedly rotated to keep them unavailable for intended staking, delaying utilization and harming users via missed staking windows/opportunity cost.",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "batchRotateLPTokens(address[] _stakingFundsVaults, LPToken[][] _oldLPTokens, LPToken[][] _newLPTokens, uint256[][] _amounts)",
+    "steps": [
+      "Acquire the minimum token balance required by the gate (e.g., obtain >= 0.5 ether worth of the gating LP token) using a reversible deposit/mint action.",
+      "Call the public batch rotation entrypoint with crafted arrays targeting one or more vaults, rotating LP token positions/amounts to move inventory around.",
+      "Repeat calls over time to continuously bounce/rotate positions, keeping inventory in flux and preventing/impairing the manager from staking the holdings when needed.",
+      "Optionally exit by redeeming/burning the gating LP token back to the underlying asset, recovering the temporary stake used to pass the check."
+    ],
+    "code_snippet": "function batchRotateLPTokens(\n    address[] calldata _stakingFundsVaults,\n    LPToken[][] calldata _oldLPTokens,\n    LPToken[][] calldata _newLPTokens,\n    uint256[][] calldata _amounts\n) external {\n    uint256 numOfRotations = _stakingFundsVaults.length;\n    require(numOfRotations > 0, \"Empty arrays\");\n    require(numOfRotations == _oldLPTokens.length, \"Inconsistent arrays\");\n    require(numOfRotations == _newLPTokens.length, \"Inconsistent arrays\");\n    require(numOfRotations == _amounts.length, \"Inconsistent arrays\");\n    require(lpTokenETH.balanceOf(msg.sender) >= 0.5 ether, \"No common interest\");\n    for (uint256 i; i < numOfRotations; ++i) {\n        StakingFundsVault(payable(_stakingFundsVaults[i])).batchRotateLPTokens(_oldLPTokens[i], _newLPTokens[i], _amounts[i]);\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Caller must satisfy the on-chain gate: lpTokenETH.balanceOf(msg.sender) >= 0.5 ether at call time.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "The gating LP position can be acquired and later unwound (mint via deposit and redeem via burn), so the attacker can minimize net cost while retaining the ability to pass the gate repeatedly.",
+      "required": false,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The function is externally callable and forwards rotations to multiple vaults without enforcing that each rotation is logical/authorized for the targeted inventory.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Griefing impact depends on operational windows (e.g., inventory needs to be stable/available for staking within certain time periods); repeated rotations can interfere with timely staking attempts.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The rotation entrypoint is permissionless and can trigger state-changing rotations across arbitrary vaults via a looped external call.",
+    "The only anti-griefing control is a balance check on a common LP token, which is not tied to ownership/interest in the specific vault inventories being rotated.",
+    "If the gating LP token can be obtained and later redeemed at low net cost, an attacker can satisfy the check transiently and repeatedly perform disruptive rotations.",
+    "Repeated, unvalidated rotations can create a denial-of-service style disruption by keeping pooled assets unavailable or operationally difficult to stake during required windows, causing delayed utilization/opportunity cost."
+  ],
+  "metadata": {
+    "solodit_id": "5938",
+    "source_link": "https://code4rena.com/reports/2022-11-stakehouse",
+    "quality_score": 5,
+    "tags": [
+      "Admin",
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T17:42:03.122536+00:00",
+    "title": "[M-30] Giant pools are prone to user griefing, preventing their holdings from being staked",
+    "impact": "MEDIUM"
+  }
+}

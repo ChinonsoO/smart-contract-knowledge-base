@@ -1,0 +1,1320 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="business_logic" subcategory="missing_validation">
+  <vulnerability category="business_logic" subcategory="missing_validation">
+    <pattern>Missing External Control Interface for Inherited Internal State</pattern>
+    <exploit>
+      <protocol>Stader</protocol>
+      <loss>0</loss>
+      <date>2023-06</date>
+      <severity>MEDIUM</severity>
+      <entry_function>N/A</entry_function>
+      <steps>
+        <step index="1">Contract inherits from PausableUpgradeable base contract acquiring internal _pause and _unpause functions</step>
+        <step index="2">Contract fails to implement external/public pause and unpause wrapper functions to expose internal functionality</step>
+        <step index="3">Administrator attempts to invoke pause() during security incident but the function does not exist</step>
+        <step index="4">Contract remains in unpaused state indefinitely, preventing emergency stop mechanisms</step>
+      </steps>
+      <code_snippet>contract Example is PausableUpgradeable {
+    // Missing external pause/unpause functions
+    // Internal _pause() and _unpause() exist but are inaccessible
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Contract inherits pausable state management from PausableUpgradeable base contract</precondition>
+      <precondition type="access" level="REQUIRED">Caller possesses administrative privileges required to trigger pause mechanism</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">Emergency scenario necessitating immediate contract suspension</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Identify that target contracts inherit from PausableUpgradeable which provides internal _pause and _unpause functions</step>
+      <step index="2">Recognize that Solidity internal functions require external or public wrapper functions to be accessible externally</step>
+      <step index="3">Detect absence of external pause and unpause function implementations in the contract code</step>
+      <step index="4">Conclude that intended pausable functionality is unreachable, rendering the contracts unpausable during emergencies</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>20175</solodit_id>
+      <source_link>https://code4rena.com/reports/2023-06-stader</source_link>
+      <quality_score>4</quality_score>
+      <tags>Missing Check, Missing-Logic, Pause</tags>
+      <ingested_at>2026-02-18T23:13:51.069609+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_validation">
+    <pattern>Missing membership validation on an input identifier causes state to be updated for an unregistered target, leading to mis-accounting and user reward loss</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>User can lose/forfeit rewards by incrementing weight for a non-existent/unregistered gauge; weight is recorded under an address that is not part of the valid gauge set so emissions/reward accounting will not credit the intended gauge</loss>
+      <date>2022</date>
+      <severity>MEDIUM</severity>
+      <entry_function>_incrementGaugeWeight(address user, address gauge, uint112 weight, uint32 cycle)</entry_function>
+      <steps>
+        <step index="1">User (or integrator) calls a public/externally reachable path that invokes `_incrementGaugeWeight` with a mistaken `gauge` address that is not part of the active gauge set.</step>
+        <step index="2">Function only checks `gauge` is not deprecated, so the call succeeds and the gauge is added to the user's set and `getUserGaugeWeight[user][gauge]` is increased.</step>
+        <step index="3">Gauge-weight write proceeds using `_getGaugeWeight[gauge]` (default-initialized storage for an unregistered gauge), updating weights for the wrong address.</step>
+        <step index="4">Subsequent reward distribution/accounting that relies on the registered gauge set ignores this unregistered address, so the user's intended gauge does not receive the weight and the user loses expected rewards.</step>
+      </steps>
+      <code_snippet>function _incrementGaugeWeight(
+    address user,
+    address gauge,
+    uint112 weight,
+    uint32 cycle
+) internal {
+    if (_deprecatedGauges.contains(gauge)) revert InvalidGaugeError();
+    unchecked {
+        if (cycle - block.timestamp &lt;= incrementFreezeWindow) revert IncrementFreezeError();
+    }
+
+    bool added = _userGauges[user].add(gauge); // idempotent add
+    if (added &amp;&amp; _userGauges[user].length() &gt; maxGauges &amp;&amp; !canContractExceedMaxGauges[user])
+        revert MaxGaugeError();
+
+    getUserGaugeWeight[user][gauge] += weight;
+
+    _writeGaugeWeight(_getGaugeWeight[gauge], _add, weight, cycle);
+
+    emit IncrementGaugeWeight(user, gauge, weight, cycle);
+}
+
+function _writeGaugeWeight(
+    Weight storage weight,
+    function(uint112, uint112) view returns (uint112) op,
+    uint112 delta,
+    uint32 cycle
+) private {
+    uint112 currentWeight = weight.currentWeight;
+    uint112 stored = weight.currentCycle &lt; cycle ? currentWeight : weight.storedWeight;
+    uint112 newWeight = op(currentWeight, delta);
+
+    weight.storedWeight = stored;
+    weight.currentWeight = newWeight;
+    weight.currentCycle = cycle;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Provided `gauge` is not in the deprecated set, but is also not a member of the valid/registered target set (i.e., unregistered gauge address)</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Caller can trigger the code path that reaches `_incrementGaugeWeight` and can supply an arbitrary `gauge` parameter (e.g., user-controlled input through an external function)</precondition>
+      <precondition type="timing" level="REQUIRED">`cycle - block.timestamp &gt; incrementFreezeWindow` so the increment is not blocked by the freeze window check</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Reward/emission distribution only accounts for gauges in the registered set, so weight assigned to an unregistered address yields no rewards for the user</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The function validates only that the `gauge` input is not deprecated, but does not validate that it is a currently registered/active target.</step>
+      <step index="2">Because storage mappings default to zero values, referencing `_getGaugeWeight[gauge]` for an unregistered address succeeds and `_writeGaugeWeight` initializes/updates weight state for that address without reverting.</step>
+      <step index="3">The user’s personal accounting (`_userGauges` and `getUserGaugeWeight`) is updated for the mistaken address, so from the user’s perspective the transaction appears successful.</step>
+      <step index="4">If downstream reward logic iterates/uses only the registered gauge set, the unregistered address is ignored, so the weight does not translate into rewards for the intended gauge, producing user reward loss.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>2069</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-04-xtribe</source_link>
+      <quality_score>4</quality_score>
+      <tags>Business Logic, Validation</tags>
+      <ingested_at>2026-02-18T18:39:24.723811+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_validation">
+    <pattern>Missing validation after state-changing operation</pattern>
+    <exploit>
+      <protocol>Codehawks</protocol>
+      <loss>Creation of undercollateralized small positions resulting in bad debt</loss>
+      <date>2023-09</date>
+      <severity>MEDIUM</severity>
+      <entry_function>ExitShortFacet.exitShort</entry_function>
+      <steps>
+        <step index="1">Attacker initiates exitShort with buyBackAmount equal to total debt to bypass minimum position size validation</step>
+        <step index="2">System creates force bid but matching partially fills due to insufficient liquidity or attacker-controlled bid price</step>
+        <step index="3">Position remains active with collateral amount below minimum required threshold</step>
+        <step index="4">Liquidators avoid unprofitable small positions leading to protocol bad debt accumulation</step>
+      </steps>
+      <code_snippet>ExitShortFacet.sol#L175-L180 (pre-operation check), L210-L212 (force bid creation)</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">buyBackAmount equals total debt to skip initial position size validation</precondition>
+      <precondition type="economic" level="REQUIRED">Bid matching results in partial fill leaving position below minimum size</precondition>
+      <precondition type="state" level="REQUIRED">Active short position exists with positive debt</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Initial validation assumes full execution of buyBackAmount when checking minimum position size</step>
+      <step index="2">When buyBackAmount equals total debt, the size check is skipped expecting complete position closure</step>
+      <step index="3">Force bid matching does not guarantee acquisition of full buyBackAmount due to market depth limitations</step>
+      <step index="4">Resulting position is smaller than minimum threshold creating unliquidatable bad debt risk</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>27453</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>Liquidation, Missing Check</tags>
+      <ingested_at>2026-02-18T23:14:41.990891+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_validation">
+    <pattern>missing validation of payment recipient address leading to funds sent to the zero address</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>A portion of sale proceeds (ETH) is irreversibly burned by being sent to address(0) when a royalty/fee recipient resolves to the zero address with a non-zero amount.</loss>
+      <date>2022-08</date>
+      <severity>MEDIUM</severity>
+      <entry_function>sale settlement / payout distribution function that uses royaltyInfo/getRoyalties/getFeeRecipients outputs</entry_function>
+      <steps>
+        <step index="1">A creator/collection config or external royalty API returns a recipient list containing address(0) with a non-zero fee/royalty amount.</step>
+        <step index="2">The marketplace computes the payout amounts and filters out only zero-amount entries, but does not reject/replace address(0) recipients.</step>
+        <step index="3">During settlement, the contract transfers the computed ETH amount to address(0), permanently burning that portion of proceeds.</step>
+      </steps>
+      <code_snippet>// Pseudocode illustrating the missing recipient validation
+(recipients, amounts) = getRoyaltiesOrFees(tokenId, salePrice);
+for i in 0..recipients.length-1 {
+  if (amounts[i] == 0) continue;
+  // Missing: require(recipients[i] != address(0)) or fallback behavior
+  payable(recipients[i]).transfer(amounts[i]);
+}
+</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">At least one royalty/fee resolution method returns address(0) as a recipient with a non-zero amount.</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Settlement pays in ETH (native currency) such that transferring to address(0) irreversibly burns value rather than redirecting via token mechanics.</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">An attacker or misconfigured creator can influence the royalty/fee data source (on-chain config or standard royalty interface output).</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Royalty/fee interfaces may legally return address(0) as a recipient address even when the amount is non-zero.</step>
+      <step index="2">The payout logic correctly ignores zero-amount entries but does not validate that recipient addresses are non-zero.</step>
+      <step index="3">When a non-zero amount is paired with address(0), the transfer succeeds and burns ETH, causing protocol value leakage.</step>
+      <step index="4">Treating address(0) as 'no recipient' and falling back to other recipient-determination priorities prevents unintended burning and preserves proceeds.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3164</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-08-foundation</source_link>
+      <quality_score>5</quality_score>
+      <tags>Validation</tags>
+      <ingested_at>2026-02-18T18:40:33.176321+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_validation">
+    <pattern>Missing validation to prevent cancellation/withdrawal by the current highest bidder, allowing collateral withdrawal while bid state remains authoritative</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Attacker can withdraw collateral after becoming highest bidder and still remain recorded as highest bidder, enabling winning an auction without paying; also creates contract balance shortfall that can cause future withdrawals to fail or drain other users' collateral.</loss>
+      <date>2024-02</date>
+      <severity>HIGH</severity>
+      <entry_function>cancelAllBidsAndWithdrawCollateral (via internal _cancelAllBids)</entry_function>
+      <steps>
+        <step index="1">Attacker places the highest bid for a token in the current auction round, locking collateral.</step>
+        <step index="2">Attacker calls cancelAllBidsAndWithdrawCollateral, which invokes _cancelAllBids for all rounds up to and including the current round.</step>
+        <step index="3">_cancelAllBids credits the attacker’s collateral to availableCollateral and zeroes bid storage but does not check whether the attacker is the highest bidder for the current round.</step>
+        <step index="4">The contract still records the attacker as highest bidder (highestBids is not updated), and _withdrawCollateral transfers the credited collateral back to the attacker.</step>
+        <step index="5">When the auction ends, the attacker can still be treated as winner despite having withdrawn backing collateral, shifting an equivalent amount to someone else’s claim and/or leaving the contract undercollateralized.</step>
+      </steps>
+      <code_snippet>function _cancelAllBids(uint256 tokenId, address bidder) internal {
+    EnglishPeriodicAuctionStorage.Layout storage l = EnglishPeriodicAuctionStorage.layout();
+
+    uint256 currentAuctionRound = l.currentAuctionRound[tokenId];
+
+    for (uint256 i = 0; i &lt;= currentAuctionRound; i++) {
+        Bid storage bid = l.bids[tokenId][i][bidder];
+
+        if (bid.collateralAmount &gt; 0) {
+            // Make collateral available to withdraw
+            l.availableCollateral[bidder] += bid.collateralAmount;
+
+            // Reset collateral and bid
+            bid.collateralAmount = 0;
+            bid.bidAmount = 0;
+        }
+    }
+}
+
+// Missing check analogous to:
+// require(bidder != l.highestBids[tokenId][round].bidder, '...Cannot cancel bid if highest bidder');</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Caller must currently be the recorded highest bidder for tokenId in at least one round that _cancelAllBids processes (notably the current round).</precondition>
+      <precondition type="state" level="REQUIRED">_cancelAllBids iterates through rounds including the current round (loop uses i &lt;= currentAuctionRound), and does not update/reset highest-bid tracking for affected rounds.</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Contract must have enough ETH/token balance (from other auctions/bidders or unwithdrawn collateral) for withdrawals/settlement to succeed immediately; otherwise failures surface later as undercollateralization.</precondition>
+      <precondition type="timing" level="REQUIRED" inferred="true">Cancellation/withdraw must occur after becoming highest bidder and before the auction round is finalized in a way that would invalidate the attacker as winner.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Auction integrity requires that the current highest bid remains backed by locked collateral until outbid or finalized.</step>
+      <step index="2">_cancelBid enforces this by rejecting cancellations from the current highest bidder, but _cancelAllBids omits the equivalent validation.</step>
+      <step index="3">_cancelAllBids zeroes the bidder’s stored collateral and credits it to availableCollateral across rounds up to the current round, enabling immediate withdrawal.</step>
+      <step index="4">Because highest-bid state is not cleared/updated, the system can still treat the bidder as highest bidder/winner while their collateral has been withdrawn, resulting in a free win and/or shifting losses to other users via an eventual contract balance deficit.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>31913</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Validation</tags>
+      <ingested_at>2026-02-18T18:41:02.974468+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_validation">
+    <pattern>Privileged state-changing operation is blocked by generic user-validation checks (e.g., allowlist/KYC/blocklist) that run on all token transfers, preventing admins from enforcing burns/forced transfers on restricted accounts</pattern>
+    <exploit>
+      <protocol>Code4rena (Ondo Finance)</protocol>
+      <loss>No direct asset theft; operational loss where an authorized burner cannot confiscate/burn tokens from a non-validated (non-KYC) account, breaking intended enforcement/remediation flows</loss>
+      <date>2024-03</date>
+      <severity>MEDIUM</severity>
+      <entry_function>burn(address _account, uint256 _amount)</entry_function>
+      <steps>
+        <step index="1">An account holds tokens and is later removed from the validation list (KYC status becomes false).</step>
+        <step index="2">A privileged actor with BURNER_ROLE attempts to burn that account's tokens via burn(_account, _amount).</step>
+        <step index="3">The burn flow triggers _beforeTokenTransfer with from=_account and to=address(0).</step>
+        <step index="4">The generic validation in _beforeTokenTransfer requires _getKYCStatus(from) to be true, causing the burn to revert and preventing the burn.</step>
+      </steps>
+      <code_snippet>function _beforeTokenTransfer(address from, address to, uint256) internal view {
+  if (from != msg.sender &amp;&amp; to != msg.sender) {
+    require(_getKYCStatus(msg.sender), &quot;rOUSG: 'sender' address not KYC'd&quot;);
+  }
+  if (from != address(0)) {
+    require(_getKYCStatus(from), &quot;rOUSG: 'from' address not KYC'd&quot;);
+  }
+  if (to != address(0)) {
+    require(_getKYCStatus(to), &quot;rOUSG: 'to' address not KYC'd&quot;);
+  }
+}
+
+function burn(address _account, uint256 _amount) external onlyRole(BURNER_ROLE) {
+  uint256 ousgSharesAmount = getSharesByROUSG(_amount);
+  _burnShares(_account, ousgSharesAmount);
+  // ...
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Caller must have the privileged burner permission/role to invoke the burn entrypoint</precondition>
+      <precondition type="state" level="REQUIRED">Target account must have validation status set to false (e.g., removed from KYC/allowlist) at time of burn</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Burn implementation invokes a shared transfer hook that enforces validation on the 'from' address even when to == address(0) (burn)</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The burn function is intended for a privileged actor to reduce another account's balance, typically for enforcement/remediation.</step>
+      <step index="2">The burn path calls internal share-burning logic that triggers a transfer hook used for both transfers and burns.</step>
+      <step index="3">The hook enforces validation for any non-zero 'from' address, with no exception for privileged burns, so a non-validated holder cannot be burned.</step>
+      <step index="4">Therefore, removing an account from validation status can make its tokens non-burnable by the authorized burner, causing a denial of intended administrative control rather than direct fund loss.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>32011</solodit_id>
+      <source_link>https://code4rena.com/reports/2024-03-ondo-finance</source_link>
+      <quality_score>5</quality_score>
+      <tags>Validation</tags>
+      <ingested_at>2026-02-18T18:41:19.989485+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_validation">
+    <pattern>missing liveness/staleness validation for a price-dependent mechanism allowing actions while oracle/heartbeat data is out of sync</pattern>
+    <exploit>
+      <protocol>Olympus (Code4rena 2022-08)</protocol>
+      <loss>Arbitrage drains inventory by trading against stale wall pricing at a losing rate</loss>
+      <date>2022-08</date>
+      <severity>MEDIUM</severity>
+      <entry_function>swap() (gated by onlyWhileActive modifier without beat/price sync validation)</entry_function>
+      <steps>
+        <step index="1">System sets wall prices using a moving average spread around an initial price X and enables large-capacity swaps.</step>
+        <step index="2">Oracle updates stop or heartbeat function beat() is not called for an extended period, so wall pricing becomes stale/out of sync.</step>
+        <step index="3">Market price drops to Y such that Y is below the stale low wall price derived from X.</step>
+        <step index="4">Attacker buys the asset cheaply on external markets at Y and sells to the protocol at the stale low wall price, capturing the spread repeatedly until capacity is exhausted.</step>
+      </steps>
+      <code_snippet>modifier onlyWhileActive { require(active, &quot;Inactive&quot;); _; }
+
+// Recommended: add staleness/liveness check
+if (block.timestamp &gt; lastBeat + SYNC_THRESHOLD * frequency()) revert(&quot;OutOfSync&quot;);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">Heartbeat/oracle update (beat()) is not executed for longer than a configured sync threshold, leaving lastBeat stale.</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Swap functionality remains enabled/active despite stale heartbeat data (onlyWhileActive checks activity but not sync).</precondition>
+      <precondition type="economic" level="REQUIRED">External market price deviates enough from stale wall price to make arbitrage profitable (e.g., market price falls below low wall).</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Attacker can call the public swap entrypoint and trade sufficient size within available wall capacity.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The mechanism offers large-capacity, low-slippage swaps at prices derived from a moving average, so correctness depends on timely price/heartbeat updates.</step>
+      <step index="2">The gating modifier checks only that the mechanism is active, but does not validate that heartbeat/oracle data is fresh (no lastBeat staleness check).</step>
+      <step index="3">If beat() is not called or the oracle stops updating, wall prices can remain anchored to an outdated price, creating a predictable mispricing versus the real market.</step>
+      <step index="4">An attacker can arbitrage by buying on the external market and selling to the protocol at the stale wall price, extracting value until inventory/capacity is depleted.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3235</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-08-olympus</source_link>
+      <quality_score>4</quality_score>
+      <tags>Stale Price, Validation</tags>
+      <ingested_at>2026-02-18T18:41:37.120213+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_validation">
+    <pattern>Missing validation of a critical input address (allowing zero-address as a sink) causes irreversible state inconsistencies that later break core flows via underflow/reverts in dependent accounting.</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Token owner can permanently block transfer/burn of their NFTs by delegating to the zero address, causing vote accounting underflow on subsequent transfers/burns (asset becomes non-transferable/non-burnable); governance process can be disrupted by freezing owned IDs.</loss>
+      <date>2022-09</date>
+      <severity>MEDIUM</severity>
+      <entry_function>delegate(address) / delegateBySig(address,address,uint256,uint8,bytes32,bytes32)</entry_function>
+      <steps>
+        <step index="1">NFT owner calls delegate(address(0)) (or delegateBySig with _to = address(0)), which is accepted due to missing validation.</step>
+        <step index="2">Internal _delegate updates delegation[_from] to address(0) and calls _moveDelegateVotes(prevDelegate, address(0), balanceOf(_from)), subtracting votes from the previous delegate but not crediting any delegate because _to is zero.</step>
+        <step index="3">Owner later attempts to transfer or burn any of their token IDs; _afterTokenTransfer triggers _moveDelegateVotes(_from, _to, 1) which tries to subtract vote weight from the sender that is already zero, causing an underflow and revert.</step>
+        <step index="4">Result: the owner’s tokens become permanently non-transferable/non-burnable until state is changed via upgrade or other privileged intervention (if any).</step>
+      </steps>
+      <code_snippet>function _delegate(address _from, address _to) internal {
+    address prevDelegate = delegation[_from];
+    delegation[_from] = _to;
+    emit DelegateChanged(_from, prevDelegate, _to);
+    _moveDelegateVotes(prevDelegate, _to, balanceOf(_from));
+}
+
+function _afterTokenTransfer(address _from, address _to, uint256 _tokenId) internal override {
+    _moveDelegateVotes(_from, _to, 1);
+    super._afterTokenTransfer(_from, _to, _tokenId);
+}
+
+// In _moveDelegateVotes: subtract from _from if _from != 0; add to _to only if _to != 0</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Caller must control the NFT owner address (or possess a valid signature for delegateBySig) to set delegation to the zero address for that owner.</precondition>
+      <precondition type="state" level="REQUIRED">Delegation destination is not validated, so setting delegate to address(0) is allowed and results in votes being subtracted without a corresponding credit.</precondition>
+      <precondition type="state" level="REQUIRED">A subsequent transfer or burn is attempted, triggering post-transfer vote movement that subtracts from an already-zero vote balance and reverts due to underflow.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Delegation functions accept an arbitrary _to address and do not reject the zero address.</step>
+      <step index="2">When _to is zero, vote movement logic treats it like a burn: it subtracts voting power from the previous delegate but skips adding votes to the new delegate.</step>
+      <step index="3">This can reduce the owner/delegate voting checkpoint to zero while the owner still holds NFTs, creating a mismatch between token ownership and vote accounting state.</step>
+      <step index="4">Later, transfer/burn hooks attempt to move 1 vote away from the sender; since the sender’s recorded votes are already zero, subtraction underflows and the operation reverts, freezing the token.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3274</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-09-nouns-builder</source_link>
+      <quality_score>5</quality_score>
+      <tags>Validation</tags>
+      <ingested_at>2026-02-18T18:42:05.971288+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_validation">
+    <pattern>Missing validation to downgrade reward/weight after a time-bound boost expires, allowing accounts to keep enhanced earning rates while retaining immediate withdrawal rights</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Excess reward emissions to expired-lock deposits, diluting rewards available to other users</loss>
+      <date>2022-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>TimeLockPool.sol deposit/withdraw/reward accrual path (expired lock not revalidated); suggested mitigation via kick(uint256,address)</entry_function>
+      <steps>
+        <step index="1">User deposits tokens with a long lock duration to receive boosted shares / higher reward multiplier.</step>
+        <step index="2">Time passes until the lock end timestamp is reached (lock expires), but the system does not recompute/burn the boosted portion of shares or downgrade the multiplier.</step>
+        <step index="3">User continues earning rewards at the original boosted rate while now being able to withdraw at any time.</step>
+        <step index="4">Resulting over-accrual shifts a larger portion of rewards to the expired-lock user, reducing rewards for others.</step>
+      </steps>
+      <code_snippet>https://github.com/Merit-Circle/merit-liquidity-mining/blob/ce5feaae19126079d309ac8dd9a81372648437f1/contracts/TimeLockPool.sol#L116-L135</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">A deposit must have a time-bound lock with an end timestamp, and block.timestamp must be &gt;= end for the lock to be considered expired.</precondition>
+      <precondition type="state" level="REQUIRED">Reward accounting uses boosted shares/multiplier derived from the original lock and does not automatically update/burn/downgrade when the lock expires.</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Rewards are distributed proportionally to shares/multiplier such that retaining boosted shares after expiry yields higher APR than intended and dilutes others.</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">The user (or a third party, if a kick-like function exists) can trigger actions that realize continued boosted accrual without needing privileged permissions.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The system grants higher reward weight (shares/multiplier) in exchange for committing to a longer lock period.</step>
+      <step index="2">After the lock expires, the user no longer bears the intended constraint (they can withdraw immediately), so their reward weight should revert to the baseline.</step>
+      <step index="3">Because there is no validation/enforcement step on expiry, the boosted reward weight remains in state and continues to drive reward distribution.</step>
+      <step index="4">This creates an economic imbalance: expired-lock positions capture more emissions than designed, reducing the share available to other participants.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3471</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Business Logic, Change Validation, veCRV</tags>
+      <ingested_at>2026-02-18T18:42:21.905119+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_validation">
+    <pattern>Missing validation and access control in a configuration update that lets any caller write arbitrary referral configuration for arbitrary accounts (wrong key/value association), enabling unauthorized state changes that later drive fee/bonus distribution</pattern>
+    <exploit>
+      <protocol>Codehawks</protocol>
+      <loss>Incorrect referral bonus/platform-fee allocation (attacker can self-assign referrer/authority rates, obtain excessive discounts, or sabotage others' referral settings; also enables front-run modification before referral-dependent actions)</loss>
+      <date>unknown</date>
+      <severity>HIGH</severity>
+      <entry_function>SystemConfig::updateReferrerInfo</entry_function>
+      <steps>
+        <step index="1">Attacker calls `updateReferrerInfo` and supplies an arbitrary `referrer` address plus chosen `referrerRate` and `authorityRate` values.</step>
+        <step index="2">Due to missing validation, the contract writes `referralInfoMap[referrer] = ReferralInfo(referrer, referrerRate, authorityRate)` (i.e., uses `referrer` as the mapping key and also stores it as the `referrer` field), regardless of who is calling and regardless of the intended referred/authority address.</step>
+        <step index="3">When a victim later calls `createTaker`, `_updateReferralBonus` reads `referralInfoMap[msg.sender]`; the victim’s referral parameters can be absent/incorrect, or the attacker can front-run by rewriting rates to change the resulting bonus/fee split at execution time.</step>
+      </steps>
+      <code_snippet>function updateReferrerInfo(address referrer, uint256 referrerRate, uint256 authorityRate) external {
+    // missing: require(msg.sender == referrer) and missing: authority parameter / correct mapping key
+    referralInfoMap[referrer] = ReferralInfo({
+        referrer: referrer,
+        referrerRate: referrerRate,
+        authorityRate: authorityRate
+    });
+}
+
+// later during createTaker:
+// ReferralInfo memory info = referralInfoMap[msg.sender];</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">`updateReferrerInfo` is callable by any address and does not enforce `msg.sender` as the referrer or otherwise authorize who can write a given mapping entry</precondition>
+      <precondition type="state" level="REQUIRED">`createTaker` / `_updateReferralBonus` uses `referralInfoMap[msg.sender]` (taker address) to compute referral allocation, so incorrect or attacker-controlled entries affect outcomes</precondition>
+      <precondition type="timing" level="AMPLIFYING">An attacker can front-run a user's `createTaker` by submitting a competing `updateReferrerInfo` transaction to change referral rates before the victim transaction executes</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The referral configuration is stored in a mapping that is later consumed to determine fee/bonus allocation.</step>
+      <step index="2">The update function allows arbitrary inputs for `referrer`, `referrerRate`, and `authorityRate` and does not validate caller intent or relationship between caller and the data being written.</step>
+      <step index="3">The mapping is populated using the `referrer` as both the key and the stored `referrer` field, which mismatches the stated expectation that entries should be keyed by the referred user (taker) and contain the actual referrer plus rates.</step>
+      <step index="4">Because `_updateReferralBonus` reads `referralInfoMap[msg.sender]`, any mismatch in how keys are written vs. read leads to missing/incorrect referral data and can be exploited by attackers to self-benefit or to sabotage others, including via transaction ordering (front-running).</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>38059</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>Access Control, Validation, msgSender</tags>
+      <ingested_at>2026-02-18T18:42:34.609864+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_validation">
+    <pattern>Signature over ambiguously encoded parameters (missing length delimiters) enables signature reuse with different decoded argument groupings</pattern>
+    <exploit>
+      <protocol>MixBytes</protocol>
+      <loss>Potential theft via executing signed operations with attacker-chosen argument regrouping (e.g., swap with attacker-controlled recipient/emergency address) before eventual revert; exact amount depends on available balances and swap parameters</loss>
+      <date>unknown</date>
+      <severity>HIGH</severity>
+      <entry_function>RouterV2.start()</entry_function>
+      <steps>
+        <step index="1">Obtain a valid backend signature over a set of operations and parameters where raw data is produced by concatenating bytes without separators.</step>
+        <step index="2">Craft an alternative calldata that preserves the same concatenated byte stream but regroups parameters across operations (e.g., shift bytes from one operation's args into another's) so the signature check still passes.</step>
+        <step index="3">Rely on ABI decoding behavior that ignores trailing/excess bytes to avoid decode reverts while changing the effective arguments seen by earlier operations.</step>
+        <step index="4">Execute the call so that early operations perform value-moving actions (e.g., swap with attacker-controlled recipient) before later operations revert due to missing/invalid arguments.</step>
+      </steps>
+      <code_snippet>function _getRawData(bytes[] memory operations, bytes[] memory params) internal pure returns (bytes memory raw) {
+    // Vulnerable pattern: concatenation without separators/length-prefixes makes encoding ambiguous
+    for (uint256 i = 0; i &lt; operations.length; i++) raw = bytes.concat(raw, operations[i]);
+    for (uint256 i = 0; i &lt; params.length; i++) raw = bytes.concat(raw, params[i]);
+}
+// Signature verification uses raw = _getRawData(...)
+// Later abi.decode(...) may ignore excess trailing bytes, enabling argument regrouping</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Attacker can submit a transaction to the entry function that triggers signature verification using the ambiguous raw-data construction (i.e., the signed message is not bound to unambiguous parameter boundaries).</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">At least one operation executed before any eventual revert can transfer value or set critical state using attacker-influenced decoded arguments (e.g., recipient/emergency address or swap parameters).</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">There is sufficient liquidity/balances/approvals such that the early operation(s) can move funds to an attacker-controlled destination before the transaction reverts later (or the protocol uses external calls whose side effects are not fully reverted).</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The signed payload is constructed by concatenating operations and parameters without delimiters or length prefixes, creating multiple distinct (ops, params) tuples that map to the same byte stream.</step>
+      <step index="2">Because signature verification checks only this ambiguous byte stream, a valid signature for one grouping can be replayed for a different grouping with identical concatenated bytes.</step>
+      <step index="3">ABI decoding does not necessarily revert on excess trailing data; it can decode the expected prefix and discard remaining bytes, allowing malicious regrouping to pass decoding while changing effective arguments.</step>
+      <step index="4">If earlier operations depend on decoded arguments that can be altered via regrouping, an attacker can cause those operations to execute with attacker-chosen parameters, potentially moving funds before a later operation fails and reverts.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>41149</solodit_id>
+      <source_link>https://github.com/mixbytes/audits_public/blob/master/EYWA/CLP/README.md#2-signature-verification-bypass</source_link>
+      <quality_score>4</quality_score>
+      <tags>Validation</tags>
+      <ingested_at>2026-02-18T18:42:50.803484+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_validation">
+    <pattern>Caching external oracle bounds or configuration at initialization without re-validating on each use, causing stale validation checks when the upstream oracle implementation is upgraded or rotated</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Denial of service / functional breakage: priceLiquidity() may revert or return invalid results after the oracle proxy updates its underlying aggregator with different min/max bounds</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>priceLiquidity()</entry_function>
+      <steps>
+        <step index="1">A contract reads oracle aggregator limits (minAnswer/maxAnswer) once during construction and stores them as immutable validation bounds.</step>
+        <step index="2">The oracle proxy later updates/rotates its underlying aggregator (owner confirms a new aggregator), changing the true minAnswer/maxAnswer bounds.</step>
+        <step index="3">Subsequent calls to the business-logic function that fetches latestRoundData() continue validating against the stale stored bounds, causing bound-check reverts (or incorrect acceptance/rejection) and making the function unusable.</step>
+      </steps>
+      <code_snippet>In constructor: `aggregator = priceFeed.aggregator(); tokenMinPrice = aggregator.minAnswer(); tokenMaxPrice = aggregator.maxAnswer();` then later: `oraclePrice = getOraclePrice(priceFeed, tokenMaxPrice, tokenMinPrice);` with `require(signedPrice &lt; _maxPrice)` / `require(signedPrice &gt; _minPrice)`. Meanwhile, the oracle proxy can change `aggregator()` via `confirmAggregator()` -&gt; `setAggregator()`.</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Oracle proxy/price feed owner (or governance) must be able to update the underlying aggregator address (e.g., via confirmAggregator/setAggregator)</precondition>
+      <precondition type="state" level="REQUIRED">The stored minAnswer/maxAnswer bounds are only set at deployment/constructor and are not refreshed before calling getOraclePrice</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">The new aggregator's minAnswer/maxAnswer differ such that a legitimate signedPrice can violate the stale bounds, triggering the bound-check require statements</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The function enforces business-logic validation using oracle bounds (min/max) passed into getOraclePrice().</step>
+      <step index="2">Those bounds are derived from the current underlying aggregator during construction and then remain fixed in contract storage.</step>
+      <step index="3">The oracle is a proxy whose `aggregator()` can be changed by an authorized party, so the original bounds may no longer match the active aggregator's bounds after an update.</step>
+      <step index="4">When the active aggregator changes, continuing to validate using cached bounds can cause priceLiquidity() to revert (DoS) or behave incorrectly, so bounds must be re-fetched/validated against the current aggregator each call.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5703</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Change Validation</tags>
+      <ingested_at>2026-02-18T18:43:07.500485+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_validation">
+    <pattern>Missing validation on an admin-configured risk parameter allows a zero value that triggers an unintended global withdrawal lock for users with outstanding debt</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Denial of service: borrowers cannot withdraw any collateral while the parameter is set to 0, potentially locking funds until governance reverses the change</loss>
+      <date>2022-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>setCollateralFactorBps(uint16)</entry_function>
+      <steps>
+        <step index="1">Governance/admin sets the collateral factor parameter to 0 via the setter function.</step>
+        <step index="2">A user with a non-zero outstanding debt attempts to withdraw collateral.</step>
+        <step index="3">The withdrawal limit calculation hits the `collateralFactorBps == 0` guard and returns 0.</step>
+        <step index="4">The protocol enforces a zero withdrawal limit, preventing any collateral withdrawal until the parameter is changed back.</step>
+      </steps>
+      <code_snippet>if (collateralFactorBps == 0) return 0;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Only governance/admin can change the collateral factor parameter to 0 through the configuration setter.</precondition>
+      <precondition type="state" level="REQUIRED">The affected user must have a non-zero debt position for the withdrawal limit path to effectively lock withdrawals.</precondition>
+      <precondition type="timing" level="AMPLIFYING">Reverting the parameter requires governance delay/queue time, causing an extended lock window before withdrawals can resume.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">A governance-controlled numeric parameter is used inside withdrawal limit logic without enforcing a non-zero minimum.</step>
+      <step index="2">When the parameter equals 0, the withdrawal limit function returns 0, which translates to an inability to withdraw collateral.</step>
+      <step index="3">This behavior is implicit and can unexpectedly affect borrowers even if governance did not intend to enable a withdrawal lock.</step>
+      <step index="4">Because parameter changes must follow governance processes, the lock can persist for a meaningful period even if quickly recognized and corrected.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5737</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-10-inverse</source_link>
+      <quality_score>4</quality_score>
+      <tags>Admin, Validation</tags>
+      <ingested_at>2026-02-18T18:43:20.061859+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_validation">
+    <pattern>Missing validation that reserve-minting is only allowed for tiers with prior non-reserve mints (or otherwise eligible), allowing rounding/bootstrapping logic to create the first reserve token in an inactive tier</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Unfairly minted reserve NFT from a deactivated tier can be used to redeem/withdraw value via the redemption mechanism, diluting or extracting funds from the system/pool</loss>
+      <date>2022-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>recordMintReservesFor(uint256 _tierId, uint256 _count)</entry_function>
+      <steps>
+        <step index="1">A tier is deactivated via an adjustment mechanism (e.g., adjustTiers), making it effectively unavailable for further normal/public minting.</step>
+        <step index="2">An authorized caller invokes recordMintReservesFor on the deactivated tier with _count=1 while no tokens from that tier have ever been minted (initialQuantity == remainingQuantity).</step>
+        <step index="3">The reserved-outstanding calculation applies a rounding rule and returns 1, so the INSUFFICIENT_RESERVES check passes even though the tier had no prior mint activity.</step>
+        <step index="4">The function generates and mints the first reserve token for that deactivated tier, enabling the reserve beneficiary to use the NFT in redemption flows to withdraw value.</step>
+      </steps>
+      <code_snippet>function _numberOfReservedTokensOutstandingFor(address _nft, uint256 _tierId, JBStored721Tier memory _storedTier) internal view returns (uint256) {
+  if (_storedTier.initialQuantity == 0 || _storedTier.reservedRate == 0) return 0;
+  // No token minted yet? Round up to 1.
+  if (_storedTier.initialQuantity == _storedTier.remainingQuantity) return 1;
+  ...
+}
+
+function recordMintReservesFor(uint256 _tierId, uint256 _count) external override returns (uint256[] memory tokenIds) {
+  JBStored721Tier storage _storedTier = _storedTierOf[msg.sender][_tierId];
+  uint256 _numberOfReservedTokensOutstanding = _numberOfReservedTokensOutstandingFor(msg.sender, _tierId, _storedTier);
+  if (_count &gt; _numberOfReservedTokensOutstanding) revert INSUFFICIENT_RESERVES();
+  ...
+  for (uint256 _i; _i &lt; _count; ) {
+    tokenIds[_i] = _generateTokenId(_tierId, _storedTier.initialQuantity - --_storedTier.remainingQuantity + _numberOfBurnedFromTier);
+    unchecked { ++_i; }
+  }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Tier is deactivated/removed from normal minting, but still present in storage with nonzero initialQuantity and a nonzero reservedRate</precondition>
+      <precondition type="state" level="REQUIRED">No prior mints have occurred for the tier (initialQuantity == remainingQuantity), triggering the 'round up to 1' path</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Caller can invoke reserve-mint recording for the tier/NFT (i.e., has permission to call recordMintReservesFor for the given msg.sender context)</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Reserve-minting uses a helper to compute how many reserved tokens are outstanding and mintable for a given tier.</step>
+      <step index="2">The helper includes a rounding rule: if no tokens have been minted yet for the tier, it returns 1 reserved token outstanding.</step>
+      <step index="3">When a tier is deactivated, the assumption that future public minting may occur (justifying rounding up) no longer holds, but the code does not validate deactivation status in the outstanding-reserves calculation.</step>
+      <step index="4">As a result, recordMintReservesFor can mint the very first token in a deactivated tier as a reserve token, creating an NFT that can participate in redemption mechanisms and extract or dilute value.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5814</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-10-juicebox</source_link>
+      <quality_score>5</quality_score>
+      <tags>Validation</tags>
+      <ingested_at>2026-02-18T18:43:30.040293+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_validation">
+    <pattern>Missing validation of downstream call parameters allows a privileged temporary executor to create an excessively long lock in an allowed external staking/locking contract, preventing intended post-expiry recovery of assets</pattern>
+    <exploit>
+      <protocol>Pashov Audit Group</protocol>
+      <loss>Admin cannot regain practical control of tokens after the intended temporary lock expires because tokens can be staked/locked far beyond the holding's lockedUntil, effectively locking funds for an 'infinite' duration</loss>
+      <date>unknown</date>
+      <severity>MEDIUM</severity>
+      <entry_function>TemporaryHoldings.execute(address to, bytes data, uint256 requiredApprove)</entry_function>
+      <steps>
+        <step index="1">Attacker is set as the temporary holding beneficiary while block.timestamp &lt; lockedUntil.</step>
+        <step index="2">Attacker calls execute() targeting an allowed external staking/locking contract and approves tokens via requiredApprove.</step>
+        <step index="3">Attacker submits calldata to stake/extend with an extremely large duration parameter to create a lock end far in the future.</step>
+        <step index="4">After lockedUntil passes, admin becomes the only allowed executor, but cannot unstake/recover the tokens because the external lock has not expired.</step>
+      </steps>
+      <code_snippet>function execute(address to, bytes calldata data, uint256 requiredApprove) public returns (bytes memory) {
+  require(_canExecute(msg.sender), &quot;Not allowed to execute&quot;);
+  require(router.networkController().isAllowedVestedTarget(to), &quot;Target is not allowed&quot;);
+  require(to != address(this), &quot;Cannot call self&quot;);
+  require(to != address(tSQD), &quot;Cannot call tSQD&quot;);
+  if (requiredApprove &gt; 0) {
+    tSQD.approve(to, requiredApprove);
+  }
+  return to.functionCall(data);
+}
+
+function _canExecute(address executor) internal view override returns (bool) {
+  if (block.timestamp &lt; lockedUntil) {
+    return executor == beneficiary;
+  }
+  return executor == admin;
+}
+
+function _stakeWithoutTransfer(bytes calldata peerId, uint256 amount, uint128 durationBlocks) internal {
+  uint128 lockStart = router.networkController().nextEpoch();
+  uint128 lockEnd = lockStart + durationBlocks;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Caller must be the designated beneficiary and must call before lockedUntil (block.timestamp &lt; lockedUntil) to access execute() privileges</precondition>
+      <precondition type="access" level="REQUIRED">The target contract address must be whitelisted/allowed by the network controller as an allowed vested target</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Temporary holding must have a token balance and execute() must approve sufficient allowance (requiredApprove &gt; 0) for the target to lock/stake funds</precondition>
+      <precondition type="timing" level="REQUIRED">External staking/locking mechanism must permit arbitrarily large duration inputs such that lockEnd can be set far beyond the holding's lockedUntil</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The holding contract delegates arbitrary calldata execution to a whitelisted target without decoding or validating function-specific parameters.</step>
+      <step index="2">Beneficiary-only control before lockedUntil enables a temporary user to initiate actions with the holding's tokens via approved external contracts.</step>
+      <step index="3">An allowed external target exposes staking/lock functions where the lock end is derived from user-supplied duration, enabling very long commitments.</step>
+      <step index="4">When lockedUntil elapses, admin becomes the only executor in the holding, but that does not undo or shorten locks already created in external contracts.</step>
+      <step index="5">Because duration is not validated at the holding boundary, the beneficiary can set durations that exceed the intended temporary custody window, causing effective long-term lockup.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>58251</solodit_id>
+      <source_link>https://github.com/pashov/audits/blob/master/team/md/Subsquid-security-review.md</source_link>
+      <quality_score>4</quality_score>
+      <tags>Missing Check</tags>
+      <ingested_at>2026-02-18T18:43:48.890763+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_validation">
+    <pattern>Missing validation that a referenced contract/address is registered/authorized before applying business-logic defaults, enabling unintended fund routing</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>All newly received push-payment revenue tokens can be routed entirely to the treasury instead of being split/escrowed for lenders, preventing lenders from receiving revenue.</loss>
+      <date>2022-11</date>
+      <severity>HIGH</severity>
+      <entry_function>claimRevenue(address revenueContract, address token, bytes claimData)</entry_function>
+      <steps>
+        <step index="1">Ensure there exists at least one revenue token whose balance in the spigot increases via push payments (tokens are sent directly to the spigot over time).</step>
+        <step index="2">Call claimRevenue with a non-registered/non-existent revenueContract address (e.g., address(0)) and the target token.</step>
+        <step index="3">Because the revenueContract is unregistered, claimFunction and ownerSplit read as default zero values; the logic treats it as push-payments and computes claimed as the balance delta.</step>
+        <step index="4">The computed escrowedAmount becomes zero due to ownerSplit = 0, causing the entire claimed amount to be sent to the treasury and none to escrow.</step>
+        <step index="5">Repeat periodically to continually divert all incoming push-payment revenue away from lender escrow regardless of the intended configured split.</step>
+      </steps>
+      <code_snippet>if(self.settings[revenueContract].claimFunction == bytes4(0)) {
+    // push payments
+    claimed = existingBalance - self.escrowed[token];
+}
+
+uint256 escrowedAmount = claimed * self.settings[revenueContract].ownerSplit / 100;
+</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">The provided revenueContract address is not registered in the settings mapping, so claimFunction and ownerSplit resolve to their default zero values.</precondition>
+      <precondition type="economic" level="REQUIRED">The token used for revenue increases the spigot balance via push payments (direct transfers), so claimed can be derived from balance delta without executing an external claim function.</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">An attacker (e.g., borrower) can call the revenue-claim entry function with arbitrary revenueContract and token parameters without being restricted to only registered revenue contracts.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The claim path reads revenue-contract configuration from a mapping keyed by the provided revenueContract address.</step>
+      <step index="2">If the address was never registered, mapping reads return default zero values for both claimFunction and ownerSplit.</step>
+      <step index="3">A zero claimFunction is interpreted as the push-payment mode, so claimed is computed as (current token balance - previously escrowed accounting) rather than invoking an authorized claim routine.</step>
+      <step index="4">A zero ownerSplit makes escrowedAmount equal to zero, so none of claimed is credited to escrow and the full claimed amount is routed to the treasury.</step>
+      <step index="5">Therefore, by repeatedly calling the function with an unregistered revenueContract, an attacker can systematically prevent lender escrow from receiving any of the push-payment revenue.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6236</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-11-debtdao</source_link>
+      <quality_score>5</quality_score>
+      <tags>Business Logic, Validation</tags>
+      <ingested_at>2026-02-18T18:44:07.584009+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_validation">
+    <pattern>Missing validation on proportional accounting where rounding-to-zero lets state variables drift out of sync, enabling arithmetic underflow/revert in downstream logic</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Denial of service: rolling/refinancing a loan can be made to revert due to underflow after repeated tiny repayments that reduce debt without releasing collateral</loss>
+      <date>2023-01</date>
+      <severity>MEDIUM</severity>
+      <entry_function>repay(uint256 loanID, uint256 repaid)</entry_function>
+      <steps>
+        <step index="1">Open or target an existing loan where collateral and debt tokens have disparate decimals or where loan.amount is large relative to small repay increments.</step>
+        <step index="2">Call repay(loanID, repaid) repeatedly with repaid small enough that (loan.collateral * repaid / loan.amount) rounds down to 0, so loan.amount decreases but loan.collateral stays unchanged.</step>
+        <step index="3">Continue until loan.collateral becomes greater than collateralFor(loan.amount, req.loanToCollateral) for the reduced loan.amount.</step>
+        <step index="4">Attempt to call roll(loanID); the computation collateralFor(...) - loan.collateral underflows and reverts, preventing rolling the loan.</step>
+      </steps>
+      <code_snippet>uint256 decollateralized = loan.collateral * repaid / loan.amount;
+...
+loan.amount -= repaid;
+loan.collateral -= decollateralized;
+...
+uint256 newCollateral = collateralFor(loan.amount, req.loanToCollateral) - loan.collateral;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Loan must not be expired when repay/roll is called (block.timestamp &lt;= loan.expiry).</precondition>
+      <precondition type="state" level="REQUIRED">Loan must be rollable (loan.rollable == true) to reach the underflowing newCollateral computation in roll.</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Attacker can choose repaid values such that loan.collateral * repaid &lt; loan.amount, causing decollateralized to round down to 0 while still decreasing loan.amount.</precondition>
+      <precondition type="economic" level="AMPLIFYING">Effect is amplified when collateral and debt tokens have significantly different decimals, increasing the likelihood of rounding-to-zero for small repaid amounts.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The repay function computes decollateralized using integer division, which truncates toward zero.</step>
+      <step index="2">For sufficiently small repaid, decollateralized becomes 0, so collateral is not reduced while debt (loan.amount) is reduced.</step>
+      <step index="3">This creates an inconsistent state where the stored collateral exceeds the collateral required for the now-lower debt amount.</step>
+      <step index="4">The roll function subtracts loan.collateral from the required collateral; if loan.collateral is larger, subtraction underflows and the transaction reverts, blocking roll.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6284</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>Missing Check, Overflow/Underflow</tags>
+      <ingested_at>2026-02-18T18:44:36.624156+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_validation">
+    <pattern>Missing validation/state update when an action depletes a bucket, failing to mark bankruptcy and leaving stale accounting state</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Future depositors receive fewer LP tokens than expected due to dilution from unaccounted bankrupt bucket state (economic loss via mis-accounting).</loss>
+      <date>unknown</date>
+      <severity>HIGH</severity>
+      <entry_function>moveQuoteToken()</entry_function>
+      <steps>
+        <step index="1">Start with a bucket where LP supply is non-zero (lpsRemaining != 0) and collateral is zero (bucketCollateral == 0).</step>
+        <step index="2">Call moveQuoteToken() to move out all remaining quote tokens from the bucket so unscaledRemaining becomes 0.</step>
+        <step index="3">Because moveQuoteToken() lacks the bankruptcy check, the bucket is not marked bankrupt (LP not zeroed, bankruptcyTime not set).</step>
+        <step index="4">A subsequent user deposits into the bucket and receives fewer LP tokens than expected because existing LP supply should have been cleared during bankruptcy but was not.</step>
+      </steps>
+      <code_snippet>if (removeParams.bucketCollateral == 0 &amp;&amp; unscaledRemaining == 0 &amp;&amp; lpsRemaining != 0) {
+	emit BucketBankruptcy(params_.index, lpsRemaining);
+	bucket.lps            = 0;
+	bucket.bankruptcyTime = block.timestamp;
+} else {
+	bucket.lps = lpsRemaining;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">After the quote-token movement, the bucket must satisfy bucketCollateral == 0, unscaledRemaining == 0, and lpsRemaining != 0 for bankruptcy marking to be required.</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">moveQuoteToken() must be able to remove all remaining quote tokens from the source bucket (i.e., transfer amount equals the bucket's remaining quote balance).</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">There must be a later depositor interacting with the bucket; the impact materializes as LP dilution/mispricing on deposit due to stale LP supply and missing bankruptcyTime update.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Two functions can fully deplete quote tokens from a bucket; they should have identical bankruptcy accounting effects on the source bucket.</step>
+      <step index="2">removeQuoteToken() explicitly checks the bankrupt condition (collateral=0, quote remaining=0, LP remaining&gt;0) and then emits an event, zeroes LP, and sets bankruptcyTime.</step>
+      <step index="3">moveQuoteToken() can reach the same depleted-bucket state but omits this validation/state update, leaving the bucket appearing non-bankrupt in accounting.</step>
+      <step index="4">Because the bucket's LP supply is not cleared when it should be, later deposits mint fewer LP than expected, effectively diluting the depositor and causing economic loss via incorrect state.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6295</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>Don't update state, Validation</tags>
+      <ingested_at>2026-02-18T18:44:49.703164+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_validation">
+    <pattern>Missing validation that a user-supplied identifier corresponds to the position's actual strategy/context, allowing security checks (e.g., risk limits) to be evaluated against an arbitrary, more permissive configuration.</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Allows bypass of per-strategy MaxLTV checks, enabling excessive leverage and potential bad debt/under-collateralized positions if prices move and liquidation cannot keep up.</loss>
+      <date>unknown</date>
+      <severity>HIGH</severity>
+      <entry_function>IchiVaultSpell.reducePosition(uint256 strategyId, address collToken, uint256 collAmount)</entry_function>
+      <steps>
+        <step index="1">Open a position using a strategy with a strict MaxLTV and borrow up to that strategy's limit.</step>
+        <step index="2">Call reducePosition to withdraw a large portion of underlying collateral, which would normally violate the strict strategy's MaxLTV.</step>
+        <step index="3">Provide a different, more permissive strategyId in the reducePosition call so _validateMaxLTV reads a higher maxLTV mapping entry and the check passes.</step>
+        <step index="4">End with a position whose real strategy collateralization is below its intended limit, increasing insolvency risk on adverse price movement.</step>
+      </steps>
+      <code_snippet>function reducePosition(
+    uint256 strategyId,
+    address collToken,
+    uint256 collAmount
+) external {
+    doWithdraw(collToken, collAmount);
+    doRefund(collToken);
+    _validateMaxLTV(strategyId);
+}
+
+function _validateMaxLTV(uint256 strategyId) internal view {
+    uint256 debtValue = bank.getDebtValue(bank.POSITION_ID());
+    (, address collToken, uint256 collAmount, , , , , ) = bank
+        .getCurrentPositionInfo();
+    uint256 collPrice = bank.oracle().getPrice(collToken);
+    uint256 collValue = (collPrice * collAmount) /
+        10**IERC20Metadata(collToken).decimals();
+
+    if (
+        debtValue &gt;
+        (collValue * maxLTV[strategyId][collToken]) / DENOMINATOR
+    ) revert EXCEED_MAX_LTV();
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED" inferred="true">Attacker must have an existing position with outstanding debt so that reducing collateral meaningfully increases LTV.</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">There exists at least one other strategyId whose configured maxLTV for the relevant collateral token is higher (more permissive) than the position's real strategy.</precondition>
+      <precondition type="access" level="REQUIRED">Caller can invoke reducePosition on their position without additional authorization checks that bind strategyId to the position's collateral/strategy.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">reducePosition accepts strategyId as a user-controlled input and forwards it directly into _validateMaxLTV.</step>
+      <step index="2">_validateMaxLTV consults maxLTV[strategyId][collToken] to determine the allowed debt-to-collateral limit, but does not verify that strategyId matches the strategy actually used by the position.</step>
+      <step index="3">Because the position's debtValue and collValue are computed from the current position, an attacker can change only the maxLTV parameter by choosing a different strategyId.</step>
+      <step index="4">Selecting a strategyId with a higher maxLTV makes the inequality pass even after withdrawing too much collateral, leaving the position over-leveraged relative to its true strategy and increasing the chance of under-collateralization and protocol bad debt.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6642</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Data Validation, Missing-Logic</tags>
+      <ingested_at>2026-02-18T18:45:03.774962+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_validation">
+    <pattern>Oracle price consumption missing validation of returned round freshness/completeness and answer sanity, allowing stale or invalid data to be treated as a current price</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Incorrect token pricing due to stale/invalid oracle round data can enable mispriced operations (e.g., over/under-valued collateral, bad accounting) leading to user/protocol losses depending on downstream usage of the price.</loss>
+      <date>2023-02</date>
+      <severity>MEDIUM</severity>
+      <entry_function>ChainlinkAdapterOracle.getPrice(address)</entry_function>
+      <steps>
+        <step index="1">A caller (or another protocol component) invokes getPrice(_token) to obtain a token/USD price for a sensitive operation.</step>
+        <step index="2">The oracle registry returns latestRoundData with an invalid condition (e.g., round not complete, answer &lt;= 0, or stale/inconsistent round metadata) but the consumer does not validate these properties.</step>
+        <step index="3">The function computes and returns a price derived from the unvalidated answer, and downstream logic uses it as a valid current price, enabling mispricing-related exploitation or incorrect state transitions.</step>
+      </steps>
+      <code_snippet>function getPrice(address _token) external view override returns (uint256) {
+        // remap token if possible
+        address token = remappedTokens[_token];
+        if (token == address(0)) token = _token;
+
+        uint256 maxDelayTime = maxDelayTimes[token];
+        if (maxDelayTime == 0) revert NO_MAX_DELAY(_token);
+
+        // try to get token-USD price
+        uint256 decimals = registry.decimals(token, USD);
+        (, int256 answer, , uint256 updatedAt, ) = registry.latestRoundData(
+            token,
+            USD
+        );
+        if (updatedAt &lt; block.timestamp - maxDelayTime)
+            revert PRICE_OUTDATED(_token);
+
+        return (answer.toUint256() * 1e18) / 10**decimals;
+    }</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">The oracle feed must return data that is stale or not fully updated (e.g., updatedAt too old, timestamp == 0, or inconsistent round metadata) at the time getPrice is called.</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Downstream protocol logic must rely on getPrice output for value-sensitive calculations (e.g., collateral valuation, borrowing limits, liquidations, accounting) without independent sanity checks.</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">The attacker must have an economic path to benefit from mispricing (e.g., open/close positions, borrow/repay, trigger liquidations) and the mispricing magnitude must be sufficient to overcome fees/slippage.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The function consumes oracle latestRoundData and directly uses the returned answer to compute a price.</step>
+      <step index="2">Only a maxDelayTime-based staleness check against updatedAt is present; additional validity checks recommended by oracle providers (completed round, positive answer, consistent round metadata) are missing.</step>
+      <step index="3">If the oracle returns a stale/incomplete/invalid round (or a non-positive answer), the adapter can return an incorrect price rather than reverting.</step>
+      <step index="4">Any downstream component that assumes this returned price is current and valid can be manipulated into executing value-sensitive actions at a wrong rate, causing loss or incorrect accounting.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6659</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Data Validation, Missing-Logic, Oracle, Stale Price</tags>
+      <ingested_at>2026-02-18T18:45:19.513149+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_validation">
+    <pattern>Missing validation of administrator initialization and fee-parameter authority allows deployer-controlled roles to bypass intended protocol fee constraints</pattern>
+    <exploit>
+      <protocol>Spearbit</protocol>
+      <loss>Protocol fee can be reduced to zero or redirected to attacker-controlled recipients, resulting in lost/avoided protocol revenue</loss>
+      <date>unknown</date>
+      <severity>MEDIUM</severity>
+      <entry_function>constructor (administrator parameter / admin assignment at deployment)</entry_function>
+      <steps>
+        <step index="1">Deploy the NFT contract directly (without the intended UI flow) and set the administrator to an attacker-controlled address during construction</step>
+        <step index="2">Create a drop configuration (e.g., public or token-gated) that enables subsequent fee updates by the administrator</step>
+        <step index="3">Call the fee update function as administrator to set the fee basis points to 0 or an otherwise non-standard value</step>
+        <step index="4">Call the allowed fee recipient update function to whitelist an attacker-controlled fee recipient address</step>
+        <step index="5">Run mints/sales using the manipulated fee settings so protocol fees are avoided or diverted</step>
+      </steps>
+      <code_snippet>// In ERC721SeaDrop.sol around deployment/initialization:
+// constructor(..., address administrator, ...) {
+//   admin = administrator; // no validation/allowlist
+// }
+// Later, admin can call:
+// updatePublicDropFee(feeBps)
+// updateTokenGatedDropFee(feeBps)
+// updateAllowedFeeRecipient(feeRecipient, allowed)</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Attacker is the contract deployer/owner or can influence constructor parameters to set an attacker-controlled administrator</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">A drop configuration (public or token-gated) exists and is updatable by the administrator for fee parameters</precondition>
+      <precondition type="economic" level="AMPLIFYING">Protocol fee enforcement relies on on-chain feeBps and allowed feeRecipients rather than being fully enforced off-chain by a trusted marketplace</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Administrator authority is established at deployment, and the finding indicates the deployer can set this role to themselves or another controlled address.</step>
+      <step index="2">There is no stated validation/allowlist on the administrator value during construction, so role assignment can be attacker-chosen.</step>
+      <step index="3">Once the attacker controls the administrator role, they can change fee-related parameters (feeBps and allowed fee recipients) via privileged update functions.</step>
+      <step index="4">By setting feeBps to zero or redirecting recipients to attacker-controlled addresses, the attacker can circumvent the intended protocol fee collection, causing lost protocol revenue.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6843</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Seadrop-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Admin, Validation</tags>
+      <ingested_at>2026-02-18T18:45:34.671505+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_validation">
+    <pattern>Missing validation parity with underlying protocol checks leading to bypass of safety limits via alternate execution path</pattern>
+    <exploit>
+      <protocol>Spearbit</protocol>
+      <loss>Potential for policy bypass (borrow caps / pause) and unsafe borrowing behavior; may cause downstream reverts or immediate liquidation risk rather than direct guaranteed fund loss</loss>
+      <date>unknown</date>
+      <severity>MEDIUM</severity>
+      <entry_function>compound/PositionsManager.sol (borrow flow around L336-L344)</entry_function>
+      <steps>
+        <step index="1">Wait until the underlying market has a restrictive condition active (e.g., borrow cap exceeded, borrow paused, or market deprecated).</step>
+        <step index="2">Initiate a borrow through the wrapper/overlay's P2P path that does not trigger the underlying protocol's borrow action and therefore does not execute the underlying validation checks.</step>
+        <step index="3">Receive funds via the overlay despite the underlying protocol being in a state that would normally revert or restrict the borrow.</step>
+        <step index="4">As a consequence, create positions that are inconsistent with the underlying protocol's intended safety policy, potentially leading to subsequent reverts in related flows or making the position immediately liquidatable.</step>
+      </steps>
+      <code_snippet>Context: compound/PositionsManager.sol#L336-L344 (borrow validation logic differs from underlying protocol; missing checks for borrow caps, paused borrows, and related sanity flags).</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Underlying market has an active restrictive flag/limit (e.g., borrow cap would be exceeded, borrowing is paused by guardian, or market is deprecated).</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Overlay/wrapper executes a P2P borrow path that can deliver funds without calling the underlying borrow action (so underlying checks are not enforced).</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">There is sufficient available liquidity/credit within the overlay's P2P matching/liquidity mechanism to fulfill the borrow without routing to the underlying pool.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Underlying protocols often enforce safety and policy constraints (caps, pauses) during the borrow action itself.</step>
+      <step index="2">If an overlay can satisfy a borrow via an alternate path that does not invoke the underlying borrow, those constraints may not be applied.</step>
+      <step index="3">This creates a validation gap where users can obtain borrowed assets despite underlying restrictions, producing policy bypass and inconsistent system state.</step>
+      <step index="4">The gap can surface as follow-on failures (reverts in delta/withdraw logic) or increased liquidation exposure (e.g., deprecated market behavior), making it a business-logic missing-validation issue.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6906</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/MorphoV1-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Business Logic, Validation</tags>
+      <ingested_at>2026-02-18T18:45:46.714328+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_validation">
+    <pattern>Missing bounds validation on a configurable loop-iteration/gas-guard parameter can cause premature loop termination (logic degradation) or excessive iteration leading to out-of-gas/revert, enabling denial-of-service and degraded matching behavior.</pattern>
+    <exploit>
+      <protocol>Spearbit</protocol>
+      <loss>Denial-of-service risk (transactions reverting) and degraded operational performance (entities appended to tail due to early loop exit).</loss>
+      <date>unknown</date>
+      <severity>MEDIUM</severity>
+      <entry_function>PositionsManagerForAaveLogic (indirectly via match/unmatch functions that call updateBorrowers/updateSuppliers -&gt; DoubleLinkedList.insertSorted)</entry_function>
+      <steps>
+        <step index="1">A configurable parameter controlling the maximum search depth/iterations for a sorted linked-list insertion is set to an unsafe value (too low or too high) without proper min/max validation.</step>
+        <step index="2">When matching/unmatching triggers updates, the system calls the sorted insertion routine that uses this parameter to bound its loop.</step>
+        <step index="3">If the value is too low, the loop exits early and frequently appends new entries to the tail, degrading ordering and increasing future matching/unmatching costs.</step>
+        <step index="4">If the value is too high, the insertion loop performs excessive iterations on long lists, causing transactions to run out of gas or revert, effectively DOSing match/unmatch operations.</step>
+      </steps>
+      <code_snippet>Context: PositionsManagerForAaveGettersSetters.sol#L40-L43; NDS default initialized to 20; used by MatchingEngineForAave.updateBorrowers/updateSuppliers -&gt; DoubleLinkedList.insertSorted loop bound (missing min/max validation can cause early exit or excessive gas/revert).</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED" inferred="true">The loop-bound parameter is mutable or settable and can be configured to an unsafe low/high value without enforced min/max bounds.</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">The linked list reaches sufficient length such that the bounded search either frequently hits the bound (low value) or requires many iterations (high value) to find the correct insertion point.</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">Match/unmatch/update operations are executed when network gas conditions and per-transaction gas limits make excessive iterations likely to exceed available gas, triggering reverts.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">A configurable parameter (NDS) is used as a loop bound for sorted insertion into a linked list, affecting both correctness/performance and gas usage.</step>
+      <step index="2">No validated safe minimum or maximum is enforced, so the parameter can be set to values that break intended behavior or exceed gas constraints.</step>
+      <step index="3">If the bound is too low, insertion terminates early and elements tend to be placed at the tail, degrading ordering and increasing subsequent processing costs.</step>
+      <step index="4">If the bound is too high and lists are long, insertion can iterate excessively, causing match/unmatch-related transactions to revert and enabling denial-of-service via configuration.</step>
+      <step index="5">Therefore, the core issue is missing validation of configuration bounds for a gas-sensitive loop, requiring tested min/max constraints.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6936</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Morpho-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Validation</tags>
+      <ingested_at>2026-02-18T18:45:58.821364+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_validation">
+    <pattern>Missing validation on computed mint amount allows zero-share minting under manipulated pre-state (donation/front-run), causing depositor funds to be taken while receiving 0 shares</pattern>
+    <exploit>
+      <protocol>Spearbit</protocol>
+      <loss>Depositor transfers underlyingAssetValue but receives 0 shares (effective loss of deposit amount to existing shareholders via share price inflation)</loss>
+      <date/>
+      <severity>MEDIUM</severity>
+      <entry_function>SharesManager._mintShares (reachable from UserDepositManagerV1._deposit)</entry_function>
+      <steps>
+        <step index="1">Attacker monitors the mempool for a pending deposit transaction that will call the share-minting logic.</step>
+        <step index="2">Before the victim deposit executes, attacker increases the contract's pre-deposit asset balance (e.g., via forced ETH transfer such as selfdestruct), inflating oldTotalAssetBalance.</step>
+        <step index="3">Victim deposit executes; sharesToMint is computed as (underlyingAssetValue * totalSupply) / oldTotalAssetBalance and rounds down to 0 due to the inflated denominator.</step>
+        <step index="4">Protocol still pulls underlyingAssetValue from the victim, but mints 0 shares, effectively diluting the victim into existing share value.</step>
+      </steps>
+      <code_snippet>sharesToMint = (underlyingAssetValue * totalSupply()) / oldTotalAssetBalance;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">Attacker must front-run the victim deposit transaction (mempool visibility and ordering control).</precondition>
+      <precondition type="state" level="REQUIRED">share minting uses oldTotalAssetBalance as denominator and performs integer division with truncation; if oldTotalAssetBalance &gt; underlyingAssetValue * totalSupply then sharesToMint becomes 0.</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker must be able to increase the contract's asset balance by at least totalSupplyBefore * (underlyingAssetValue - 1) + 1 wei (or attackerShares * (underlyingAssetValue - 1) + 1 in a price-setting scenario).</precondition>
+      <precondition type="access" level="AMPLIFYING">Attacker does not need to be whitelisted to force-send wei to the contract; whitelisting only restricts depositing, not balance manipulation.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Shares minted are computed from a ratio that depends on a pre-state asset balance (oldTotalAssetBalance) and uses integer division.</step>
+      <step index="2">An attacker can manipulate the pre-state denominator by force-sending value to the contract right before the victim deposit is processed.</step>
+      <step index="3">If the denominator is inflated enough, the computed shares round down to zero while the deposit transfer still occurs, creating a zero-share deposit outcome.</step>
+      <step index="4">Adding a validation such as require(sharesToMint &gt; 0) prevents silent value extraction and turns the scenario into a revert rather than a loss.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7029</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/LiquidCollective-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Front-Running, Share Inflation, Validation</tags>
+      <ingested_at>2026-02-18T18:46:13.160341+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_validation">
+    <pattern>Missing validation/allowlist on externally-invoked call targets and calldata within a swap/execution loop, enabling arbitrary contract calls and unintended approvals/state changes</pattern>
+    <exploit>
+      <protocol>Spearbit</protocol>
+      <loss>Potential theft of tokens held by the executor via malicious arbitrary calls (e.g., setting unlimited ERC20 allowances and then transferring tokens out); impact limited if no allowances/tokens are present</loss>
+      <date>unknown</date>
+      <severity>MEDIUM</severity>
+      <entry_function>Executor._executeSwaps(...)</entry_function>
+      <steps>
+        <step index="1">Attacker supplies swap data where call targets (callTo/approveTo) point to attacker-controlled or otherwise unsafe contracts</step>
+        <step index="2">During the loop, the executor performs low-level swap calls without checking an allowlist for callTo/approveTo/function selector</step>
+        <step index="3">Malicious call causes the executor to approve an unlimited allowance (or otherwise mutate state) for a token the executor holds</step>
+        <step index="4">Attacker uses the granted allowance (or other side effects) to transfer leftover tokens from the executor contract to themselves</step>
+      </steps>
+      <code_snippet>function _executeSwaps(... ) ... {
+    for (uint256 i = 0; i &lt; _swapData.length; i++) {
+        if (_swapData[i].callTo == address(erc20Proxy)) revert UnAuthorized();
+        LibSwap.SwapData calldata currentSwapData = _swapData[i];
+        LibSwap.swap(_lifiData.transactionId, currentSwapData);
+    }
+}
+
+// Contrast: allowlist checks in another module
+if (!(allowlist[approveTo] &amp;&amp; allowlist[callTo] &amp;&amp; sigAllowList[selector])) revert ContractCallNotAllowed();</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED" inferred="true">Executor contract must hold transferable ERC20 balances or other assets that can be affected by arbitrary external calls</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Attack requires the ability to induce/leave an ERC20 approval (e.g., unlimited allowance) from the executor to an attacker-controlled spender, or otherwise trigger an external call that moves assets</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Attacker can reach the swap execution path and provide or influence _swapData (directly or via an integrating developer/caller) such that callTo/approveTo/callData are attacker-chosen</precondition>
+      <precondition type="economic" level="AMPLIFYING">Risk is reduced if users do not grant allowances to the executor and the executor typically does not retain leftover tokens; otherwise theft value increases with retained balances</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The executor loop performs swap-related external calls based on user-supplied swap data but only blocks a single address, not a general allowlist.</step>
+      <step index="2">Without validating callTo/approveTo/function selector, an attacker can route execution to arbitrary contracts and craft calldata that changes approvals or transfers assets.</step>
+      <step index="3">A concrete abuse path is setting an unlimited ERC20 allowance from the executor and then draining any token balances the executor holds.</step>
+      <step index="4">A comparable implementation shows the intended mitigation: enforce allowlists for approveTo, callTo, and function signatures before executing each swap.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7056</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/LIFI-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Validation</tags>
+      <ingested_at>2026-02-18T18:46:27.539900+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_validation">
+    <pattern>Missing validation of array length invariants between coupled components leading to out-of-bounds access and denial of service</pattern>
+    <exploit>
+      <protocol>Spearbit</protocol>
+      <loss>Denial of service for normal withdrawals (reverts), forcing use of delayed emergency/finalization path to withdraw</loss>
+      <date>unknown</date>
+      <severity>MEDIUM</severity>
+      <entry_function>withdraw()</entry_function>
+      <steps>
+        <step index="1">Deploy a validator configured with a count/tokenCount smaller than the vault's managed assets length.</step>
+        <step index="2">Call the vault's withdraw() path that fetches validator.allowance() and iterates over vault tokens.</step>
+        <step index="3">During iteration, access allowances[i] where i &gt;= allowances.length, triggering an out-of-bounds revert.</step>
+        <step index="4">Withdrawals remain blocked until an alternative delayed finalize() mechanism is used.</step>
+      </steps>
+      <code_snippet>uint256[] memory allowances = validator.allowance();
+uint256[] memory weights = getNormalizedWeights();
+uint256[] memory newWeights = new uint256[](tokens.length);
+for (uint256 i = 0; i &lt; tokens.length; i++) {
+    if (amounts[i] &gt; holdings[i] || amounts[i] &gt; allowances[i]) {
+        revert Aera__AmountExceedAvailable(
+            address(tokens[i]),
+            amounts[i],
+            holdings[i].min(allowances[i])
+        );
+    }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">validator.allowance().length (or validator.count) is less than vault.getTokens().length at the time withdraw() executes</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">A trusted deployer/treasury can misconfigure deployment parameters such that validator and vault asset counts diverge</precondition>
+      <precondition type="timing" level="AMPLIFYING">If withdraw() is blocked, funds can only be recovered via a delayed finalize() pathway</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The withdraw() implementation assumes per-token arrays (amounts, holdings, allowances) share the same length as the vault token list.</step>
+      <step index="2">If the validator is deployed with a smaller count, validator.allowance() returns a shorter array than tokens.length.</step>
+      <step index="3">The for-loop indexes allowances[i] for all i &lt; tokens.length, which will revert with an out-of-bounds error once i reaches allowances.length.</step>
+      <step index="4">Because this revert happens before completing withdrawal checks, normal withdrawals become impossible, creating a DoS condition unless an alternate delayed finalize() flow is used.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7102</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Gauntlet-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Validation</tags>
+      <ingested_at>2026-02-18T18:46:42.168210+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_validation">
+    <pattern>Missing minimum-bound validation for a critical configuration parameter that enforces a security delay, allowing it to be set to zero or an unsafe low value and thereby disabling the intended protection mechanism.</pattern>
+    <exploit>
+      <protocol>Spearbit</protocol>
+      <loss>Fraud-protection delay can be effectively disabled by setting the delay to 0 (or too small), reducing the window for detection/challenge and undermining the security model; potential downstream unauthorized/undetected state changes depending on system design.</loss>
+      <date>unknown</date>
+      <severity>MEDIUM</severity>
+      <entry_function>setDelayBlocks(uint256)</entry_function>
+      <steps>
+        <step index="1">Owner (or compromised owner key) calls setDelayBlocks with _delayBlocks = 0 (or a very small value).</step>
+        <step index="2">Contract accepts the update because it only checks that the new value differs from the current one, not that it meets a minimum safe threshold.</step>
+        <step index="3">With the delay effectively removed/reduced, the fraud-protection mechanism's required waiting period collapses, shrinking/eliminating the time window intended for monitoring or intervention.</step>
+      </steps>
+      <code_snippet>function setDelayBlocks(uint256 _delayBlocks) public onlyOwner {
+    require(_delayBlocks != delayBlocks, &quot;!delayBlocks&quot;);
+    emit DelayBlocksUpdated(_delayBlocks, delayBlocks);
+    delayBlocks = _delayBlocks;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Caller must have privileged permission (e.g., owner-only access) to invoke the configuration update function.</precondition>
+      <precondition type="state" level="REQUIRED">The contract must lack a minimum-delay invariant/enforcement (no check that new delay &gt;= configured minimum) so that 0 or too-small values are accepted.</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">The system's security assumptions rely on delayBlocks providing sufficient time for fraud monitoring/challenge; reducing it below a safe threshold meaningfully degrades protection.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The delay parameter is security-critical because it underpins a time-based fraud protection window.</step>
+      <step index="2">The setter only enforces inequality with the current value and therefore permits 0 or arbitrarily small delays.</step>
+      <step index="3">An authorized party (or compromised authorized key) can change the delay, and the update takes effect immediately after the transaction.</step>
+      <step index="4">With insufficient delay, the intended protection mechanism is weakened or bypassed, creating a business-logic failure due to missing validation of a minimum bound.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7161</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/ConnextNxtp-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Min/Max Cap Validation, Validation</tags>
+      <ingested_at>2026-02-18T18:46:54.825794+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_validation">
+    <pattern>Missing validation for consistent native-asset representation across interacting components causes incompatible assumptions (e.g., one module requires a zero-address sentinel while another forbids it), leading to execution failure and potential stuck/failed flows.</pattern>
+    <exploit>
+      <protocol>Spearbit</protocol>
+      <loss>Denial of service for execute flows involving external callees and native tokens; transactions revert and intended execution cannot complete (may strand bridging intent until retried via alternate asset handling).</loss>
+      <date>unknown</date>
+      <severity>HIGH</severity>
+      <entry_function>BridgeFacet._handleExecuteTransaction()</entry_function>
+      <steps>
+        <step index="1">User initiates an execute-style transaction that must forward native token value to an external callee via the executor.</step>
+        <step index="2">The bridge component attempts to pre-fund the executor by calling a contract-level asset transfer helper with the native asset identifier.</step>
+        <step index="3">The asset transfer helper enforces a rule that the native asset identifier (zero address) is invalid and reverts.</step>
+        <step index="4">Because the pre-funding step reverts, the subsequent executor call is never reached (or the flow fails), breaking execute for native tokens with external callees.</step>
+      </steps>
+      <code_snippet>AssetLogic.transferAssetFromContract(_asset, address(s.executor), _amount); // _asset may not be 0
+...
+bool isNative = _args.assetId == address(0);
+...
+if (_assetId == address(0)) revert AssetLogic__transferAssetFromContract_notNative();</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">The execution path uses the native token representation expected by the executor (assetId == address(0)) rather than a wrapped-token address.</precondition>
+      <precondition type="state" level="REQUIRED">The bridge pre-funding step uses transfer-from-contract logic that rejects native assets (reverts when assetId == address(0)).</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">The executor entrypoint is restricted (only authorized caller can invoke execute), so failure is triggered through the authorized bridge call path rather than arbitrary external calls.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">One component identifies native assets using the zero address sentinel, while another component explicitly forbids the zero address in its transfer helper.</step>
+      <step index="2">The bridge flow pre-funds the executor using the transfer helper before calling the executor, so any mismatch in native-asset representation manifests prior to execution.</step>
+      <step index="3">When the assetId corresponds to native (address(0)), the transfer helper reverts, preventing the system from reaching the executor call and completing the execute flow.</step>
+      <step index="4">The root cause is missing validation/enforcement of a single canonical native-asset representation across modules, allowing incompatible assumptions and breaking business logic.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7224</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Connext-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Business Logic, Validation</tags>
+      <ingested_at>2026-02-18T18:47:06.953581+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_validation">
+    <pattern>Ambiguous identifier decoding due to missing validation of encoded enum/boolean field allows multiple IDs to map to the same underlying object, enabling approval/authorization confusion and unauthorized transfers</pattern>
+    <exploit>
+      <protocol>Spearbit</protocol>
+      <loss>Order-position NFT can be stolen via approval confusion: attacker retains an alternate tokenId approval that decodes to the same order key and can transfer the NFT from the victim</loss>
+      <date/>
+      <severity>HIGH</severity>
+      <entry_function>decodeId(uint256)</entry_function>
+      <steps>
+        <step index="1">Attacker creates an ASK limit order and receives an NFT with tokenId = encodeId(orderKey).</step>
+        <step index="2">Attacker crafts an alternate tokenId by flipping a high bit (e.g., tokenId + (1 &lt;&lt; 255)) that still decodes to the same OrderKey because isBid is derived from a uint8-&gt;bool comparison without validating the uint8 range.</step>
+        <step index="3">Attacker sets approvals for two different tokenIds: victim is approved for the canonical tokenId, while attacker-controlled account is approved for the ambiguous tokenId.</step>
+        <step index="4">Victim transfers the NFT using the canonical tokenId (e.g., via a marketplace flow).</step>
+        <step index="5">Attacker-controlled account calls transferFrom using the ambiguous tokenId and steals the NFT since approvals are stored by tokenId while ownership checks resolve via decoded OrderKey.</step>
+      </steps>
+      <code_snippet>function decodeId(uint256 id) public pure returns (CloberOrderBook.OrderKey memory) {
+    uint8 isBid;
+    uint16 priceIndex;
+    uint232 orderIndex;
+    assembly {
+        orderIndex := id
+        priceIndex := shr(232, id)
+        isBid := shr(248, id)
+    }
+    return CloberOrderBook.OrderKey({
+        isBid: isBid == 1,
+        priceIndex: priceIndex,
+        orderIndex: orderIndex
+    });
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Attacker must possess an order-position NFT corresponding to an ASK limit order so that crafted tokenIds can still pass semantic checks tied to the decoded OrderKey.</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must be able to call approve() for both the canonical tokenId and an ambiguous tokenId that decodes to the same OrderKey, creating separate approval entries keyed by tokenId.</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Transfer/authorization logic must rely on tokenId-keyed approvals while ownership or token existence is derived from decoded OrderKey, allowing the ambiguous tokenId approval to authorize moving the same underlying NFT.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The system encodes an order key into a uint256 tokenId and later decodes it to determine the underlying order identity.</step>
+      <step index="2">decodeId extracts an 8-bit field and converts it to a boolean using `isBid == 1` without validating that the extracted value is restricted to {0,1}.</step>
+      <step index="3">Any value other than 1 decodes to false, so multiple distinct tokenIds (differing in high bits affecting the extracted uint8) map to the same decoded OrderKey.</step>
+      <step index="4">Approvals are stored by tokenId; by approving different spenders for canonical vs ambiguous tokenIds, an attacker can preserve an approval path even after the NFT is transferred.</step>
+      <step index="5">A subsequent transferFrom using the ambiguous tokenId can succeed because it resolves to the same underlying order/NFT while using a different approval slot.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7255</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Clober-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Validation</tags>
+      <ingested_at>2026-02-18T18:47:22.324390+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_validation">
+    <pattern>Missing validation on redemption readiness allows withdrawals to be executed before required reserves are received, enabling value dilution via unsolicited asset transfers</pattern>
+    <exploit>
+      <protocol>Spearbit</protocol>
+      <loss>Early redeemers receive fewer assets than owed (diluted redemption), shifting value to remaining share holders; attacker cost is a small asset transfer used to trigger premature redemption pricing</loss>
+      <date>unknown</date>
+      <severity>HIGH</severity>
+      <entry_function>redeem/withdraw</entry_function>
+      <steps>
+        <step index="1">A user exits the main vault flow and receives proxy shares representing a pending withdrawal.</step>
+        <step index="2">An attacker transfers a small amount of the underlying asset to the proxy contract, making totalAssets() &gt; 0 without the expected reserve transfer occurring.</step>
+        <step index="3">The user is tricked into calling redeem/withdraw on the proxy while reserves are not yet received, so pricing uses an incorrectly low totalAssets/base.</step>
+        <step index="4">Later, the legitimate reserve transfer arrives, and the remaining proxy share holders receive an outsized portion because earlier shares were redeemed too cheaply.</step>
+      </steps>
+      <code_snippet>Anytime there is a withdrawal pending (i.e., someone holds WithdrawProxy shares), shares may be redeemed as long as totalAssets() &gt; 0 and s.finalAuctionEnd == 0. totalAssets() can also be increased to a non-zero value by anyone transferring WETH to the contract.</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Redemptions are permitted when totalAssets() &gt; 0 and finalAuctionEnd == 0, even if the expected reserve transfer has not yet been received</precondition>
+      <precondition type="economic" level="REQUIRED">An arbitrary third party can transfer the underlying asset to the proxy, causing totalAssets() to become non-zero without going through the intended reserve-transfer pathway</precondition>
+      <precondition type="timing" level="REQUIRED" inferred="true">A user must redeem before the legitimate reserve transfer arrives (i.e., during the pending-withdrawal window)</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Attacker does not need privileged roles; only needs ability to send the underlying token to the proxy and rely on the user calling redeem/withdraw</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The proxy’s redemption gate relies on an inferred signal (totalAssets() &gt; 0) rather than an explicit 'reserves received / withdrawals open' flag.</step>
+      <step index="2">totalAssets() can be manipulated upward by unsolicited token transfers, satisfying the gate without the protocol-delivered reserve being present.</step>
+      <step index="3">If redeem/withdraw is executed in this premature state, share-to-asset conversion is computed against an incomplete asset base, underpaying the redeemer.</step>
+      <step index="4">When the expected reserves later arrive, remaining shares represent a larger claim than they should, transferring value from early redeemers to later redeemers/holders.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7308</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Astaria-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Business Logic, EIP-4626, ERC4626, Validation</tags>
+      <ingested_at>2026-02-18T18:47:38.144435+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

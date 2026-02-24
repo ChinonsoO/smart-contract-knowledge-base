@@ -1,0 +1,57 @@
+{
+  "entry_id": "business_logic/state_update_ordering#6302",
+  "category": "business_logic",
+  "subcategory": "state_update_ordering",
+  "vulnerability_pattern": "State-dependent limit checked only at creation time, allowing stale parameters to bypass updated constraints at execution (missing revalidation on execute)",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Extraordinary proposals can be executed with a tokensRequested amount that exceeds the then-current treasury-slice limit, resulting in over-allocation of tokens versus intended cap.",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "ExtraordinaryFunding.proposeExtraordinary",
+    "steps": [
+      "Submit extraordinary proposal A requesting the maximum allowed tokens under the current treasury-slice limit; the limit check passes at propose time and tokensRequested is stored.",
+      "Before proposal B is submitted or executed, get proposal A funded/executed so the system state changes (funded extraordinary proposal count increases), reducing the effective limit for future proposals.",
+      "Submit extraordinary proposal B around the same initial period (or have B already submitted while funded count was unchanged) with the same tokensRequested value that was valid under the earlier limit; B passes voting.",
+      "Execute proposal B later without re-checking tokensRequested against the now-lower limit, causing B to receive a stale, potentially excessive token amount."
+    ],
+    "code_snippet": "if (totalTokensRequested > getSliceOfTreasury(Maths.WAD - _getMinimumThresholdPercentage())) revert ExtraordinaryFundingProposalInvalid();\n...\nnewProposal.tokensRequested = totalTokensRequested;"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The protocol's limit for extraordinary funding decreases as the number of funded extraordinary proposals increases, but execution does not revalidate stored tokensRequested against the current limit.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Multiple extraordinary proposals must be proposed before the funded-proposal count changes (or at least before a later execution changes the threshold), and then executed after at least one other extraordinary proposal has been funded/executed in the interim.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "The treasury must hold enough tokens to satisfy executing the stale higher tokensRequested amounts, enabling over-allocation relative to the intended cap.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "At proposal creation, the contract enforces a state-derived maximum (treasury slice based on a threshold percentage).",
+    "The requested amount is persisted as tokensRequested and later used for execution payouts.",
+    "Because the threshold/limit is state-dependent and can decrease after other proposals are funded/executed, the originally validated tokensRequested can become invalid under the updated state.",
+    "Execution does not re-check tokensRequested against the current limit, so a proposal can receive more tokens than would be permitted if validated at execution time."
+  ],
+  "metadata": {
+    "solodit_id": "6302",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 4,
+    "tags": [
+      "Don't update state"
+    ],
+    "ingested_at": "2026-02-18T18:50:19.323037+00:00",
+    "title": "M-5: Extraordinary proposals can receive more tokens than eligible",
+    "impact": "MEDIUM"
+  }
+}

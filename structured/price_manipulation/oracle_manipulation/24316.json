@@ -1,0 +1,61 @@
+{
+  "entry_id": "price_manipulation/oracle_manipulation#24316",
+  "category": "price_manipulation",
+  "subcategory": "oracle_manipulation",
+  "vulnerability_pattern": "Incorrect stable liquidity pool token pricing via minimum underlying asset price multiplied by pool rate",
+  "exploit_instance": {
+    "protocol": "Blueberry Update #3",
+    "loss": "Protocol insolvency (bad debt)",
+    "date": "2023-07",
+    "severity": "HIGH",
+    "entry_function": "getPrice",
+    "steps": [
+      "Attacker identifies a stable pool containing underlying assets with divergent market prices (e.g., liquid staking derivatives with different values)",
+      "Attacker mints or acquires Stable BPT LP tokens from the identified pool",
+      "Attacker deposits the LP tokens as collateral into the lending protocol",
+      "Oracle overvalues the collateral by calculating min(underlying_prices) * pool.getRate(), yielding a price significantly higher than actual LP value",
+      "Attacker borrows assets against the overvalued collateral, extracting value exceeding the true collateral worth",
+      "Protocol incurs bad debt and potential insolvency when the collateral is liquidated at its actual lower market value"
+    ],
+    "code_snippet": "uint256 minPrice = base.getPrice(tokens[0]);\nfor(uint256 i = 1; i != length; ++i) {\n    uint256 price = base.getPrice(tokens[i]);\n    minPrice = (price < minPrice) ? price : minPrice;\n}\nreturn minPrice.mulWadDown(pool.getRate());"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Underlying assets in the stable pool must have divergent market prices (not perfectly pegged to each other)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Protocol must allow borrowing against the LP token collateral using the oracle price",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must be able to acquire and deposit the Stable BPT tokens into the protocol",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The oracle calculates the Stable BPT price by taking the minimum price of underlying tokens and multiplying by the pool rate, similar to Curve stable LP pricing",
+    "This methodology is incorrect for Balancer stable pools because it assumes the LP value tracks the cheapest underlying asset times the rate, ignoring actual pool composition and weights",
+    "When underlying assets have divergent prices (e.g., wstETH vs aETHc), the formula significantly overvalues the LP token compared to its actual redeemable value",
+    "Overvaluation allows borrowers to obtain loans with a collateral value exceeding the actual market value of the deposited LP tokens",
+    "When positions are liquidated or the pricing error is realized, the protocol holds insufficient collateral to cover the borrowed debt, resulting in insolvency"
+  ],
+  "metadata": {
+    "solodit_id": "24316",
+    "source_link": "https://github.com/sherlock-audit/2023-07-blueberry-judging/issues/97",
+    "quality_score": 5,
+    "tags": [
+      "Oracle",
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-19T01:44:19.502077+00:00",
+    "title": "H-1: Stable BPT valuation is incorrect and can be exploited to cause protocol insolvency",
+    "impact": "HIGH"
+  }
+}

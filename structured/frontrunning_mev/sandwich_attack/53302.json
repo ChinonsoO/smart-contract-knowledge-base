@@ -1,0 +1,59 @@
+{
+  "entry_id": "frontrunning_mev/sandwich_attack#53302",
+  "category": "frontrunning_mev",
+  "subcategory": "sandwich_attack",
+  "vulnerability_pattern": "dynamic_slippage_calculation_from_manipulated_reserves",
+  "exploit_instance": {
+    "protocol": "Gacha_2025-01-27",
+    "loss": "Potential value extraction through forced slippage",
+    "date": "2025-01-27",
+    "severity": "HIGH",
+    "entry_function": "_swap()",
+    "steps": [
+      "Attacker monitors mempool for pending transactions with significant swap amounts targeting the vulnerable function",
+      "Attacker front-runs with a large buy order to inflate the token price within the DEX liquidity pool",
+      "Victim transaction executes using dynamically calculated minTokens based on the manipulated reserve state",
+      "Victim receives fewer output tokens than the fair pre-manipulation rate, losing value within the slippage tolerance",
+      "Attacker back-runs with a sell order at the inflated price, capturing the spread as profit"
+    ],
+    "code_snippet": "    function _swap(\n        address token,\n        uint256 cost\n    ) private returns (uint256 actualTokens) {\n        Storage storage $ = _getOwnStorage();\n        IUniswapV2Router01 uni = IUniswapV2Router01($.uniswapRouter);\n        IUniswapV2Factory factory = IUniswapV2Factory($.uniswapFactory);\n\n        address pair = factory.getPair($.paymentToken, token);\n        (uint256 wethReserve, uint256 tokenReserve, ) = IUniswapV2Pair(pair)\n            .getReserves();\n        if (wethReserve == 0 || tokenReserve == 0) revert InvalidPair();\n\n        uint256 maxTokens = uni.getAmountOut(cost, wethReserve, tokenReserve);\n        uint256 minTokens = Math.mulDiv(maxTokens, 95, 100); // 5% slippage\n\n        address[] memory path = new address[](2);\n        path[0] = $.paymentToken;\n        path[1] = token;\n\n        IERC20($.paymentToken).approve($.uniswapRouter, cost);\n        uint256[] memory amounts = uni.swapExactTokensForTokens(\n            cost,\n            minTokens,\n            path,\n            address(this),\n            block.timestamp + 1\n        );\n        actualTokens = amounts[amounts.length - 1];\n    }"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "DEX liquidity pool must exist with non-zero reserves for both tokens to enable price calculation",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attacker must be able to observe pending transactions in the mempool before execution",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Slippage tolerance percentage must exceed attacker's gas costs plus minimum profit margin",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The function calculates minimum acceptable output tokens (minTokens) dynamically using getAmountOut based on the current state of DEX reserves",
+    "On-chain reserve states are mutable and can be manipulated by attackers through front-running transactions that alter pool ratios",
+    "An attacker can artificially inflate the expected output by pumping the token price before the victim's swap executes, causing getAmountOut to compute a higher baseline",
+    "The victim's transaction accepts up to 5% slippage, providing a profit window within which the attacker can extract value by sandwiching the trade",
+    "The attacker reverses their position immediately after the victim's execution, realizing risk-free profit from the temporary price distortion"
+  ],
+  "metadata": {
+    "solodit_id": "53302",
+    "source_link": "https://github.com/pashov/audits/blob/master/team/md/Gacha-security-review_2025-01-27.md",
+    "quality_score": 5,
+    "tags": [
+      "Sandwich Attack"
+    ],
+    "ingested_at": "2026-02-19T00:12:48.815485+00:00",
+    "title": "[H-01] `_swap()` is vulnerable to sandwich attacks",
+    "impact": "HIGH"
+  }
+}

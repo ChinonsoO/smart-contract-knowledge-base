@@ -1,0 +1,58 @@
+{
+  "entry_id": "business_logic/incorrect_state_transition#7058",
+  "category": "business_logic",
+  "subcategory": "incorrect_state_transition",
+  "vulnerability_pattern": "Incorrect state transition when computing starting balances for native-asset flows, causing leftover/refund logic to treat pre-existing contract funds as part of the current operation",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Contract-held native tokens present before the call can be wrongly refunded/paid out to the caller (or conversely, legitimate refunds can be suppressed) due to starting-balance misaccounting; in the example, 0.1 ETH of prior balance is included in the returned amount, overpaying by 0.1 ETH",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "_fetchBalances (SwapperV2) / comparable swap+execute entrypoints using startingBalance for leftovers",
+    "steps": [
+      "Ensure the contract already holds a non-zero native token balance (e.g., 0.1 ETH) from prior activity or accidental transfers",
+      "Invoke a swap/execution path with msg.value (e.g., 1 ETH) where only part of msg.value is actually swapped (e.g., 0.5 ETH)",
+      "Because startingBalance is computed without subtracting msg.value (or inconsistently across variants), the end-balance delta is compared against an inflated baseline",
+      "Leftover/refund logic transfers out funds that include the pre-existing native balance, effectively leaking prior contract funds to the current caller"
+    ],
+    "code_snippet": "for (uint256 i = 0; i < length; i++) {\n    balances[i] = LibAsset.getOwnBalance(_swapData[i].receivingAssetId);\n}\n// vs variants that correct native starting balance:\n// startingBalance = LibAsset.getOwnBalance(transferredAssetId) - msg.value;"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The contract must have a pre-existing balance of the native asset (or other assets in comparable functions) before the current call, so that misaccounting can include it in the current operation's leftovers/refunds",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "The executed path must compute leftovers/refunds based on (endBalance - startingBalance) and transfer that amount to the caller/receiver; inconsistent startingBalance handling must exist for the asset type being processed",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "STATE",
+      "condition": "The call must include msg.value for a native-asset operation where only a portion is consumed by swaps/bridges, leaving an observable leftover amount",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The vulnerability arises from an inconsistent state transition: the 'starting balance' baseline used to compute leftovers is not normalized to exclude msg.value in some implementations.",
+    "When startingBalance includes pre-existing contract funds, the subsequent endBalance comparison treats unrelated prior funds as attributable to the current operation.",
+    "If the leftover/refund code returns endBalance - startingBalance (or equivalent), an inflated/incorrect baseline can cause either over-refunds (leaking prior funds) or under-refunds (suppressing legitimate refunds), depending on the variant.",
+    "The exploitability is gated by the presence of pre-existing balances in the contract, which is not expected but can occur via accidental transfers or prior operations; the example demonstrates leakage of 0.1 ETH.",
+    "Comparable entrypoints show similar patterns (sometimes correcting for msg.value, sometimes not), indicating a systemic balance-accounting inconsistency across state transitions."
+  ],
+  "metadata": {
+    "solodit_id": "7058",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/LIFI-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T18:33:27.393762+00:00",
+    "title": "Processing of initial balances",
+    "impact": "MEDIUM"
+  }
+}

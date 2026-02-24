@@ -1,0 +1,58 @@
+{
+  "entry_id": "liquidation/bad_debt#32093",
+  "category": "liquidation",
+  "subcategory": "bad_debt",
+  "vulnerability_pattern": "Inconsistent risk parameter application between liquidation and withdrawal validation",
+  "exploit_instance": {
+    "protocol": "Wise Lending",
+    "loss": "Protocol insolvency risk / bad debt accumulation",
+    "date": "2024-02",
+    "severity": "MEDIUM",
+    "entry_function": "checksWithdraw",
+    "steps": [
+      "Position enters liquidation mode where risk-adjusted collateral value is insufficient to cover debt",
+      "User initiates withdrawal of uncollateralized deposit assets from the underwater position",
+      "Health check incorrectly applies full collateral valuation (without risk haircut) instead of risk-adjusted valuation",
+      "Withdrawal succeeds despite liquidation status, removing assets that could have mitigated bad debt"
+    ],
+    "code_snippet": "if (_isUncollateralized(_nftId, _poolToken) == true) {\n    return true;\n}\n\nuint256 overallCollateral = _powerFarm == true\n    ? overallETHCollateralsBare(_nftId)  // No collateral factor\n    : overallETHCollateralsWeighted(_nftId);  // With collateral factor\n\nreturn overallCollateral\n    * BORROW_PERCENTAGE_CAP\n    / PRECISION_FACTOR_E18\n    < borrowAmount;"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Position must be in liquidation mode (risk-adjusted collateral < borrow amount)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "User holds uncollateralized deposits that bypass standard collateral checks",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Full collateral valuation must exceed withdrawal threshold while risk-adjusted valuation fails liquidation threshold",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Liquidation logic correctly applies risk haircuts (collateral factors) to determine if collateral sufficiently covers debt",
+    "Withdrawal logic for uncollateralized deposits bypasses risk-adjusted valuation and uses full nominal collateral value",
+    "Nominal valuation always exceeds risk-adjusted valuation, creating a state mismatch where liquidatable positions can still pass withdrawal health checks",
+    "This enables extraction of liquidity from underwater positions, preventing self-liquidation and forcing protocol to absorb bad debt"
+  ],
+  "metadata": {
+    "solodit_id": "32093",
+    "source_link": "https://code4rena.com/reports/2024-02-wise-lending",
+    "quality_score": 5,
+    "tags": [
+      "Bypass limit",
+      "Liquidation"
+    ],
+    "ingested_at": "2026-02-19T01:05:42.896688+00:00",
+    "title": "[M-04] Withdrawing uncollateralized deposits is possible even though the position is in liquidation mode",
+    "impact": "MEDIUM"
+  }
+}

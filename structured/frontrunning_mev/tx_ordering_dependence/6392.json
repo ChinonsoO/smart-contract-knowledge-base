@@ -1,0 +1,64 @@
+{
+  "entry_id": "frontrunning_mev/tx_ordering_dependence#6392",
+  "category": "frontrunning_mev",
+  "subcategory": "tx_ordering_dependence",
+  "vulnerability_pattern": "Exchange Rate Front-running in Interest-Bearing Token Contracts",
+  "exploit_instance": {
+    "protocol": "Union Finance",
+    "loss": "Profit extraction from interest payments without duration exposure",
+    "date": "2023-02",
+    "severity": "MEDIUM",
+    "entry_function": "mint",
+    "steps": [
+      "Monitor mempool for pending borrower repayment transactions",
+      "Front-run repayment by minting interest-bearing tokens to acquire shares at lower exchange rate",
+      "Allow repayment to execute, which increases totalRedeemable and inflates the exchange rate",
+      "Back-run by redeeming tokens immediately at the higher exchange rate to capture risk-free profit"
+    ],
+    "code_snippet": "function exchangeRateStored() public view returns (uint256) {\n    uint256 totalSupply_ = totalSupply();\n    return totalSupply_ == 0 ? initialExchangeRateMantissa : (totalRedeemable * WAD) / totalSupply_;\n}\n\n// In _repayBorrowFresh:\ntotalRedeemable += toRedeemableAmount;"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "totalRedeemable increases upon repayment execution",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "reserveFactor < 100% allowing yield accrual to token minters",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "attacker can observe and frontrun pending repayment transactions in mempool",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "mint and redeem functions are permissionless and allow instant entry/exit",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Exchange rate calculation divides totalRedeemable by totalSupply, making it sensitive to changes in redeemable assets",
+    "Repayment operations increase totalRedeemable by distributing borrower interest to the pool",
+    "This creates a predictable discrete jump in exchange rate at the moment of repayment",
+    "Attacker can sandwich the repayment transaction to mint at the pre-jump rate and redeem at the post-jump rate",
+    "The extracted value represents a portion of the borrower's interest payment captured without providing capital during the loan duration"
+  ],
+  "metadata": {
+    "solodit_id": "6392",
+    "source_link": "https://github.com/sherlock-audit/2023-02-union-judging/issues/8",
+    "quality_score": 5,
+    "tags": [
+      "Front-Running"
+    ],
+    "ingested_at": "2026-02-19T00:37:29.618269+00:00",
+    "title": "M-5: The `exchangeRateStored()` function allows front-running on repayments",
+    "impact": "MEDIUM"
+  }
+}

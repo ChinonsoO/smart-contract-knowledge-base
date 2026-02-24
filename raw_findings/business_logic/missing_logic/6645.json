@@ -1,0 +1,174 @@
+{
+  "assignment": {
+    "category": "business_logic",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "business_logic.missing_logic"
+    ],
+    "subcategory": "missing_logic"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/109 \n\n## Found by \nberndartmueller, carrot, minhtrng, 0Kage, Jeiwan, chaduke, koxuan, Ruhum, cergyk, rbserver, stent, saian, XKET, GimelSec\n\n## Summary\nSoft vault shares are issued against interest bearing tokens issued by `Compound` protocol in exchange for underlying deposits. However, `withdrawLend` function caps the withdrawable amount to initial underlying deposited by user (`pos.underlyingAmount`). Capping underlying amount to initial underlying deposited would mean that a user can burn all his vault shares in `withdrawLend` function and only receive original underlying deposited.\n\nInterest accrued component received from Soft vault (that rightfully belongs to the user) is no longer retrievable because the underlying vault shares are already burnt. Loss to the users is permanent as such interest amount sits permanently locked in Blueberry bank.\n\n## Vulnerability Detail\n\n[`withdrawLend` function in `BlueBerryBank`](https://github.com/sherlock-audit/2023-02-blueberry/blob/main/contracts/BlueBerryBank.sol#L669) allows users to withdraw underlying amount from `Hard` or `Soft` vaults. `Soft` vault shares are backed by interest bearing `cTokens` issued by Compound Protocol\n\nUser can request underlying by specifying `shareAmount`. When user tries to send the maximum `shareAmount` to withdraw all the lent amount, notice that the amount withdrawable is limited to the `pos.underlyingAmount` (original deposit made by the user).\n\nWhile this is the case, notice also that the full `shareAmount` is deducted from `underlyingVaultShare`. User cannot recover remaining funds because in the next call, user doesn't have any vault shares against his address. Interest accrued component on the underlying that was returned by `SoftVault` to `BlueberryBank` never makes it back to the original lender.\n\n```solidity\n    wAmount = wAmount > pos.underlyingAmount\n            ? pos.underlyingAmount\n            : wAmount;\n\n        pos.underlyingVaultShare -= shareAmount;\n        pos.underlyingAmount -= wAmount;\n        bank.totalLend -= wAmount;\n```\n\n## Impact\nEvery time, user withdraws underlying from a Soft vault, interest component gets trapped in BlueBerry contract. Here is a scenario.\n\n- Alice deposits 1000 USDC into `SoftVault` using the `lend` function of BlueberryBank at T=0\n- USDC soft vault mints 1000 shares to Blueberry bank\n- USDC soft vault deposits 1000 USDC into Compound & receives 1000 cUSDC\n- Alice at T=60 days requests withdrawal against 1000 Soft vault shares\n- Soft Vault burns 1000 soft vault shares and requests withdrawal from Compound against 1000 cTokens\n- Soft vault receives 1050 USDC (50 USDC interest) and sends this to BlueberryBank\n- Blueberry Bank caps the withdrawal amount to 1000 (original deposit)\n- Blueberry Bank deducts 0.5% withdrawal fees and deposits 995 USDC back to user\n\nIn the whole process, Alice has lost access to 50 USDC.\n\n## Code Snippet\nhttps://github.com/sherlock-audit/2023-02-blueberry/blob/main/contracts/BlueBerryBank.sol#L693\n\n## Tool used\nManual Review\n\n## Recommendation\nIntroduced a new variable to adjust positions & removed cap on withdraw amount.\n\nHighlighted changes I recommend to withdrawLend with //******//.\n\n```solidity\nfunction withdrawLend(address token, uint256 shareAmount)\n        external\n        override\n        inExec\n        poke(token)\n    {\n        Position storage pos = positions[POSITION_ID];\n        Bank storage bank = banks[token];\n        if (token != pos.underlyingToken) revert INVALID_UTOKEN(token);\n        \n        //*********-audit cap shareAmount to maximum value, pos.underlyingVaultShare*******\n        if (shareAmount > pos.underlyingVaultShare) {\n            shareAmount = pos.underlyingVaultShare;\n        }\n\n        // if (shareAmount == type(uint256).max) {\n        //     shareAmount = pos.underlyingVaultShare;\n        // }        \n\n        uint256 wAmount;\n        uint256 amountToOffset; //*********- audit added this to adjust position********\n        if (address(ISoftVault(bank.softVault).uToken()) == token) {\n            ISoftVault(bank.softVault).approve(\n                bank.softVault,\n                type(uint256).max\n            );\n            wAmount = ISoftVault(bank.softVault).withdraw(shareAmount);\n        } else {\n            wAmount = IHardVault(bank.hardVault).withdraw(token, shareAmount);\n        }\n\n        //*********- audit calculate amountToOffset********\n        //*********-audit not capping wAmount anymore*******\n        amountToOffset = wAmount > pos.underlyingAmount\n            ? pos.underlyingAmount\n            : wAmount;\n\n        pos.underlyingVaultShare -= shareAmount;\n     //*********-audit subtract amountToOffset instead of wAmount*******\n        pos.underlyingAmount -= amountToOffset;\n        bank.totalLend -= amountToOffset;\n\n        wAmount = doCutWithdrawFee(token, wAmount);\n\n        IERC20Upgradeable(token).safeTransfer(msg.sender, wAmount);\n    }\n```",
+    "contest_id": "41",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/41",
+    "contest_prize_txt": "50000 USDC",
+    "finders_count": 14,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 5,
+    "github_link": "https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/109",
+    "id": "6645",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "cergyk"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "stent"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "rbserver"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "XKET"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Jeiwan"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "koxuan"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Ruhum"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "berndartmueller"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "GimelSec"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "saian"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "chaduke"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "minhtrng"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "carrot"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0Kage"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Withdraw Pattern"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Missing-Logic"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Fund Lock"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Coding-Bug"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "32",
+    "protocol_name": "Blueberry",
+    "protocols_protocol": {
+      "name": "Blueberry",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Leveraged Farming"
+          },
+          "score": 1
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "h-8-interest-component-of-underlying-amount-is-not-withdrawable-using-the-withdrawlend-function-such-amount-is-permanently-locked-in-the-blueberrybank-contract-sherlock-blueberry-blueberry-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Blueberry",
+    "summary": "\nThis bug report is about an issue with the `withdrawLend` function in the BlueBerryBank contract. This function is used to withdraw underlying amount from Hard or Soft vaults, and is backed by interest bearing tokens issued by Compound Protocol. The issue is that when a user tries to withdraw the maximum amount to withdraw all the lent amount, the amount withdrawable is limited to the initial underlying deposited by the user (`pos.underlyingAmount`). This means that interest accrued component received from Soft vault (that rightfully belongs to the user) is no longer retrievable because the underlying vault shares are already burnt, resulting in a permanent loss to the users.\n\nThe bug was found by berndartmueller, carrot, minhtrng, 0Kage, Jeiwan, chaduke, koxuan, Ruhum, cergyk, rbserver, stent, saian, XKET, and GimelSec. Manual review was used as the tool for finding the bug.\n\nTo illustrate the impact of the bug, an example of Alice is given. Alice deposits 1000 USDC into SoftVault using the `lend` function of BlueberryBank at T=0. USDC soft vault mints 1000 shares to Blueberry bank, and USDC soft vault deposits 1000 USDC into Compound & receives 1000 cUSDC. At T=60 days, Alice requests withdrawal against 1000 Soft vault shares. Soft Vault burns 1000 soft vault shares and requests withdrawal from Compound against 1000 cTokens. Soft vault receives 1050 USDC (50 USDC interest) and sends this to BlueberryBank. Blueberry Bank caps the withdrawal amount to 1000 (original deposit) and deducts 0.5% withdrawal fees and deposits 995 USDC back to user. In the whole process, Alice has lost access to 50 USDC.\n\nThe recommendation given to fix the bug is to introduce a new variable to adjust positions and remove the cap on the withdraw amount. A code snippet with the highlighted changes is provided.",
+    "title": "H-8: Interest component of underlying amount is not withdrawable using the `withdrawLend` function. Such amount is permanently locked in the BlueBerryBank contract"
+  }
+}

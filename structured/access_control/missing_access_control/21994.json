@@ -1,0 +1,65 @@
+{
+  "entry_id": "access_control/missing_access_control#21994",
+  "category": "access_control",
+  "subcategory": "missing_access_control",
+  "vulnerability_pattern": "Missing access control on parameter updates that govern reward/emission distribution, allowing an untrusted party to arbitrarily increase payout rate and drain pooled reward balances.",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Up to ~99% of any reward token balance held by a targeted staking/reward distribution contract (dust may remain due to rounding).",
+    "date": "unknown",
+    "severity": "HIGH",
+    "entry_function": "changeStakingRewardsSpeeds (ultimately calls changeRewardSpeed on the staking contract)",
+    "steps": [
+      "Identify an existing staking/reward distribution contract holding a large balance of some reward token.",
+      "Deploy a new vault/position that is allowed to attach to the identified staking contract, making the attacker the recognized creator/controller for that vault context.",
+      "Call the reward-speed update function to set the targeted reward token emission rate to an extremely large value (no effective upper bound).",
+      "Wait a short period for rewards to accrue under the inflated emission rate, then claim rewards to transfer out nearly all reward tokens from the staking contract to the attacker."
+    ],
+    "code_snippet": "address attackerVault = controller.deployVault(..., staking, ..., VaultMetadata({ ... creator: alice, ... }), 0);\n...\nIERC20[] memory rewardTokens = new IERC20[](1);\nrewardTokens[0] = iRewardToken;\nuint160[] memory rewardsSpeeds = new uint160[](1);\nrewardsSpeeds[0] = 990_099_990 ether;\ncontroller.changeStakingRewardsSpeeds(targets, rewardTokens, rewardsSpeeds);\n...\nvm.warp(block.timestamp + 12);\nMultiRewardStaking(staking).claimRewards(alice, rewardTokens);"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Attacker can create a new vault/instance that links to an existing staking contract and is treated as authorized to request reward-speed changes for that staking contract.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Target staking/reward distribution contract must already hold a non-trivial balance of the reward token to be drained.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Reward-speed update accepts an excessively large emission value (i.e., no effective cap/validation), making it feasible to accrue most of the contract's reward balance quickly.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attacker must wait at least one block/short time interval after increasing emission so claimable rewards accrue before calling the claim function.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The system permits linking a newly created vault to an arbitrary pre-existing staking/reward contract, enabling a new untrusted party to become a recognized 'creator' for that vault context.",
+    "Authorization for changing reward parameters is tied to being the creator of a vault associated with the staking contract, rather than to an admin role for the staking contract itself.",
+    "The reward-speed setter lacks bounds/limits on the per-second emission value, so an attacker can set an absurdly high rate for any reward token configured in the staking contract.",
+    "With an inflated emission rate (and a short wait), the attacker can claim disproportionately large rewards, effectively transferring out almost the entire reward token balance from the staking contract."
+  ],
+  "metadata": {
+    "solodit_id": "21994",
+    "source_link": "https://code4rena.com/reports/2023-01-popcorn",
+    "quality_score": 5,
+    "tags": [
+      "Access Control",
+      "Business Logic",
+      "Deposit/Reward tokens"
+    ],
+    "ingested_at": "2026-02-18T17:45:06.094392+00:00",
+    "title": "[H-09] Attacker can steal 99% of total balance from any reward token in any Staking contract",
+    "impact": "HIGH"
+  }
+}

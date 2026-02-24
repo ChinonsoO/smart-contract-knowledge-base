@@ -1,0 +1,133 @@
+{
+  "assignment": {
+    "category": "frontrunning_mev",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "frontrunning_mev.tx_ordering_dependence"
+    ],
+    "subcategory": "tx_ordering_dependence"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2022-11-isomorph-judging/issues/47 \n\n## Found by \nclems4ever, bin2chen, ak1, neumo, CodingNameKiki, HollaDieWaldfee, rotcivegaf, Jeiwan, 0x52, HonorLt\n\n## Summary\n\n`Depositor#withdrawFromGauge` is a public function that can be called by anyone which transfers token to `msg.sender`. `withdrawFromGauge` burns the NFT to be withdrawn, which means that `Depositor` must either be approved or be in possession of the NFT. Since it doesn't transfer the NFT to the contract before burning the user must either send the NFT to the `Depositor` or `approve` the `Depositor` in a separate transaction. After the NFT is either transferred or approved, a malicious user could withdraw the NFT for themselves.\n\n## Vulnerability Detail\n\n    function withdrawFromGauge(uint256 _NFTId, address[] memory _tokens)  public  {\n        uint256 amount = depositReceipt.pooledTokens(_NFTId);\n        depositReceipt.burn(_NFTId);\n        gauge.getReward(address(this), _tokens);\n        gauge.withdraw(amount);\n        //AMMToken adheres to ERC20 spec meaning it reverts on failure, no need to check return\n        //slither-disable-next-line unchecked-transfer\n        AMMToken.transfer(msg.sender, amount);\n    }\n\n`Depositor#withdrawFromGauge` allows anyone to call it, burning the NFT and sending `msg.sender` the withdrawn tokens.\n\n    function burn(uint256 _NFTId) external onlyMinter{\n        require(_isApprovedOrOwner(msg.sender, _NFTId), \"ERC721: caller is not token owner or approved\");\n        delete pooledTokens[_NFTId];\n        delete relatedDepositor[_NFTId];\n        _burn(_NFTId);\n    }\n\n`Depositor` calls `DepositReceipt_Base#burn`, which means that it must be either the owner or approved for the NFT. Since \n`Depositor#withdrawFromGauge` doesn't transfer the NFT from the user, this must happen in a separate transaction. Between the user approval/transfer and them calling `Depositor#withdrawFromGauge` a malicious user could call `Depositor#withdrawFromGauge` first to withdraw the NFT and steal the users funds. This would be very easy to automate with a bot.\n\nExample:\n`User A` deposits 100 underlying into their `Depositor` and is given `Token A` which represents their deposit. After some time they want to redeem `Token A` so they `Approve` their `Depositor` for `Token A`. `User B` sees the approval and quickly calls `Depositor#withdrawFromGauge` to withdraw `Token A`. `User B` is sent the 100 tokens and `Token A` is burned from `User A`.\n\n## Impact\n\nUsers attempting to withdraw can have their funds stolen\n\n## Code Snippet\n\nhttps://github.com/sherlock-audit/2022-11-isomorph/blob/main/contracts/Velo-Deposit-Tokens/contracts/Depositor.sol#L119-L127\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nOnly allow owner of NFT to withdraw it:\n\n        function withdrawFromGauge(uint256 _NFTId, address[] memory _tokens)  public  {\n    +       require(depositReceipt.ownerOf(_NFTId) == msg.sender);\n            uint256 amount = depositReceipt.pooledTokens(_NFTId);\n            depositReceipt.burn(_NFTId);\n            gauge.getReward(address(this), _tokens);\n            gauge.withdraw(amount);\n            //AMMToken adheres to ERC20 spec meaning it reverts on failure, no need to check return\n            //slither-disable-next-line unchecked-transfer\n            AMMToken.transfer(msg.sender, amount);\n        }\n\n## Discussion\n\n**kree-dotcom**\n\nSponsor Confirmed, will fix\n\n**kree-dotcom**\n\nFixed https://github.com/kree-dotcom/Velo-Deposit-Tokens/commit/23ff5653b555b11c9f4dead7ff5a72d50eac5788\n\nHere we have added a check on line 81 and 122 as suggested. There is also minor refactoring which is needed due to the fact if we are doing a partial withdrawal then after calling `depositReceipt.split()` the owner of the newly acquired depositReceipt is the Depositor not the original msg.sender. Therefore we moved the withdrawal logic to an internal function that both `withdrawFromGauge()` and `partialWithdrawFromGauge()` both access after ownership checks.",
+    "contest_id": "22",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/22",
+    "contest_prize_txt": "50000 USDC",
+    "finders_count": 10,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 5,
+    "github_link": "https://github.com/sherlock-audit/2022-11-isomorph-judging/issues/47",
+    "id": "5691",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "clems4ever"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "HollaDieWaldfee"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0x52"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "rotcivegaf"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Jeiwan"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "bin2chen"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "CodingNameKiki"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "HonorLt"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ak1"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "neumo"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Front-Running"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "81",
+    "protocol_name": "Isomorph",
+    "protocols_protocol": {
+      "name": "Isomorph",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Synthetics"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Privacy"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "h-8-anyone-can-withdraw-users-velo-deposit-nft-after-approval-is-given-to-depositor-sherlock-isomorph-isomorph-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Isomorph",
+    "summary": "\nThis bug report discusses an issue found in the code of the Velo Deposit NFT (Non-Fungible Token) where anyone can withdraw a user's Velo Deposit NFT after approval is given to the depositor. This vulnerability is due to the fact that the public function `Depositor#withdrawFromGauge` can be called by anyone, burning the NFT and sending the withdrawn tokens to `msg.sender`. The `Depositor` must either be approved or be in possession of the NFT, however since it doesn't transfer the NFT to the contract before burning, a malicious user could withdraw the NFT for themselves. This would be very easy to automate with a bot, resulting in users attempting to withdraw having their funds stolen. \n\nThe bug was found by clems4ever, bin2chen, ak1, neumo, CodingNameKiki, HollaDieWaldfee, rotcivegaf, Jeiwan, 0x52, HonorLt and was fixed by adding a check on line 81 and 122. This check ensures that only the owner of the NFT can withdraw it, preventing malicious users from stealing funds. There was also minor refactoring done to ensure that after calling `depositReceipt.split()`, the owner of the newly acquired depositReceipt is the Depositor and not the original `msg.sender`.",
+    "title": "H-8: Anyone can withdraw user's Velo Deposit NFT after approval is given to depositor"
+  }
+}

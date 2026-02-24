@@ -1,0 +1,58 @@
+{
+  "entry_id": "token_integration/fee_on_transfer#7099",
+  "category": "token_integration",
+  "subcategory": "fee_on_transfer",
+  "vulnerability_pattern": "Inadequate Balance Validation for Fee-On-Transfer Tokens",
+  "exploit_instance": {
+    "protocol": "Gauntlet AeraVaultV1",
+    "loss": "Denial of Service (DoS) - withdrawal function blocking",
+    "date": "N/A",
+    "severity": "MEDIUM",
+    "entry_function": "withdraw",
+    "steps": [
+      "User calls withdraw() specifying exact token amounts to retrieve from Balancer pool",
+      "withdrawFromPool() receives fewer tokens than requested due to fee-on-transfer deduction",
+      "Contract attempts safeTransfer() of the original requested amount to the owner",
+      "Transaction reverts due to insufficient contract balance to cover the fee deficit"
+    ],
+    "code_snippet": "function withdraw(uint256[] calldata amounts) ... {\n    ...\n    withdrawFromPool(amounts); // could get slightly less than amount with a fee on transfer\n    ...\n    for (uint256 i = 0; i < amounts.length; i++) {\n        if (amounts[i] > 0) {\n            tokens[i].safeTransfer(owner(), amounts[i]); // could revert if the full amounts[i] isn't available\n        }\n    }\n    ...\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Target token has fee-on-transfer mechanism enabled (e.g., USDT)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Transfer fee reduces actual received amount below the requested amount",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Contract balance is insufficient to cover the originally requested amount after fees",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The contract logic assumes that tokens received from external pools match the requested amounts exactly",
+    "Fee-on-transfer tokens deduct a percentage during transfer(), causing balanceOf(address(this)) to be less than the amount parameter",
+    "The withdraw() function uses the original amounts array for subsequent safeTransfer() calls without verifying actual received balances",
+    "This creates a shortfall where the contract attempts to transfer more tokens than it possesses",
+    "The resulting revert blocks legitimate withdrawals until external compensation is provided"
+  ],
+  "metadata": {
+    "solodit_id": "7099",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Gauntlet-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Fee On Transfer"
+    ],
+    "ingested_at": "2026-02-19T03:37:29.376152+00:00",
+    "title": "Fee on transfer can block several functions",
+    "impact": "MEDIUM"
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "entry_id": "frontrunning_mev/tx_ordering_dependence#3511",
+  "category": "frontrunning_mev",
+  "subcategory": "tx_ordering_dependence",
+  "vulnerability_pattern": "Arbitrary source address parameter in withdrawal functions enabling approval frontrunning",
+  "exploit_instance": {
+    "protocol": "Rage Trade",
+    "loss": "User vault tokens (unlimited up to approved balance)",
+    "date": "2022-10",
+    "severity": "HIGH",
+    "entry_function": "withdrawToken or redeemToken",
+    "steps": [
+      "User approves vault tokens to the periphery contract via standard ERC20 approval (often max uint256 via UI patterns)",
+      "User broadcasts transaction to withdraw/redeem tokens intended for their own address",
+      "Attacker frontruns the transaction by calling the same function with the victim's address as the source parameter and the attacker's address as the receiver, consuming the approval and stealing the tokens"
+    ],
+    "code_snippet": "function withdrawToken(\n    address from,\n    address token,\n    address receiver,\n    uint256 sGlpAmount\n) external returns (uint256 amountOut) {\n    // user has approved periphery to use junior vault shares\n    dnGmxJuniorVault.withdraw(sGlpAmount, address(this), from);\n    ...\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Target user must have approved the contract to spend their vault tokens (allowance > 0)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attacker must execute the malicious withdrawal before the user revokes approval or completes their intended withdrawal",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Withdrawal function must be externally callable without verifying that msg.sender matches the source address parameter",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The withdrawal functions accept an arbitrary 'from' parameter that specifies whose tokens to withdraw, without validating that msg.sender equals the from address",
+    "ERC20 token approvals grant spending rights to the periphery contract, allowing it to transfer tokens on behalf of the approver via the vault's internal accounting",
+    "Since anyone can invoke the withdrawal function with any from address, an attacker can specify a victim who has approved the contract as the source of funds and redirect the output to themselves",
+    "This creates a frontrunning opportunity where attackers monitor the mempool for pending withdrawals or existing approvals and steal tokens by executing the withdrawal first with their own receiver address"
+  ],
+  "metadata": {
+    "solodit_id": "3511",
+    "source_link": "https://github.com/sherlock-audit/2022-10-rage-trade-judging/issues/79",
+    "quality_score": 4,
+    "tags": [
+      "Approve",
+      "Front-Running"
+    ],
+    "ingested_at": "2026-02-19T00:29:29.715326+00:00",
+    "title": "H-1: If a user approves junior vault tokens to WithdrawPeriphery, anyone can withdraw/redeem his/her token",
+    "impact": "HIGH"
+  }
+}

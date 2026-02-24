@@ -1,0 +1,63 @@
+{
+  "entry_id": "business_logic/incorrect_accounting#6069",
+  "category": "business_logic",
+  "subcategory": "incorrect_accounting",
+  "vulnerability_pattern": "Silent underpayment in accounting flows when an auxiliary payout contract cannot cover promised rebates/rewards, returning early without recording an IOU or providing a later-claim mechanism",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "User does not receive expected rebate/compensation tokens during redeem/withdraw/deposit because payout contract lacks balance; value loss or timing-dependent slippage versus the intended rebate amount, requiring manual admin intervention to make whole (if ever)",
+    "date": "2022-12",
+    "severity": "MEDIUM",
+    "entry_function": "TokenSender.send() (invoked via DepositHook.hook()/RedeemHook.hook()/WithdrawHook.hook() during redeem/withdraw/deposit)",
+    "steps": [
+      "A prior user interaction drains most of the payout contract's output token balance.",
+      "A victim user triggers redeem/withdraw/deposit that calls the payout function with a non-zero computed output amount.",
+      "The payout function checks its own balance, detects insufficient funds, and returns early without transferring tokens and without recording any owed amount.",
+      "The user completes the main action (e.g., receives underlying collateral) but loses the rebate/fee-compensation tokens and has no on-chain claim path if the contract is later topped up."
+    ],
+    "code_snippet": "function send(address recipient, uint256 unconvertedAmount) external override onlyAllowedMsgSenders { \n        uint256 scaledPrice = (_price.get() * _priceMultiplier) / MULTIPLIER_DENOMINATOR;\n        if (scaledPrice <= _scaledPriceLowerBound) return; \n        uint256 outputAmount = (unconvertedAmount * _outputTokenDecimalsFactor) / scaledPrice;\n        if (outputAmount == 0) return;\n        if (outputAmount > _outputToken.balanceOf(address(this))) return; // don't send if not enough balance\n        _outputToken.transfer(recipient, outputAmount);\n    }"
+  },
+  "constraints": [
+    {
+      "type": "ECONOMIC",
+      "condition": "Payout amount computed by the function is non-zero and would be transferred under normal conditions (i.e., price above lower bound, outputAmount > 0).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Payout contract's output token balance is less than the computed outputAmount at execution time, causing an early return without transfer.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "The call to the payout function must come from an allowed sender (onlyAllowedMsgSenders), typically a hook during redeem/withdraw/deposit.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "Balance depletion can occur just before the victim transaction (including via front-running), so the user cannot reliably know whether funds will be available at execution.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The payout function is part of a user flow and is intended to distribute compensation tokens, but it contains multiple early-return conditions.",
+    "When the contract lacks sufficient balance, it returns without transferring tokens and without emitting/recording any obligation to the recipient.",
+    "Because no per-user accounting is kept, affected users cannot later claim missed payouts even if the contract is replenished; remediation becomes manual and centralized.",
+    "This creates an incorrect accounting outcome (silent underpayment versus expected rebate) with user-facing value impact that depends on execution timing and token price."
+  ],
+  "metadata": {
+    "solodit_id": "6069",
+    "source_link": "https://code4rena.com/reports/2022-12-prepo",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T18:21:13.536446+00:00",
+    "title": "[M-07] Users do not receive owed tokens if `TokenSender` contract cannot cover their owed amount.",
+    "impact": "MEDIUM"
+  }
+}

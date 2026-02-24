@@ -1,0 +1,109 @@
+{
+  "assignment": {
+    "category": "frontrunning_mev",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "frontrunning_mev.slippage_protection_failure"
+    ],
+    "subcategory": "slippage_protection_failure"
+  },
+  "finding": {
+    "auditfirm_id": "6",
+    "auditfirms_auditfirm": {
+      "logo_square": "spearbit_square.png",
+      "name": "Spearbit"
+    },
+    "bookmarked": false,
+    "content": "## High Risk Vulnerability Report\n\n**Severity:** High Risk  \n**Context:** AeraVaultV1.sol#L402-L453, AeraVaultV1.sol#L456-L514  \n**Description:** Transactions calling the `deposit()` function are susceptible to sandwich attacks where an attacker can extract value from deposits. A similar issue exists in the `withdraw()` function but the minimum check on the pool holdings limits the attack\u2019s impact.\n\n## Scenario Example\n(Assuming swap fees are ignored for simplicity):\n\n1. Suppose the Balancer pool contains two tokens, WETH and DAI, with weights of 0.5 each. Currently, there is 1 WETH and 3k DAI in the pool, and the WETH spot price is 3k.\n2. The Treasury wants to add another 3k DAI into the Aera vault, so it calls the `deposit()` function.\n3. The attacker front-runs the Treasury\u2019s transaction. They swap 3k DAI into the Balancer pool and receive 0.5 WETH. The weights remain 0.5 and 0.5, but because WETH and DAI balances become 0.5 and 6k, WETH\u2019s spot price now becomes 12k.\n4. At this point, the Treasury\u2019s transaction adds 3k DAI into the Balancer pool and changes the weights to 0.6 and 0.4.\n5. The attacker back-runs the transaction and swaps the 0.5 WETH acquired in step 3 back to DAI, recovering WETH\u2019s spot price to slightly above 3k. According to the current weights, they can receive 9k * (1 - 1/r) = 3.33k DAI from the pool, where r = (2^0.4)^(1/0.6).\n6. As a result, the attacker profits 3.33k - 3k = 0.33k DAI.\n\n## Recommendations\nPotential mitigations include:\n\n- Adopting a two-step deposit and withdraw model. First, disable trading and check that the pool\u2019s spot price is within range. If it's not, enable trading again and let arbitragers rebalance the pool. Once rebalanced, proceed with the deposit or withdrawal before enabling trading again (possibly with adjusted weights).\n- Avoid depositing or withdrawing if the pool balance has changed in the same block. The `lastChangeBlock` variable stores the last block number where the pool balance was modified. Ensuring `lastChangeBlock` is less than the current block number can prevent same-block sandwich attacks. However, this mitigation does not prevent multi-block MEV attacks.\n- Similar to slippage protection, add price boundaries as parameters to the `deposit()` and `withdraw()` functions to ensure the pool's spot price remains within specified boundaries before and after the deposit or withdrawal. Revert the transaction if boundaries are not met.\n- Use Flashbots to reduce the likelihood of sandwich attacks.\n\n## Gauntlet Actions\nAs discussed, this is an issue related to spot price agnostic depositing into an AMM. V2 will introduce oracle-informed spot price updates. The following actions will be taken for V1:\n\n- Advise treasuries against making large deposits.\n- For sensitive or larger deposits, offer the option to reject the transaction if balances have changed in the block (tracked by `lastChangeBlock`), as implemented in PR #138.\n- Encourage treasuries to utilize flash bots when possible.\n\n## Spearbit Actions\nActions will be taken on a procedural level, rather than a technical one.",
+    "contest_id": "",
+    "contest_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Gauntlet-Spearbit-Security-Review.pdf",
+    "contest_prize_txt": "",
+    "finders_count": 3,
+    "firm_logo_square": "spearbit_square.png",
+    "firm_name": "Spearbit",
+    "general_score": 4.5,
+    "github_link": "",
+    "id": "7088",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Emanuele Ricci"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Eric Wang"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Gerard Persoon"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Slippage"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Sandwich Attack"
+        }
+      }
+    ],
+    "kind": "PDF",
+    "pdf_link": "https://solodit-bucket.s3.amazonaws.com/storage/reports/spearbit/Gauntlet-Spearbit-Security-Review.pdf",
+    "pdf_page_from": 10,
+    "protocol_id": "133",
+    "protocol_name": "Gauntlet",
+    "protocols_protocol": {
+      "name": "Gauntlet",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Insurance"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Staking Pool"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "deposit-and-withdraw-functions-are-susceptible-to-sandwich-attacks-spearbit-gauntlet-pdf",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Gauntlet-Spearbit-Security-Review.pdf",
+    "sponsor_link": "",
+    "sponsor_name": "",
+    "summary": "\nThis bug report is about a vulnerability called sandwich attacks in the AeraVaultV1.sol smart contracts. It is considered a high risk vulnerability as it allows an attacker to extract value from deposits. The attack works by the attacker front-running and back-running a transaction from the treasury, thereby manipulating the spot price of a token in the Balancer pool and profiting from it.\n\nThe report suggests a few potential mitigations for this vulnerability, such as adopting a two-step deposit and withdraw model, avoiding deposits or withdrawals if the pool balance has changed in the same block, adding price boundaries as parameters to the deposit() and withdraw() functions, and using Flashbots to reduce sandwiching probabilities.\n\nGauntlet and Spearbit have taken some actions to address this vulnerability in AeraVaultV1.sol. They have advised treasuries against making large deposits, offered an option to reject the transaction if balances have been changed in the block, and advised treasuries to use flash bots when possible. These actions are procedural and not technical in nature.",
+    "title": "deposit and withdraw functions are susceptible to sandwich attacks"
+  }
+}

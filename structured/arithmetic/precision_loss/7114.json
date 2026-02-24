@@ -1,0 +1,58 @@
+{
+  "entry_id": "arithmetic/precision_loss#7114",
+  "category": "arithmetic",
+  "subcategory": "precision_loss",
+  "vulnerability_pattern": "Precision loss and overflow risk from scaled-accumulator arithmetic stored in truncated (e.g., 128-bit) fields, where large per-interval increments and unchecked wraparound can cause multiple overflows between withdrawals and permanently make proceeds unclaimable in imbalanced decimal/price pools.",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Long-term swap proceeds become partially/fully unclaimable and effectively locked in the contract when the packed 128-bit scaled proceeds accumulator overflows multiple times between a user's withdrawals.",
+    "date": "unknown",
+    "severity": "HIGH",
+    "entry_function": "VirtualOrders.sol#L166",
+    "steps": [
+      "Create or use a pool whose token decimals and/or relative prices are highly imbalanced, causing the per-OBI purchased-amount magnitude to be very large in raw units.",
+      "Place a long-term order with a sufficiently high salesRate and allow it to run across multiple order block intervals (OBIs) without withdrawing proceeds.",
+      "Let the packed 128-bit scaled proceeds accumulator wrap around at least twice before the next withdrawal/claim for that order.",
+      "Attempt to withdraw proceeds; computation based on (scaledProceeds[last] - scaledProceeds[prev]) now reflects only modulo-2^128 differences across multiple wraps, making some proceeds unrecoverable."
+    ],
+    "code_snippet": "last := min(currentBlock, orderExpiryBlock)\nprev := block of last proceeds collection, or block order was placed in if this is the first withdrawal\nLT swap proceeds = (scaledProceeds[last] - scaledProceeds[prev]) * (order.salesRate) / 2^64\n\nincrement per OBI ~ (quantityPurchasedDuringOBI) * 2^64 = (salesRateDuringOBI)"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Scaled proceeds for each token are stored in a truncated accumulator (e.g., 128 bits via packing), and arithmetic for updating and/or differencing is performed unchecked modulo 2^128.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Token decimals and/or relative prices are sufficiently imbalanced (and/or salesRate is high enough) such that the per-OBI increment to scaled proceeds is large enough to overflow a 128-bit value quickly.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "The user does not withdraw/claim often enough; at least two accumulator overflows occur between successive proceeds-collection events for the same order.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The design uses a scaled accumulator (scaled proceeds) and later derives per-order proceeds from the difference between two accumulator snapshots, multiplied by salesRate and divided by the scaling factor.",
+    "Unchecked modular arithmetic is only safe if, between two snapshots for a given order, the accumulator wraps at most once; otherwise the true increase cannot be reconstructed from a single modular difference.",
+    "Packing scaled proceeds into 128-bit fields materially reduces the overflow threshold, making multiple wraps realistic over long durations.",
+    "In pools with large decimal/price disparities, the raw-unit purchased quantities per interval become huge, making the per-OBI scaled increment large enough to overflow within hours, so proceeds can be lost unless users withdraw frequently."
+  ],
+  "metadata": {
+    "solodit_id": "7114",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/CronFinance-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Decimals",
+      "Overflow/Underflow"
+    ],
+    "ingested_at": "2026-02-18T18:08:15.540605+00:00",
+    "title": "Loss of Long-Term Swap Proceeds Likely in Pools With Decimal or Price Imbalances",
+    "impact": "HIGH"
+  }
+}

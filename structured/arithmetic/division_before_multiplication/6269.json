@@ -1,0 +1,50 @@
+{
+  "entry_id": "arithmetic/division_before_multiplication#6269",
+  "category": "arithmetic",
+  "subcategory": "division_before_multiplication",
+  "vulnerability_pattern": "Fee calculation applies a percentage to a net (post-fee) amount, causing incorrect fee reconstruction due to missing division by (1 - feeRate) before multiplication/subtraction",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Accounting error: under/over-reported fees paid (e.g., short trade net quote used as base for fee %) leading to inaccurate totalFeesPaid and downstream discrepancies",
+    "date": "2023-01",
+    "severity": "MEDIUM",
+    "entry_function": "PerpDepository#_placePerpOrder",
+    "steps": [
+      "Open a short position with exact input such that the returned quote amount is net of exchange fees",
+      "Compute feeAmount as quoteAmount * feeRate using the net quoteAmount",
+      "Record the miscomputed fee into totalFeesPaid, causing persistent incorrect fee accounting"
+    ],
+    "code_snippet": "function _placePerpOrder(\n    uint256 amount,\n    bool isShort,\n    bool amountIsInput,\n    uint160 sqrtPriceLimit\n) private returns (uint256, uint256) {\n    uint256 upperBound = 0;\n\n    IClearingHouse.OpenPositionParams memory params = IClearingHouse.OpenPositionParams({\n        baseToken: market,\n        isBaseToQuote: isShort,\n        isExactInput: amountIsInput,\n        amount: amount,\n        oppositeAmountBound: upperBound,\n        deadline: block.timestamp,\n        sqrtPriceLimitX96: sqrtPriceLimit,\n        referralCode: 0x0\n    });\n\n    (uint256 baseAmount, uint256 quoteAmount) = clearingHouse.openPosition(params);\n\n    uint256 feeAmount = _calculatePerpOrderFeeAmount(quoteAmount);\n    totalFeesPaid += feeAmount;\n\n    emit PositionOpened(isShort, amount, amountIsInput, sqrtPriceLimit);\n    return (baseAmount, quoteAmount);\n}\n\nfunction _calculatePerpOrderFeeAmount(uint256 amount) internal view returns (uint256) {\n    return amount.mulWadUp(getExchangeFeeWad());\n}"
+  },
+  "constraints": [
+    {
+      "type": "ECONOMIC",
+      "condition": "Trade must be a short (base-to-quote) where the returned quoteAmount is net of fees, so reconstructing fees requires dividing by (1 - feeRate) before subtracting",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Contract must track/consume totalFeesPaid (directly or indirectly) so that misaccounting has observable impact (e.g., reporting, limits, settlement, or downstream calculations)",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The fee is computed as amount * feeRate using quoteAmount returned by openPosition.",
+    "For shorts with exact input, the protocol returns quoteAmount after deducting fees (a net amount).",
+    "Applying feeRate to a net amount produces the wrong fee because the correct gross-to-net relationship is net = gross * (1 - feeRate).",
+    "Therefore the correct reconstruction for shorts is fee = net/(1 - feeRate) - net, otherwise totalFeesPaid becomes inaccurate and can propagate errors to any logic relying on it."
+  ],
+  "metadata": {
+    "solodit_id": "6269",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 4,
+    "tags": [
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T17:57:47.597735+00:00",
+    "title": "M-11: PerpDepository#_placePerpOrder miscalculates fees paid when shorting",
+    "impact": "MEDIUM"
+  }
+}

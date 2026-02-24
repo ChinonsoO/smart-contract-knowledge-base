@@ -1,0 +1,224 @@
+{
+  "assignment": {
+    "category": "dos",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "dos.gas_limit"
+    ],
+    "subcategory": "gas_limit"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\n<https://github.com/rabbitholegg/quest-protocol/blob/8c4c1f71221570b14a0479c216583342bd652d8d/contracts/Quest.sol#L99><br>\n<https://github.com/rabbitholegg/quest-protocol/blob/8c4c1f71221570b14a0479c216583342bd652d8d/contracts/RabbitHoleReceipt.sol#L117-L133>\n\n`claim` function can be summaraized in next steps:\n\n1.  Check that the quest is active\n2.  Check the contract is not paused\n3.  Get tokens corresponding to msg.sender for `questId` using `rabbitHoleReceiptContract.getOwnedTokenIdsOfQuest`: **DOS**\n4.  Check that msg.sender owns at least one token\n5.  Count non claimed tokens\n6.  Check there is at least 1 unclaimed token\n7.  Calculate redeemable rewards: `_calculateRewards(redeemableTokenCount);`\n8.  Set all token to claimed state\n9.  Update `redeemedTokens`\n10. Emit claim event\n\nThe problem with this functions relays in its dependency on `RabbitHoleReceipt.getOwnedTokenIdsOfQuest`. It's behaviour can be summarized in next steps:\n\n1.  Get queried balance (claimingAddress\\_)\n2.  Get claimingAddress\\_ owned tokens\n3.  Filter tokens corresponding to questId\\_\n4.  Return token of claimingAddress\\_ corresponding to questId\\_\n\nIf a user actively participates in multiple quests and accumulates a large number of tokens, the claim function may eventually reach the block gas limit. As a result, the user may be unable to successfully claim their earned tokens.\n\n### Impact\n\nIt can be argued that function `ERC721.burn` can address the potential DOS risk in the claim process. However, it is important to note the following limitations and drawbacks associated with this approach:\n\n1.  Utilizing `ERC721.burn` does not prevent the user from incurring network fees if a griefer, who has already claimed their rewards, sends their tokens to the user with the intent of causing a DOS and inducing loss of gas.\n2.  If the user has not claimed any rewards from their accumulated tokens, they will still be forced to burn at least some of their tokens, resulting in a loss of these assets.\n\n### Proof of Concept\n\n**Griefing**\n\n1.  Alice has took part in many quests, and want to recieve her rewards, so she call Quest.claim() function\n2.  Bob also has already claimed many rewards from many quest, and decide to frontrun alice an send her all his tokens to DOS her\n3.  Alice run out of gas, she lose transaction fees.\n\n**Lose of unclaimed rewards**\n\n1.  Alice always takes part in many quests, but never claims her rewards. She trusts RabbitHole protocol and is waiting to have much more rewards to claim in order to save some transaction fees.\n2.  When Alice decide to call claim function she realizes that she has run out of gas.\n\nThen, Alice can only burn some of her tokens to claim at least some rewards.\n\n**Code**\n\n[Code sample](https://gist.github.com/carlitox477/85e37d26c6f810304c849c93235ee99e)\n\n### Recommended Mitigation steps\n\nIf a user can send a token list by parameter to claim function, then this vector attack can be mitigated.\n\nTo do this add next function to `RabbitHoleReceipt.sol`:\n\n```solidity\nfunction checkTokenCorrespondToQuest(uint tokenId, string memory questId_) external view returns(bool){\n    return keccak256(bytes(questIdForTokenId[tokenId])) == keccak256(bytes(questId_));\n}\n```\n\nThen modify `Quest.claim`:\n\n```diff\n// Quest.sol\n-   function claim() public virtual onlyQuestActive {\n+   function claim(uint[] memory tokens) public virtual onlyQuestActive {\n        if (isPaused) revert QuestPaused();\n\n-       uint[] memory tokens = rabbitHoleReceiptContract.getOwnedTokenIdsOfQuest(questId, msg.sender);\n\n        // require(tokens.length > 0)\n        if (tokens.length == 0) revert NoTokensToClaim();\n\n        uint256 redeemableTokenCount = 0;\n        for (uint i = 0; i < tokens.length; i++) {\n            // Check that the token correspond to this quest\n            require(rabbitHoleReceiptContract.checkTokenCorrespondToQuest(tokens[i],questId))\n\n-           if (!isClaimed(tokens[i])) {\n+           if (!isClaimed(tokens[i]) && rabbitHoleReceiptContract.checkTokenCorrespondToQuest(tokens[i],questId)) {\n                redeemableTokenCount++;\n            }\n        }\n\n        if (redeemableTokenCount == 0) revert AlreadyClaimed();\n\n        uint256 totalRedeemableRewards = _calculateRewards(redeemableTokenCount);\n        _setClaimed(tokens);\n        _transferRewards(totalRedeemableRewards);\n        redeemedTokens += redeemableTokenCount;\n\n        emit Claimed(msg.sender, totalRedeemableRewards);\n    }\n```\n\n**[kirk-baird (judge) decreased severity to Medium](https://github.com/code-423n4/2023-01-rabbithole-findings/issues/552#issuecomment-1429385027)**\n\n**[waynehoover (RabbitHole) acknowledged](https://github.com/code-423n4/2023-01-rabbithole-findings/issues/552#issuecomment-1504020208)**\n\n\n\n***\n\n",
+    "contest_id": "208",
+    "contest_link": "https://code4rena.com/contests/2023-01-rabbithole-quest-protocol-contest",
+    "contest_prize_txt": "$36,500 USDC",
+    "finders_count": 27,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 4,
+    "github_link": "https://github.com/code-423n4/2023-01-rabbithole-findings/issues/552",
+    "id": "8854",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "glcanvas"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ladboy233"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "cryptojedi88"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Tointer"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "mookimgo"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "lukris02"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "minhquanym"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "adriro"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "p4st13r4"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "IllIllI"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "simon135"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xbepresent"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "betweenETHlines"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "UdarTeam"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xRobocop"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Atarpara"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "trustindistrust"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "horsefacts"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ArmedGoose"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "luxartvinsec"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "manikantanynala97"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "gzeon"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "evan"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "thekmj"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "carlitox477"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "libratus"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "DOS"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Denial-Of-Service"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "51",
+    "protocol_name": "RabbitHole",
+    "protocols_protocol": {
+      "name": "RabbitHole",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Leveraged Farming"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-03-dos-risk-if-enough-tokens-are-minted-in-questclaim-can-lead-at-least-to-transaction-fee-lost-code4rena-rabbithole-rabbithole-quest-protocol-contest-git",
+    "source_link": "https://code4rena.com/reports/2023-01-rabbithole",
+    "sponsor_link": "https://twitter.com/rabbithole_gg",
+    "sponsor_name": "RabbitHole",
+    "summary": "\nThis bug report is about a potential Denial of Service (DOS) risk in the Quest.claim function of the RabbitHole Protocol. The function is dependent on the RabbitHoleReceipt.getOwnedTokenIdsOfQuest, which can be summarized in four steps: getting the queried balance, getting the claiming address' owned tokens, filtering tokens corresponding to the questId, and returning the token of the claiming address corresponding to the questId.\n\nIf a user participates in multiple quests and accumulates a large number of tokens, the claim function may eventually reach the block gas limit. As a result, the user may be unable to successfully claim their earned tokens, incurring network fees if a griefer, who has already claimed their rewards, sends their tokens to the user with the intent of causing a DOS and inducing loss of gas. Even if the user has not claimed any rewards from their accumulated tokens, they will still be forced to burn at least some of their tokens, resulting in a loss of these assets.\n\nThe bug can be mitigated by allowing the user to send a token list as a parameter to the claim function. This can be done by adding a checkTokenCorrespondToQuest function to the RabbitHoleReceipt.sol, and modifying the Quest.claim function to check if the token corresponds to the questId.",
+    "title": "[M-03] DOS risk if enough tokens are minted in Quest.claim can lead, at least, to transaction fee lost"
+  }
+}

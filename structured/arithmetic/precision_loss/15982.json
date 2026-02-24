@@ -1,0 +1,59 @@
+{
+  "entry_id": "arithmetic/precision_loss#15982",
+  "category": "arithmetic",
+  "subcategory": "precision_loss",
+  "vulnerability_pattern": "Integer division performed before applying fixed-point scaling in price/ratio computation, causing truncation to zero and downstream mispricing (precision loss).",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Uniswap V3 LP-NFT collateral is undervalued; healthy positions can be liquidated, causing loss of NFT collateral/value.",
+    "date": "2022-11",
+    "severity": "HIGH",
+    "entry_function": "UniswapV3OracleWrapper.getTokenPrice(uint256)",
+    "steps": [
+      "User deposits a concentrated-liquidity position as collateral and the system uses an oracle-derived sqrtPrice to compute underlying token amounts.",
+      "Relative token prices move such that token1Price > token0Price * 1e18 (with equal decimals), making the intermediate ratio (token0Price * 1e18) / token1Price truncate to 0.",
+      "sqrtPriceX96 becomes 0, so liquidity math treats the position as entirely token0, ignoring token1 amounts that should be present within the tick range.",
+      "Collateral value is computed far too low and a third party can liquidate the user even though the position is actually healthy."
+    ],
+    "code_snippet": "oracleData.sqrtPriceX96 = uint160(\n    (SqrtLib.sqrt(\n        ((oracleData.token0Price * (10**18)) /\n            (oracleData.token1Price))\n    ) * 2**96) / 1E9\n);\n\n(amount0, amount1) = LiquidityAmounts.getAmountsForLiquidity(\n    oracleData.sqrtPriceX96,\n    TickMath.getSqrtRatioAtTick(positionData.tickLower),\n    TickMath.getSqrtRatioAtTick(positionData.tickUpper),\n    positionData.liquidity\n);"
+  },
+  "constraints": [
+    {
+      "type": "ECONOMIC",
+      "condition": "Price ratio condition triggers truncation: token1Price > token0Price * 10^18 (for equal-decimal branch), so (token0Price * 1e18) / token1Price == 0.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The position's true price (per current tick) lies between tickLower and tickUpper so the position should contain token1 (or a mix), making the 'all token0' assumption materially wrong.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "An external liquidator is permitted to call the liquidation path when the account health factor computed from the mispriced collateral falls below the threshold.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The oracle wrapper derives sqrtPriceX96 from token prices using integer arithmetic, including a division before applying the Q96 scaling factor.",
+    "When the numerator is smaller than the denominator (by more than 1e18 in the equal-decimals branch), integer division truncates the ratio to 0 even though the true ratio is positive.",
+    "sqrt(0) yields 0, so sqrtPriceX96 becomes 0 and is fed into liquidity amount computation.",
+    "With sqrtRatioX96 == 0, the liquidity function selects the branch that returns only amount0, ignoring amount1, producing a severely understated total value when token1 should contribute.",
+    "The understated collateral valuation reduces the account's computed health factor and can enable liquidation despite the user's position being economically healthy."
+  ],
+  "metadata": {
+    "solodit_id": "15982",
+    "source_link": "https://code4rena.com/reports/2022-11-paraspace",
+    "quality_score": 5,
+    "tags": [
+      "Precision Loss",
+      "Uniswap"
+    ],
+    "ingested_at": "2026-02-18T17:59:53.171446+00:00",
+    "title": "[H-09] UniswapV3 tokens of certain pairs will be wrongly valued, leading to liquidations",
+    "impact": "HIGH"
+  }
+}

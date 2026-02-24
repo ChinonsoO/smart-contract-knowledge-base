@@ -1,0 +1,64 @@
+{
+  "entry_id": "liquidation/liquidation_incentive#6202",
+  "category": "liquidation",
+  "subcategory": "liquidation_incentive",
+  "vulnerability_pattern": "Premature debt write-off in sequential multi-collateral liquidations",
+  "exploit_instance": {
+    "protocol": "Backed Protocol (PaprController)",
+    "loss": "Borrower receives auction proceeds that should cover protocol bad debt; protocol accumulates unrecoverable shortfall",
+    "date": "2022-12",
+    "severity": "HIGH",
+    "entry_function": "purchaseLiquidationAuctionNFT",
+    "steps": [
+      "Borrower deposits multiple NFT collaterals into a single vault and mints maximum debt",
+      "Vault becomes liquidatable; multiple liquidation auctions are initiated for different collaterals (removing NFTs from vault custody)",
+      "First auction is purchased with insufficient proceeds to cover total debt; remaining debt is burned as shortfall because isLastCollateral evaluates to true (remaining NFTs are in auction, not vault)",
+      "Second auction is purchased; excess proceeds are transferred to borrower instead of covering the written-off shortfall because vault debt is recorded as zero"
+    ],
+    "code_snippet": "if (isLastCollateral && remaining != 0) {\n    /// there will be debt left with no NFTs, set it to 0\n    _reduceDebtWithoutBurn(auction.nftOwner, auction.auctionAssetContract, remaining);\n}\n// ... later in _handleExcess ...\nif (totalOwed > debtCached) {\n    _reduceDebt(auction.nftOwner, auction.auctionAssetContract, address(this), debtCached);\n    papr.transfer(auction.nftOwner, totalOwed - debtCached);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Vault must contain multiple collateral NFTs backing a single debt position",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Multiple collateral auctions must be active simultaneously (NFTs removed from vault but auctions not yet purchased)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "First auction sale price must be insufficient to cover total outstanding debt (creating a shortfall)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Second auction must be initiated before the first auction is purchased",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The vault accounting tracks collateral count but fails to consider NFTs currently held in active auctions when evaluating isLastCollateral",
+    "When collateral is moved to auction state, it is no longer counted in the vault's collateral array, causing isLastCollateral to return true prematurely",
+    "This triggers immediate debt write-off (burning) of the remaining shortfall during the first auction purchase, even though additional auction proceeds are pending",
+    "When subsequent auctions complete, the excess calculation sees zero debt and transfers all proceeds to the borrower, leaving the protocol with unrecoverable bad debt"
+  ],
+  "metadata": {
+    "solodit_id": "6202",
+    "source_link": "https://code4rena.com/reports/2022-12-backed",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic",
+      "Liquidation"
+    ],
+    "ingested_at": "2026-02-19T01:21:51.047847+00:00",
+    "title": "[H-01] Borrowers may earn auction proceeds without filling the debt shortfall",
+    "impact": "HIGH"
+  }
+}

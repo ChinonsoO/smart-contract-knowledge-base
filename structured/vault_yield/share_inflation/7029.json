@@ -1,0 +1,60 @@
+{
+  "entry_id": "vault_yield/share_inflation#7029",
+  "category": "vault_yield",
+  "subcategory": "share_inflation",
+  "vulnerability_pattern": "Vault Share Inflation via Direct Asset Donation",
+  "exploit_instance": {
+    "protocol": "Liquid Collective",
+    "loss": "Complete loss of deposited principal without receiving shares",
+    "date": "N/A",
+    "severity": "MEDIUM",
+    "entry_function": "SharesManager._mintShares",
+    "steps": [
+      "Attacker monitors mempool for incoming deposit transactions targeting the vault",
+      "Attacker front-runs victim by self-destructing a contract to send wei directly to the vault address, inflating oldTotalAssetBalance",
+      "Victim's deposit executes using the inflated total asset balance in the share calculation formula",
+      "Integer division in share calculation rounds down to zero, minting zero shares while still transferring underlyingAssetValue from victim"
+    ],
+    "code_snippet": "shares = (underlyingAssetValue * totalSupply()) / oldTotalAssetBalance"
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "Attacker can observe and front-run transactions in the public mempool",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Vault uses proportional share minting based on total assets divided by total supply",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker has sufficient liquidity to donate amount exceeding (totalSupply * underlyingAssetValue)",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The share calculation formula computes shares proportional to deposit amount multiplied by total supply, divided by total assets",
+    "Direct asset transfers to the contract increase the total assets numerator without minting corresponding shares, inflating the effective share price",
+    "When total assets exceeds the product of deposit amount and total supply, the division yields a value less than one, which rounds to zero in integer arithmetic",
+    "Lack of validation requiring sharesToMint > 0 permits the deposit to succeed while transferring victim's assets without issuing share tokens",
+    "The attacker extracts value by diluting the victim's intended share issuance to zero through balance manipulation"
+  ],
+  "metadata": {
+    "solodit_id": "7029",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/LiquidCollective-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Front-Running",
+      "Share Inflation",
+      "Validation"
+    ],
+    "ingested_at": "2026-02-19T05:19:03.241358+00:00",
+    "title": "SharesManager._mintShares - Depositors may receive zero shares due to front-running",
+    "impact": "MEDIUM"
+  }
+}

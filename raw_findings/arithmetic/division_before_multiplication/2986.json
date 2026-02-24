@@ -1,0 +1,124 @@
+{
+  "assignment": {
+    "category": "arithmetic",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "arithmetic.division_before_multiplication"
+    ],
+    "subcategory": "division_before_multiplication"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "_Submitted by kenzo, also found by 0x52, ElKu, hansfriese, hyh, and panprog_\n\n<https://github.com/code-423n4/2022-07-fractional/blob/main/src/modules/Migration.sol#L308>\n\n<https://github.com/code-423n4/2022-07-fractional/blob/main/src/modules/Migration.sol#L321>\n\n<https://github.com/code-423n4/2022-07-fractional/blob/main/src/modules/Migration.sol#L312>\n\n<https://github.com/code-423n4/2022-07-fractional/blob/main/src/modules/Migration.sol#L325>\n\n### Vulnerability Details\n\nWhen a user calls `withdrawContribution`, it will try to send him back his original contribution for the proposal.\n\nBut if the proposal has been committed, and other users have interacted with the buyout, Migration will receive back a different amount of ETH and tokens.\n\nTherefore it shouldn't send the user back his original contribution, but should send whatever his share is of whatever was received back from Buyout.\n\n### Impact\n\nLoss of funds for users.\nSome users might not be able to withdraw their contribution at all,\nand other users might withdraw funds that belong to other users. (This can also be done as a purposeful attack.)\n\n### Proof of Concept\n\nA summary is described at the top.\n\nIt's probably not needed, but here's the flow in detail.\nWhen a user joins a proposal, Migration [saves](https://github.com/code-423n4/2022-07-fractional/blob/main/src/modules/Migration.sol#L124:#L135) his contribution:\n\n            userProposalEth[_proposalId][msg.sender] += msg.value;\n            userProposalFractions[_proposalId][msg.sender] += _amount;\n\nLater when the user would want to withdraw his contribution from a failed migration, Migration would [refer](https://github.com/code-423n4/2022-07-fractional/blob/main/src/modules/Migration.sol#L308:#L325) to these same variables to decide how much to send to the user:\n\n            uint256 userFractions = userProposalFractions[_proposalId][msg.sender];\n            IFERC1155(token).safeTransferFrom(address(this), msg.sender, id, userFractions, \"\");\n            uint256 userEth = userProposalEth[_proposalId][msg.sender];\n            payable(msg.sender).transfer(userEth);\n\nBut if the proposal was committed, and other users interacted with the buyout, then the amount of ETH and tokens that Buyout sends back is not the same contribution.\n\nFor example, if another user called `buyFractions` for the buyout, it [will decrease](https://github.com/code-423n4/2022-07-fractional/blob/main/src/modules/Buyout.sol#L168) the amount of tokens in the pool:\n\n            IERC1155(token).safeTransferFrom(address(this), msg.sender, id, _amount, \"\");\n\nAnd when the proposal will end, if it has failed, Buyout will [send back](https://github.com/code-423n4/2022-07-fractional/blob/main/src/modules/Buyout.sol#L228) to Migration [the amount](https://github.com/code-423n4/2022-07-fractional/blob/main/src/modules/Buyout.sol#L206) of tokens in the pool:\n\n            uint256 tokenBalance = IERC1155(token).balanceOf(address(this), id);\n            ...\n            IERC1155(token).safeTransferFrom(address(this), proposer, id, tokenBalance, \"\");\n\n(\\*\\*Same will happen for the ETH amount)\n\nTherefore, Migration will receive back less tokens than the original contribution.\nWhen the user will try to call `withdrawContribution` to withdraw his contribution from the pool, Migration would [try to send](https://github.com/code-423n4/2022-07-fractional/blob/main/src/modules/Migration.sol#L310) the user's original contribution.\nBut there's a deficit of that.\nIf other users have contributed the same token, then it will transfer their tokens to the user.\nIf not, then the withdrawal will simply revert for insufficient balance.\n\n### Recommended Mitigation Steps\n\nI am not sure, but I think that the correct solution would be that upon a failed proposal's end, there should be a hook call from Buyout to the proposer - in our situation, Migration.\nMigration would then see(/receive as parameter) how much ETH/tokens were received, and update the proposal with the change needed. eg. send to each user 0.5 his tokens and 1.5 his ETH.\n\nIn another issue I submitted, \"User can't withdraw assets from failed migration if another buyout is going on/succeeded\", I described for a different reason why such a callback to Migration might be needed. Please see there for more implementation suggestions.\n\nI think this issue shows that indeed it is needed.\n\n**[stevennevins (Fractional) confirmed](https://github.com/code-423n4/2022-07-fractional-findings/issues/375)** \n\n**[HardlyDifficult (judge) commented](https://github.com/code-423n4/2022-07-fractional-findings/issues/375#issuecomment-1201863053):**\n > After an unsuccessful migration, some users will be unable to recover their funds due to a deficit in the contract. Agree this is a High risk issue.\n\n\n\n***\n\n",
+    "contest_id": "144",
+    "contest_link": "https://code4rena.com/contests/2022-07-fractional-v2-contest",
+    "contest_prize_txt": "$75,000 USDC",
+    "finders_count": 6,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 4.333333333333333,
+    "github_link": "https://github.com/code-423n4/2022-07-fractional-findings/issues/375",
+    "id": "2986",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "panprog"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0x52"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ElKu"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "hansfriese"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "hyh"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "kenzo"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Wrong Math"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Business Logic"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "187",
+    "protocol_name": "Fractional",
+    "protocols_protocol": {
+      "name": "Fractional",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Bridge"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Launchpad"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Synthetics"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "h-05-migrationwithdrawcontribution-falsely-assumes-that-user-should-get-exactly-his-original-contribution-back-code4rena-fractional-fractional-v2-contest-git",
+    "source_link": "https://code4rena.com/reports/2022-07-fractional",
+    "sponsor_link": "https://twitter.com/fractional_art",
+    "sponsor_name": "Fractional",
+    "summary": "\nThis bug report is about a vulnerability in the code of the project \u201c2022-07-fractional\u201d, hosted on the GitHub repository code-423n4. The vulnerability is related to when a user calls the \u201cwithdrawContribution\u201d function, which is meant to return the user\u2019s original contribution for the proposal. However, if the proposal has been committed, and other users have interacted with the buyout, then the amount of ETH and tokens that Buyout sends back is not the same as the original contribution. This results in a loss of funds for users, and some users may not be able to withdraw their contribution at all.\n\nThe proof of concept for this vulnerability is that when a user joins a proposal, Migration saves the user\u2019s contribution. Later, when the user wants to withdraw their contribution from a failed migration, Migration refers to the same variables to decide how much to send to the user. However, if the proposal was committed and other users interacted with the buyout, then the amount of ETH and tokens that Buyout sends back is not the same as the original contribution. This results in a loss of funds for users.\n\nThe recommended mitigation steps for this vulnerability are that upon a failed proposal\u2019s end, there should be a hook call from Buyout to the proposer (in this case, Migration). Migration would then receive how much ETH and tokens were received, and update the proposal with the change needed. This would ensure that users receive the correct amount of ETH and tokens when withdrawing their contribution.",
+    "title": "[H-05] Migration::withdrawContribution falsely assumes that user should get exactly his original contribution back"
+  }
+}

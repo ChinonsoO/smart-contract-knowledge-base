@@ -1,0 +1,67 @@
+{
+  "entry_id": "dos/unbounded_loop#5828",
+  "category": "dos",
+  "subcategory": "unbounded_loop",
+  "vulnerability_pattern": "unvalidated-division-by-array-element-in-loop",
+  "exploit_instance": {
+    "protocol": "SIZE",
+    "loss": "Denial of Service - auction finalization blocked, no direct fund loss but wasted gas and time",
+    "date": "2022-11",
+    "severity": "Medium",
+    "entry_function": "finalize",
+    "steps": [
+      "Attacker submits a bid with baseAmount set to 0 in the encrypted message payload",
+      "Auction concludes and seller attempts to call finalize() to process bids",
+      "The finalize function iterates through the sorted bids array",
+      "For the malicious bid, the contract decrypts the message and extracts baseAmount = 0",
+      "The contract attempts to calculate quotePerBase using mulDivDown with baseAmount as the divisor",
+      "Division by zero causes the entire finalize transaction to revert, permanently blocking auction settlement"
+    ],
+    "code_snippet": "uint256 quotePerBase = FixedPointMathLib.mulDivDown(b.quoteAmount, type(uint128).max, baseAmount);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Auction must contain at least one bid with baseAmount equal to zero",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must have ability to submit bids to the auction",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "finalize() must be called after auction end time and after reveal()",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must provide minimum quote token amount (can be minimal, e.g., 1 wei)",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The finalize function contains a loop that iterates through all bids to calculate clearing prices",
+    "Within the loop, the contract decrypts bid messages and extracts baseAmount without validation",
+    "The quotePerBase calculation uses mulDivDown which reverts when the denominator (baseAmount) is zero",
+    "An attacker can exploit this by submitting a bid with baseAmount = 0 encrypted in the message",
+    "When finalize() processes this bid, the division by zero causes an unhandled revert",
+    "This revert propagates and blocks the entire auction finalization, resulting in a griefing attack"
+  ],
+  "metadata": {
+    "solodit_id": "5828",
+    "source_link": "https://code4rena.com/reports/2022-11-size",
+    "quality_score": 5,
+    "tags": [
+      "DOS"
+    ],
+    "ingested_at": "2026-02-19T00:03:10.973039+00:00",
+    "title": "[M-07] Denial of service when `baseAmount` is equal to zero",
+    "impact": "MEDIUM"
+  }
+}

@@ -1,0 +1,292 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="staking_rewards" subcategory="reward_rate_manipulation">
+  <vulnerability category="staking_rewards" subcategory="reward_rate_manipulation">
+    <pattern>double_recovery_via_shared_token_address_in_segregated_accounting</pattern>
+    <exploit>
+      <protocol>Streaming Protocol</protocol>
+      <loss>All reward tokens and equivalent value of deposit tokens (double recovery of contract balance)</loss>
+      <date/>
+      <severity>HIGH</severity>
+      <entry_function>recoverTokens</entry_function>
+      <steps>
+        <step index="1">Configure stream such that depositToken and rewardToken point to the same token address</step>
+        <step index="2">Fund stream with reward tokens and accumulate user deposits to create a combined contract balance tracked by separate internal accounting variables</step>
+        <step index="3">After lock periods expire, call recoverTokens with the shared token address to execute deposit recovery branch, calculating excess as total_balance - deposit_obligations (erroneously including reward funds)</step>
+        <step index="4">Call recoverTokens again with the same token address to execute reward recovery branch, calculating excess against remaining balance and reward_obligations (erroneously capturing deposit funds)</step>
+      </steps>
+      <code_snippet>function recoverTokens(address token, address recipient) public lock {
+    require(msg.sender == streamCreator, &quot;!creator&quot;);
+    if (token == depositToken) {
+        require(block.timestamp &gt; endDepositLock, &quot;time&quot;);
+        uint256 excess = ERC20(token).balanceOf(address(this)) - (depositTokenAmount - redeemedDepositTokens);
+        ERC20(token).safeTransfer(recipient, excess);
+        return;
+    }
+    if (token == rewardToken) {
+        require(block.timestamp &gt; endRewardLock, &quot;time&quot;);
+        uint256 excess = ERC20(token).balanceOf(address(this)) - (rewardTokenAmount + rewardTokenFeeAmount);
+        ERC20(token).safeTransfer(recipient, excess);
+        return;
+    }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">depositToken address equals rewardToken address (same underlying asset)</precondition>
+      <precondition type="timing" level="REQUIRED">block.timestamp exceeds endDepositLock and endRewardLock time constraints</precondition>
+      <precondition type="access" level="REQUIRED">msg.sender is streamCreator</precondition>
+      <precondition type="economic" level="REQUIRED">contract holds non-zero balances for both deposits and rewards</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The contract permits depositToken and rewardToken to be identical, creating a single underlying asset pool with dual logical accounting (depositTokenAmount vs rewardTokenAmount)</step>
+      <step index="2">When recoverTokens is called with the shared token address, the deposit branch calculates excess using balanceOf (total combined balance) minus only deposit obligations, effectively capturing reward funds as 'excess deposit'</step>
+      <step index="3">After the first transfer removes reward funds, the second invocation (or branch execution) calculates reward excess using the new balance minus reward obligations, capturing deposit funds that should be reserved for users</step>
+      <step index="4">The aggregate effect allows the stream creator to recover both reward and deposit balances in excess of legitimate recoverable amounts, constituting theft of user funds</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>1127</solodit_id>
+      <source_link>https://code4rena.com/reports/2021-11-streaming</source_link>
+      <quality_score>4</quality_score>
+      <tags>Business Logic, Deposit/Reward tokens</tags>
+      <ingested_at>2026-02-19T03:18:25.997926+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="staking_rewards" subcategory="reward_rate_manipulation">
+    <pattern>Lazy checkpoint accounting desynchronization on collateral ownership transfers enabling duplicate reward accrual</pattern>
+    <exploit>
+      <protocol>Yield</protocol>
+      <loss>Extraction of additional protocol yield through double-counting of collateral</loss>
+      <date>2022-01</date>
+      <severity>HIGH</severity>
+      <entry_function>Ladle.give()</entry_function>
+      <steps>
+        <step index="1">Attacker checkpoints balance while owning vault containing collateral</step>
+        <step index="2">Attacker transfers vault ownership to secondary account without triggering checkpoint update</step>
+        <step index="3">Secondary account invokes checkpoint, registering the same collateral under new ownership</step>
+        <step index="4">Both accounts simultaneously accrue rewards on the identical collateral amount</step>
+      </steps>
+      <code_snippet>function _getDepositedBalance(address account_) internal view override returns (uint256) {
+    if (account_ == address(0) || account_ == collateralVault) {
+        return 0;
+    }
+    bytes12[] memory userVault = vaults[account_];
+    uint256 collateral;
+    DataTypes.Balances memory balance;
+    uint256 userVaultLength = userVault.length;
+    for (uint256 i = 0; i &lt; userVaultLength; i++) {
+        if (cauldron.vaults(userVault[i]).owner == account_) {
+            balance = cauldron.balances(userVault[i]);
+            collateral = collateral + balance.ink;
+        }
+    }
+    return _balanceOf[account_] + collateral;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault must contain collateral tokens</precondition>
+      <precondition type="access" level="REQUIRED">Protocol permits transfer of vault ownership between accounts</precondition>
+      <precondition type="state" level="REQUIRED">Reward calculation uses checkpointed balances rather than real-time tracking</precondition>
+      <precondition type="timing" level="REQUIRED" inferred="true">Checkpoint must occur before ownership transfer by original owner</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Reward distribution mechanism relies on checkpointed balances calculated from current vault ownership state</step>
+      <step index="2">Vault ownership transfers are processed by external management contracts without notifying the reward checkpoint system</step>
+      <step index="3">Checkpoint updates are lazy and only triggered on explicit interactions, not on underlying ownership changes</step>
+      <step index="4">This architectural separation allows sequential checkpointing by previous and new owners to capture identical collateral in separate reward accrual calculations</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>1350</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-01-yield</source_link>
+      <quality_score>4</quality_score>
+      <tags>Deposit/Reward tokens</tags>
+      <ingested_at>2026-02-19T03:19:53.997028+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="staking_rewards" subcategory="reward_rate_manipulation">
+    <pattern>Unauthorized Reward Rate Manipulation via Staking Contract Reuse</pattern>
+    <exploit>
+      <protocol>Popcorn</protocol>
+      <loss>99% of reward token balance theft</loss>
+      <date>2023-01</date>
+      <severity>HIGH</severity>
+      <entry_function>changeStakingRewardSpeeds</entry_function>
+      <steps>
+        <step index="1">Deploy a new vault using the target staking contract as its staking module to gain creator privileges</step>
+        <step index="2">Call changeStakingRewardSpeeds to set an arbitrarily high rewardsPerSecond value without bound checking</step>
+        <step index="3">Wait a short duration (e.g., 12 seconds) for rewards to accrue at the artificially inflated rate</step>
+        <step index="4">Invoke claimRewards to withdraw approximately 99% of the staking contract's reward token balance</step>
+      </steps>
+      <code_snippet>controller.changeStakingRewardsSpeeds(targets, rewardTokens, rewardsSpeeds);
+// where rewardsSpeeds[0] = 990_099_990 ether</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Attacker can deploy a vault using any existing staking contract without ownership verification</precondition>
+      <precondition type="state" level="REQUIRED">Target staking contract holds sufficient reward tokens to make extraction profitable</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Cost of deploying vault and minimum deposit is significantly less than rewards extracted</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The vault controller lacks authorization checks when attaching existing staking contracts to newly created vaults, granting arbitrary users administrative control over shared staking infrastructure</step>
+      <step index="2">The reward speed modification function accepts unbounded input values without validating against reasonable distribution timelines or total available rewards</step>
+      <step index="3">The reward end timestamp calculation contains a logical flaw that erroneously extends the distribution window, compounding the extraction potential</step>
+      <step index="4">By combining unauthorized administrative access with unparameterized rate configuration, an attacker can temporarily hyper-inflate reward accrual to drain the contract within minimal time windows</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>21994</solodit_id>
+      <source_link>https://code4rena.com/reports/2023-01-popcorn</source_link>
+      <quality_score>5</quality_score>
+      <tags>Access Control, Business Logic, Deposit/Reward tokens</tags>
+      <ingested_at>2026-02-19T03:20:42.578300+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="staking_rewards" subcategory="reward_rate_manipulation">
+    <pattern>Mismatched decimal precision between reward accumulator and token decimals causing reward underpayment</pattern>
+    <exploit>
+      <protocol>Blueberry</protocol>
+      <loss>Users receive approximately 10^9 times fewer reward tokens than entitled (substantial reward loss due to precision truncation)</loss>
+      <date>2023-02</date>
+      <severity>HIGH</severity>
+      <entry_function>burn(uint256 id, uint256 amount)</entry_function>
+      <steps>
+        <step index="1">User closes farming position by calling burn() on wrapped ICHI farm contract to withdraw LP tokens and claim rewards</step>
+        <step index="2">Contract harvests pending ICHI v1 rewards (9 decimals) from farm, converts them to ICHI v2 (18 decimals), and retrieves pool info with 9-decimal accumulators</step>
+        <step index="3">Contract calculates reward share by multiplying 9-decimal accumulator by 18-decimal LP amount and incorrectly dividing by 1e18, yielding 9-decimal precision result</step>
+        <step index="4">Contract transfers the truncated 9-decimal value to user as an 18-decimal token, resulting in massive underpayment of farming rewards</step>
+      </steps>
+      <code_snippet>uint256 stIchi = (stIchiPerShare * amount).divCeil(1e18);
+uint256 enIchi = (enIchiPerShare * amount) / 1e18;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Contract must have accumulated rewards where enIchiPerShare &gt; stIchiPerShare</precondition>
+      <precondition type="access" level="REQUIRED">Caller must hold WIchiFarm ERC-1155 tokens representing the farming position being closed</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Non-zero reward difference must exist between current and initial share values to trigger transfer</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">ICHI v1 reward token uses 9 decimals while ICHI v2 uses 18 decimals, requiring conversion and careful scaling</step>
+      <step index="2">The ICHI farm's accIchiPerShare accumulator maintains 9-decimal precision consistent with legacy ICHI v1 token</step>
+      <step index="3">The burn function assumes 18-decimal precision for accumulators and divides by 1e18, but since inputs are 9-decimal, the result loses 9 digits of precision</step>
+      <step index="4">Transferring this truncated value to the 18-decimal ICHI v2 token effectively divides the intended reward amount by 10^9, causing users to receive substantially fewer tokens than entitled</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6638</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/319</source_link>
+      <quality_score>5</quality_score>
+      <tags>Configuration, Decimals, Deposit/Reward tokens</tags>
+      <ingested_at>2026-02-19T03:21:12.601642+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="staking_rewards" subcategory="reward_rate_manipulation">
+    <pattern>Stranded rewards in intermediary contract due to missing reward forwarding logic after harvesting during stake modification, allowing subsequent users to claim accumulated rewards intended for prior depositors</pattern>
+    <exploit>
+      <protocol>Blueberry</protocol>
+      <loss>Permanent loss of accumulated ICHI staking rewards to MEV bots or subsequent users</loss>
+      <date>2023-02</date>
+      <severity>HIGH</severity>
+      <entry_function>openPositionFarm</entry_function>
+      <steps>
+        <step index="1">User holds existing farming position with accumulated ICHI rewards</step>
+        <step index="2">User calls openPositionFarm() to deposit additional funds, triggering wIchiFarm.burn() on existing collateral</step>
+        <step index="3">Burn function harvests pending rewards to the spell contract but openPositionFarm omits the doRefund(ICHI) call to transfer rewards to the user</step>
+        <step index="4">Harvested rewards remain stranded in the contract balance</step>
+        <step index="5">Subsequent user or MEV bot calls closePositionFarm(), invoking doRefund(ICHI) which transfers the entire contract balance including the stranded rewards to the caller</step>
+      </steps>
+      <code_snippet>bank.takeCollateral(collSize);
+wIchiFarm.burn(collId, collSize);
+// Missing: doRefund(ICHI);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Victim must have accumulated pending rewards in existing staking position prior to deposit</precondition>
+      <precondition type="access" level="REQUIRED">Victim must invoke openPositionFarm() to add to existing position, triggering the reward harvest</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">Contract must hold non-zero balance of reward tokens harvested from the victim's position</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must call closePositionFarm() or similar function that triggers doRefund() to claim the stranded rewards</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">wIchiFarm.burn() harvests pending rewards to the contract address and calculates the reward amount based on share deltas</step>
+      <step index="2">openPositionFarm() invokes burn() when collateral exists but lacks the subsequent doRefund(ICHI) call present in closePositionFarm()</step>
+      <step index="3">The absence of reward forwarding logic causes harvested ICHI to accumulate in the spell contract rather than being distributed to the rightful owner</step>
+      <step index="4">closePositionFarm() demonstrates correct behavior by calling doRefund(ICHI) after burn(), which refunds the contract's full reward token balance to msg.sender</step>
+      <step index="5">Consequently, any user calling closePositionFarm() will receive all stranded rewards from previous depositors who added to their positions</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6639</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/158</source_link>
+      <quality_score>5</quality_score>
+      <tags>Configuration, Deposit/Reward tokens, Missing-Logic</tags>
+      <ingested_at>2026-02-19T03:22:04.318889+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="staking_rewards" subcategory="reward_rate_manipulation">
+    <pattern>Missing asset refund in position closure function leading to locked funds</pattern>
+    <exploit>
+      <protocol>Blueberry</protocol>
+      <loss>LP tokens permanently locked in contract (user funds stuck)</loss>
+      <date>2023-02</date>
+      <severity>HIGH</severity>
+      <entry_function>closePosition() or closePositionFarm() -&gt; withdrawInternal()</entry_function>
+      <steps>
+        <step index="1">User opens a leveraged position in IchiVaultSpell, resulting in LP tokens held as collateral by the contract</step>
+        <step index="2">User initiates withdrawal by calling closePosition() or closePositionFarm(), specifying amountLpWithdraw &gt; 0 to receive LP tokens directly</step>
+        <step index="3">Contract unwinds the position, withdraws underlying tokens from Compound, and calculates LP tokens to hold back, but omits the transfer to the user</step>
+        <step index="4">LP tokens remain in the Spell contract balance instead of being returned to the user, resulting in permanent loss of these assets</step>
+      </steps>
+      <code_snippet>function withdrawInternal(...) internal {
+    // ... removes collateral, withdraws from vault ...
+    doRefund(borrowToken);
+    doRefund(collToken);
+    // Missing: doRefund(address(vault));
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">User must have an active position with LP tokens collateralized in the spell contract</precondition>
+      <precondition type="access" level="REQUIRED">Withdrawal function must be called with amountLpWithdraw parameter greater than zero</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The withdrawInternal() function handles the logic for closing positions and returning assets to users</step>
+      <step index="2">The function parameter amountLpWithdraw explicitly indicates user intent to receive LP tokens rather than underlying assets</step>
+      <step index="3">While the code calculates amtLPToRemove as vault.balanceOf(address(this)) - amountLpWithdraw, it never executes a transfer for the amountLpWithdraw portion to the user</step>
+      <step index="4">The omission of doRefund(address(vault)) means the retained LP tokens accumulate in the contract balance, permanently locking user funds without recovery mechanism</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6640</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/151</source_link>
+      <quality_score>5</quality_score>
+      <tags>Deposit/Reward tokens, Missing-Logic</tags>
+      <ingested_at>2026-02-19T03:23:00.555432+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="staking_rewards" subcategory="reward_rate_manipulation">
+    <pattern>Incomplete Interest Accrual Across Multi-Token Positions</pattern>
+    <exploit>
+      <protocol>Blueberry</protocol>
+      <loss>Accumulation of bad debt from unliquidated underwater positions</loss>
+      <date>2023-02</date>
+      <severity>HIGH</severity>
+      <entry_function>execute</entry_function>
+      <steps>
+        <step index="1">User establishes a position with outstanding debt across multiple tokens (e.g., Token A and Token B)</step>
+        <step index="2">User interacts with the protocol via borrow/repay/lend/withdrawLend on Token A, triggering poke(TokenA) only</step>
+        <step index="3">Protocol evaluates isLiquidatable by iterating through all position debts, using stale totalDebt values for Token B</step>
+        <step index="4">Position appears solvent due to understated debt values for non-updated tokens, bypassing liquidation revert</step>
+        <step index="5">User continues operating an effectively insolvent position, exacerbating protocol bad debt</step>
+      </steps>
+      <code_snippet>bank.totalDebt is read for all debt tokens without prior poke() accrual (BlueBerryBank.sol#L451-L475); isLiquidatable check occurs after single-token poke (BlueBerryBank.sol#L607)</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Position holds active debt in two or more distinct tokens simultaneously</precondition>
+      <precondition type="state" level="REQUIRED">Secondary debt tokens (not interacted with) have pending accrued interest since last poke</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">No concurrent transaction has triggered poke() on secondary debt tokens immediately prior</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Lending protocols calculate current debt by multiplying principal by an increasing interest accumulation index that grows over time</step>
+      <step index="2">To optimize gas costs, protocols implement lazy interest accrual via poke() functions that update indices only when a specific token is interacted with</step>
+      <step index="3">When a position contains multiple debt tokens, operations on one token only trigger poke() for that specific token, leaving other tokens' interest indices stale</step>
+      <step index="4">Liquidation eligibility checks iterate over all position debts using bank.totalDebt, which relies on the last updated interest index for each token</step>
+      <step index="5">Stale indices for non-interacted tokens report lower debt values than actual, causing the total position debt to be understated and allowing insolvent positions to evade liquidation</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6641</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/140</source_link>
+      <quality_score>5</quality_score>
+      <tags>Deposit/Reward tokens, Missing-Logic</tags>
+      <ingested_at>2026-02-19T03:23:56.857451+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

@@ -1,0 +1,60 @@
+{
+  "entry_id": "dos/griefing#2939",
+  "category": "dos",
+  "subcategory": "griefing",
+  "vulnerability_pattern": "Inline Privileged Transfer Blocking User Operations",
+  "exploit_instance": {
+    "protocol": "Putty",
+    "loss": "User strike funds locked indefinitely, withdrawal functionality frozen",
+    "date": "2022-06",
+    "severity": "MEDIUM",
+    "entry_function": "withdraw",
+    "steps": [
+      "User initiates withdrawal to retrieve strike amount from an expired or exercised position",
+      "Contract calculates protocol fee and executes push transfer of fee tokens to owner() address",
+      "Fee transfer reverts due to owner being zero address or ERC777 tokensReceived hook rejection",
+      "Revert propagates blocking user from accessing their principal strike funds"
+    ],
+    "code_snippet": "if (fee > 0) {\n    feeAmount = (order.strike * fee) / 1000;\n    ERC20(order.baseAsset).safeTransfer(owner(), feeAmount);\n}\nERC20(order.baseAsset).safeTransfer(msg.sender, order.strike - feeAmount);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Protocol fee rate is configured to a non-zero value",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Owner address is set to zero address or a contract that reverts on token receipt",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Base asset token reverts on zero-address transfers or implements ERC777 hooks",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The withdrawal function implements a push pattern where fees are transferred directly to the owner during the user withdrawal execution",
+    "If the owner address is invalid (zero) or malicious (implementing reverting ERC777 hooks), the token transfer operation will revert",
+    "Because the fee transfer is a mandatory step in the execution path before user funds are released, the revert aborts the entire transaction",
+    "Consequently, users are denied access to their strike funds due to the owner address state or behavior, resulting in a griefing denial of service"
+  ],
+  "metadata": {
+    "solodit_id": "2939",
+    "source_link": "https://code4rena.com/reports/2022-06-putty",
+    "quality_score": 4,
+    "tags": [
+      "DOS",
+      "ERC20",
+      "ERC777",
+      "Withdraw Pattern"
+    ],
+    "ingested_at": "2026-02-18T23:35:44.791751+00:00",
+    "title": "[M-06] [Denial-of-Service] Contract Owner Could Block Users From Withdrawing Their Strike",
+    "impact": "MEDIUM"
+  }
+}

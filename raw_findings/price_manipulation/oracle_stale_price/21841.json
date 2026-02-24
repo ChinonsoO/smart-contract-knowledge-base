@@ -1,0 +1,114 @@
+{
+  "assignment": {
+    "category": "price_manipulation",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "price_manipulation.oracle_stale_price"
+    ],
+    "subcategory": "oracle_stale_price"
+  },
+  "finding": {
+    "auditfirm_id": "6",
+    "auditfirms_auditfirm": {
+      "logo_square": "spearbit_square.png",
+      "name": "Spearbit"
+    },
+    "bookmarked": false,
+    "content": "## Severity: Medium Risk\n\n## Context\n`UNI_V3Validator.sol#L126-L130`\n\n## Description\n`UNI_V3Validator.validateAndParse()` checks the state of the Uniswap V3 position. This includes checking the LP value through `LiquidityAmounts.getAmountsForLiquidity`.\n\n```solidity\n//get pool state\n//get slot 0\n(uint160 poolSQ96, , , , , , ) = IUniswapV3PoolState(\n    V3_FACTORY.getPool(token0, token1, fee)\n).slot0();\n(uint256 amount0, uint256 amount1) = LiquidityAmounts.getAmountsForLiquidity(\n    poolSQ96,\n    TickMath.getSqrtRatioAtTick(tickLower),\n    TickMath.getSqrtRatioAtTick(tickUpper),\n    liquidity\n);\n```\n- **LiquidityAmounts.sol#L177-L221**\n\nWhen we deep dive into `getAmountsForLiquidity`, we see three cases: \n1. Price is below the range \n2. Price is within the range \n3. Price is above the range\n\n```solidity\nfunction getAmountsForLiquidity(\n    uint160 sqrtRatioX96,\n    uint160 sqrtRatioAX96,\n    uint160 sqrtRatioBX96,\n    uint128 liquidity\n) internal pure returns (uint256 amount0, uint256 amount1) {\n    unchecked {\n        if (sqrtRatioAX96 > sqrtRatioBX96)\n            (sqrtRatioAX96, sqrtRatioBX96) = (sqrtRatioBX96, sqrtRatioAX96);\n        if (sqrtRatioX96 <= sqrtRatioAX96) {\n            amount0 = getAmount0ForLiquidity(\n                sqrtRatioAX96,\n                sqrtRatioBX96,\n                liquidity\n            );\n        } else if (sqrtRatioX96 < sqrtRatioBX96) {\n            amount0 = getAmount0ForLiquidity(\n                sqrtRatioX96,\n                sqrtRatioBX96,\n                liquidity\n            );\n            amount1 = getAmount1ForLiquidity(\n                sqrtRatioAX96,\n                sqrtRatioX96,\n                liquidity\n            );\n        } else {\n            amount1 = getAmount1ForLiquidity(\n                sqrtRatioAX96,\n                sqrtRatioBX96,\n                liquidity\n            );\n        }\n    }\n}\n```\n\nFor simplicity, we can break into `getAmount1ForLiquidity`.\n\n```solidity\n/// @notice Computes the amount of token1 for a given amount of liquidity and a price range\n/// @param sqrtRatioAX96 A sqrt price representing the first tick boundary\n/// @param sqrtRatioBX96 A sqrt price representing the second tick boundary\n/// @param liquidity The liquidity being valued\n/// @return amount1 The amount of token1\nfunction getAmount1ForLiquidity(\n    uint160 sqrtRatioAX96,\n    uint160 sqrtRatioBX96,\n    uint128 liquidity\n) internal pure returns (uint256 amount1) {\n    unchecked {\n        if (sqrtRatioAX96 > sqrtRatioBX96)\n            (sqrtRatioAX96, sqrtRatioBX96) = (sqrtRatioBX96, sqrtRatioAX96);\n        return FullMathUniswap.mulDiv(\n            liquidity,\n            sqrtRatioBX96 - sqrtRatioAX96,\n            FixedPoint96.Q96\n        );\n    }\n}\n```\n\nWe find the amount is calculated as `amount = liquidity * (upper price - lower price)`. When the `slot0.poolSQ96` is in LP range, the lower price is the `slot0.poolSQ96`, and the closer slot0 is to `lowerTick`, the smaller the `amount1` is.\n\nThis is vulnerable to price manipulation attacks as `IUniswapV3PoolState.slot0.poolSQ96` is effectively the spot price. Attackers can acquire huge funds through flash loans and shift the `slot0` by doing large swaps on Uniswap.\n\nAssume the following scenario:\n- The strategist signs a lien that allows the borrower to provide an ETH-USDC position with >1,000,000 USDC and borrow 1,000,000 USDC from the vault.\n- The attacker can first provide 1 ETH worth of LP at price range 2,000,000 ~ 2,000,001.\n- The attacker borrows a flash loan to manipulate the price of the pool and now the `slot0.poolSQ96 = sqrt(2,000,000)` (ignoring the decimal differences).\n- The `getAmountsForLiquidity` values the LP positions with the spot price, and finds the LP has 1 * 2,000,000 USDC in the position. The attacker borrows 2,000,000.\n- The attacker restores the price of the Uniswap pool and takes the profit to repay the flash loan.\n\nNote that the project team has stated clearly that `UNI_V3Validator` will not be used before the audit. This issue is filed to provide information to the codebase.\n\n## Recommendation\nFetch price from a reliable price oracle instead of `slot0`. Also, it is recommended to document the risk of `UNI_V3Validator` in the codebase or documentation.",
+    "contest_id": "",
+    "contest_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Astaria-Spearbit-Security-Review-July.pdf",
+    "contest_prize_txt": "",
+    "finders_count": 3,
+    "firm_logo_square": "spearbit_square.png",
+    "firm_name": "Spearbit",
+    "general_score": 2,
+    "github_link": "",
+    "id": "21841",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Saw-Mon and Natalie"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Jonah1005"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Blockdev"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Uniswap"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Stale Price"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Flash Loan"
+        }
+      }
+    ],
+    "kind": "PDF",
+    "pdf_link": "https://solodit-bucket.s3.amazonaws.com/storage/reports/spearbit/Astaria-Spearbit-Security-Review-July.pdf",
+    "pdf_page_from": 29,
+    "protocol_id": "41",
+    "protocol_name": "Astaria",
+    "protocols_protocol": {
+      "name": "Astaria",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "RWA"
+          },
+          "score": 1
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Staking Pool"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "NFT Lending"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "uni_v3validator-fetches-spot-prices-that-may-lead-to-price-manipulation-attacks-spearbit-none-astaria-pdf",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Astaria-Spearbit-Security-Review-July.pdf",
+    "sponsor_link": "",
+    "sponsor_name": null,
+    "summary": "\nThis bug report details a vulnerability in the UNI_V3Validator.sol code. The vulnerability is related to the LiquidityAmounts.getAmountsForLiquidity function which is used to check the state of the Uniswap V3 position. This function has three cases - price is below the range, price is within the range, and price is above the range. \n\nThe issue is that the LiquidityAmounts.getAmountsForLiquidity function values the LP positions with the spot price. This is vulnerable to price manipulation attacks as IUniswapV3PoolState.slot0.poolSQ96 is effectively the spot price. Attackers can acquire huge funds through flash loans and shift the slot0 by doing large swaps on Uniswap. \n\nThe recommendation is to fetch the price from a reliable price oracle instead of slot0. Additionally, the risk of UNI_V3Validator should be documented in the codebase or documentation.",
+    "title": "UNI_V3Validator fetches spot prices that may lead to price manipulation attacks"
+  }
+}

@@ -1,0 +1,65 @@
+{
+  "entry_id": "reentrancy/cross_function_reentrancy#6096",
+  "category": "reentrancy",
+  "subcategory": "cross_function_reentrancy",
+  "vulnerability_pattern": "Cross-function reentrancy via ERC777 hooks manipulating AMM reserve calculations",
+  "exploit_instance": {
+    "protocol": "Caviar",
+    "loss": "Fund drainage (demonstrated extraction of 9.4% of pool reserves in PoC)",
+    "date": "2022-12",
+    "severity": "HIGH",
+    "entry_function": "buy",
+    "steps": [
+      "Attacker calls buy() specifying outputAmount of fractional tokens, triggering _transferFrom() which reduces fractional token reserves",
+      "During the ERC777 base token transfer (safeTransferFrom), the tokensReceived hook executes before the base token balance updates, allowing reentrancy into buy()",
+      "Reentrant buy() calls calculate buyQuote using stale base token reserves but reduced fractional token reserves, yielding artificially low inputAmount requirements",
+      "Repeated reentrancy (6 iterations) accumulates fractional tokens at progressively lower prices while base token reserves remain unchanged in calculations",
+      "Attacker calls sell() to exchange accumulated fractional tokens for base tokens at inflated rates due to depleted fractional reserves, extracting profit"
+    ],
+    "code_snippet": "function buy(uint256 outputAmount, uint256 maxInputAmount) public payable returns (uint256 inputAmount) {\n    inputAmount = buyQuote(outputAmount);\n    require(inputAmount <= maxInputAmount, \"Slippage: amount in\");\n    // Effect: updates fractional balance\n    _transferFrom(address(this), msg.sender, outputAmount);\n    // Interaction: ERC777 hook enables reentrancy before base balance updates\n    ERC20(baseToken).safeTransferFrom(msg.sender, address(this), inputAmount);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Base token implements ERC777 standard with tokensReceived callback hooks",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Function updates fractional token balance (effects) before completing base token transfer (interactions)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Price calculation relies on current token balances/reserves rather than cached state",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker possesses sufficient base tokens to satisfy maxInputAmount for initial buy iteration",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "ERC777 tokens execute recipient callbacks during transfers, enabling reentrancy before the token balance state is updated",
+    "The buy function follows a checks-effects-interactions pattern but the 'effects' (fractional token transfer) alter the reserve state while 'interactions' (base token transfer) allow external code execution",
+    "During reentrancy, buyQuote calculates prices using the contract's current balances: base token reserves remain unchanged (transfer not complete) while fractional token reserves are depleted (transfer already executed)",
+    "This reserve asymmetry causes successive buy iterations to require increasingly smaller base token inputs for the same fractional token output",
+    "The attacker accumulates discounted fractional tokens through multiple reentrant buys, then sells them against the unchanged base reserves to extract value from the pool"
+  ],
+  "metadata": {
+    "solodit_id": "6096",
+    "source_link": "https://code4rena.com/reports/2022-12-caviar",
+    "quality_score": 5,
+    "tags": [
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:55:30.679453+00:00",
+    "title": "[H-01] Reentrancy in buy function for ERC777 tokens allows buying funds with considerable discount",
+    "impact": "HIGH"
+  }
+}

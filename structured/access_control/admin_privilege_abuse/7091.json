@@ -1,0 +1,60 @@
+{
+  "entry_id": "access_control/admin_privilege_abuse#7091",
+  "category": "access_control",
+  "subcategory": "admin_privilege_abuse",
+  "vulnerability_pattern": "Admin fee distribution uses push-based token transfers inside core state-changing flows, allowing a privileged party to make transfers revert (via blacklisting/callback behavior) and thereby permanently DoS vault operations and lock user funds",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Vault operations (deposit/withdraw/finalize/etc.) can be blocked if manager fee transfer reverts, making vault funds effectively inaccessible until the failure condition is removed",
+    "date": "",
+    "severity": "HIGH",
+    "entry_function": "calculateAndDistributeManagerFees()",
+    "steps": [
+      "A manager address is set (potentially an unknown/malicious party) such that fee distribution will attempt to transfer tokens to it.",
+      "A vault token used for manager fees is one that can revert on transfer due to external conditions (e.g., blacklist-based ERC20) or callback-related behavior (e.g., ERC777 hooks).",
+      "When any function that depends on fee distribution is called (deposit/withdraw/setManager/claimManagerFees/initiateFinalization/finalize), it executes calculateAndDistributeManagerFees().",
+      "The internal loop calls safeTransfer(manager, amount) and a single reverting token transfer causes the entire transaction to revert, preventing the dependent operation from completing.",
+      "Repeated attempts continue to revert, resulting in a persistent denial of service that blocks user interactions and makes funds inaccessible through normal flows."
+    ],
+    "code_snippet": "function calculateAndDistributeManagerFees() internal {\n    ...\n    for (uint256 i = 0; i < amounts.length; i++) {\n        tokens[i].safeTransfer(manager, amounts[i]);\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Attacker controls or influences the manager role/address (or becomes the manager) so fee transfers target an address that can trigger transfer failure.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "At least one vault-held token used in fee distribution can revert on transfer to the manager (e.g., blacklist-enabled token where manager is blacklisted, or callback token with problematic hook behavior).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Core user/admin functions are implemented to depend on successful execution of calculateAndDistributeManagerFees(), so a revert in fee transfer bubbles up and blocks those operations.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The fee distribution function performs external token transfers to a manager inside a loop, and any revert will revert the entire call.",
+    "Multiple critical functions are described as depending on this fee distribution call, so a revert becomes a systemic denial of service across deposits, withdrawals, and lifecycle actions.",
+    "A privileged (manager) party can intentionally select or maintain conditions that make transfers fail (e.g., being blacklisted on a blacklist-capable token) and thereby abuse admin privilege to lock the vault.",
+    "Tokens with callback behavior or transfer restrictions introduce non-deterministic or externally-controlled revert conditions, increasing the risk of permanent blockage.",
+    "Using a pull-based claim pattern decouples fee accounting from core flows, preventing fee transfer failures from blocking vault operations."
+  ],
+  "metadata": {
+    "solodit_id": "7091",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Gauntlet-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Admin",
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-18T17:43:29.599367+00:00",
+    "title": "Malicious manager could cause Vault funds to be inaccessible",
+    "impact": "HIGH"
+  }
+}

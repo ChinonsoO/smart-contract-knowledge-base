@@ -1,0 +1,64 @@
+{
+  "entry_id": "business_logic/incorrect_accounting#6252",
+  "category": "business_logic",
+  "subcategory": "incorrect_accounting",
+  "vulnerability_pattern": "Untrusted payer parameter in an unpermissioned accounting/rebalancing function enables arbitrary third-party spending via existing token allowance, allowing an attacker to externalize deficit/shortfall charges onto a victim",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Victim's entire approved quote-token allowance can be drained by forcing them to pay an artificially created swap shortfall",
+    "date": "2023-01",
+    "severity": "HIGH",
+    "entry_function": "PerpDepository.rebalance(uint256,uint256,uint160,uint24,int8,address)",
+    "steps": [
+      "Victim approves the depository contract to spend quote tokens (e.g., to cover an expected rebalance shortfall).",
+      "Attacker calls the public rebalance/rebalanceLite function and sets the `account` parameter to the victim address (payer chosen by attacker).",
+      "Attacker chooses malicious swap parameters and/or sandwiches the swap to worsen execution and maximize the resulting shortfall.",
+      "The contract computes a positive shortfall and pulls quote tokens from the victim via transferFrom(account, ...) up to the victim's allowance, transferring funds to the depository and consuming the victim's approval."
+    ],
+    "code_snippet": "if (shortFall > 0) {\n    IERC20(quoteToken).transferFrom(\n        account,\n        address(this),\n        uint256(shortFall)\n    );\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "The function is callable by any external account (no authorization) and accepts a user-supplied `account` payer address that is used in transferFrom.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The targeted victim must have granted a non-zero ERC20 allowance for the quote token to the contract, and must have sufficient balance to cover the forced shortfall.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "A shortfall must be realizable (shortFall > 0), and can be increased by adverse swap execution so that the transferFrom amount approaches the victim's allowance.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attacker benefits from timing/MEV (e.g., sandwiching) or front-running around victim approvals/rebalance expectations to maximize shortfall and drain allowance before victim revokes it.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The rebalance entrypoint is unpermissioned and routes to negative-PnL rebalancing where deficits are accounted as a `shortFall`.",
+    "The payer of the deficit is not bound to msg.sender; instead an attacker-controlled `account` parameter is passed through to the internal function.",
+    "When shortFall > 0, the contract performs `transferFrom(account, address(this), shortFall)`, meaning any address with prior allowance can be charged without consent for that call.",
+    "Because swap parameters are also attacker-influenced and the swap can be sandwiched, the attacker can intentionally worsen execution to enlarge shortFall, thereby draining the victim's approved amount."
+  ],
+  "metadata": {
+    "solodit_id": "6252",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Allowance",
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T18:22:05.850674+00:00",
+    "title": "H-1: PerpDespository#reblance and rebalanceLite can be called to drain funds from anyone who has approved PerpDepository",
+    "impact": "HIGH"
+  }
+}

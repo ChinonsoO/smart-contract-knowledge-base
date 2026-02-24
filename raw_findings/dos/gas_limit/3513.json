@@ -1,0 +1,99 @@
+{
+  "assignment": {
+    "category": "dos",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "dos.gas_limit"
+    ],
+    "subcategory": "gas_limit"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2022-10-rage-trade-judging/issues/67 \n\n## Found by \nctf\\_sec, 0x52\n\n## Summary\n\nDnGmxJuniorVaultManager#harvestFees grants fees to the senior vault by converting the WETH to USDC and staking it directly. The result is that the senior vault gains value indirectly by increasing the debt of the junior vault. If the junior vault is already at it's borrow cap this will push it's total borrow over the borrow cap causing DnGmxSeniorVault#availableBorrow to underflow and revert. This is called each time a user deposits or withdraws from the junior vault meaning that the junior vault can no longer deposit or withdraw.\n\n## Vulnerability Detail\n\n      if (_seniorVaultWethRewards > state.wethConversionThreshold) {\n          // converts senior tranche share of weth into usdc and deposit into AAVE\n          // Deposit aave vault share to AAVE in usdc\n          uint256 minUsdcAmount = _getTokenPriceInUsdc(state, state.weth).mulDivDown(\n              _seniorVaultWethRewards * (MAX_BPS - state.slippageThresholdSwapEthBps),\n              MAX_BPS * PRICE_PRECISION\n          );\n          // swaps weth into usdc\n          (uint256 aaveUsdcAmount, ) = state._swapToken(\n              address(state.weth),\n              _seniorVaultWethRewards,\n              minUsdcAmount\n          );\n\n          // supplies usdc into AAVE\n          state._executeSupply(address(state.usdc), aaveUsdcAmount);\n\n          // resets senior tranche rewards\n          state.seniorVaultWethRewards = 0;\n\nThe above lines converts the WETH owed to the senior vault to USDC and deposits it into Aave. Increasing the aUSDC balance of the junior vault.\n\n    function getUsdcBorrowed() public view returns (uint256 usdcAmount) {\n        return\n            uint256(\n                state.aUsdc.balanceOf(address(this)).toInt256() -\n                    state.dnUsdcDeposited -\n                    state.unhedgedGlpInUsdc.toInt256()\n            );\n    }\n\nThe amount of USDC borrowed is calculated based on the amount of aUSDC that the junior vault has. By depositing the fees directly above, the junior vault has effectively \"borrowed\" more USDC. This can be problematic if the junior vault is already at it's borrow cap.\n\n    function availableBorrow(address borrower) public view returns (uint256 availableAUsdc) {\n        uint256 availableBasisCap = borrowCaps[borrower] - IBorrower(borrower).getUsdcBorrowed();\n        uint256 availableBasisBalance = aUsdc.balanceOf(address(this));\n\n        availableAUsdc = availableBasisCap < availableBasisBalance ? availableBasisCap : availableBasisBalance;\n    }\n\nIf the vault is already at it's borrow cap then the line calculating `availableBasisCap` will underflow and revert.\n\n## Impact\n\navailableBorrow will revert causing deposits/withdraws to revert\n\n## Code Snippet\n\nhttps://github.com/sherlock-audit/2022-10-rage-trade/blob/main/dn-gmx-vaults/contracts/vaults/DnGmxSeniorVault.sol#L350-L355\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nCheck if borrowed exceeds borrow cap and return zero to avoid underflow:\n\n    function availableBorrow(address borrower) public view returns (uint256 availableAUsdc) {\n\n    +   uint256 borrowCap = borrowCaps[borrower];\n    +   uint256 borrowed = IBorrower(borrower).getUsdcBorrowed();\n\n    +   if (borrowed > borrowCap) return 0;\n\n    +   uint256 availableBasisCap = borrowCap - borrowed;\n\n    -   uint256 availableBasisCap = borrowCaps[borrower] - IBorrower(borrower).getUsdcBorrowed();\n        uint256 availableBasisBalance = aUsdc.balanceOf(address(this));\n\n        availableAUsdc = availableBasisCap < availableBasisBalance ? availableBasisCap : availableBasisBalance;\n    }\n\n## Discussion\n\n**0x00052**\n\nTypo. Only meant to mention #52",
+    "contest_id": "16",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/16",
+    "contest_prize_txt": "50000 USDC",
+    "finders_count": 2,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 3,
+    "github_link": "https://github.com/sherlock-audit/2022-10-rage-trade-judging/issues/67",
+    "id": "3513",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "0x52"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ctf\\_sec"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "DOS"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "104",
+    "protocol_name": "Rage Trade",
+    "protocols_protocol": {
+      "name": "Rage Trade",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Staking Pool"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "m-1-dngmxjuniorvaultmanagerharvestfees-can-push-junior-vault-borrowedusdc-above-borrow-cap-and-dos-vault-sherlock-rage-trade-rage-trade-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Rage Trade",
+    "summary": "\nThis bug report is about an issue found in the DnGmxJuniorVaultManager#harvestFees function of the 2022-10-rage-trade-judging project. The issue was discovered by ctf_sec and 0x52.\n\nThe issue is that the function grants fees to the senior vault by converting the WETH to USDC and staking it directly. This can cause the senior vault to gain value indirectly by increasing the debt of the junior vault. If the junior vault is already at its borrow cap, this will push its total borrow over the borrow cap, causing DnGmxSeniorVault#availableBorrow to underflow and revert. This is called each time a user deposits or withdraws from the junior vault, meaning that the junior vault can no longer deposit or withdraw.\n\nThe impact of this issue is that the availableBorrow function will revert, causing deposits and withdraws to revert. \n\nThe recommendation to fix this issue is to check if the borrowed amount exceeds the borrow cap and return zero to avoid an underflow.\n\nThe tool used to find this issue was manual review.",
+    "title": "M-1: DnGmxJuniorVaultManager#harvestFees can push junior vault borrowedUSDC above borrow cap and DOS vault"
+  }
+}

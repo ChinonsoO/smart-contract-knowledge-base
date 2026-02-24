@@ -1,0 +1,61 @@
+{
+  "entry_id": "timing/deadline_expiry#21188",
+  "category": "timing",
+  "subcategory": "deadline_expiry",
+  "vulnerability_pattern": "Race Condition Between Off-Chain State Snapshot and On-Chain Access Control",
+  "exploit_instance": {
+    "protocol": "Stake Link",
+    "loss": "Theft of staked assets via double claiming of LSD tokens",
+    "date": "N/A",
+    "severity": "MEDIUM",
+    "entry_function": "depositQueuedTokens",
+    "steps": [
+      "User calls depositQueuedTokens to deposit queued tokens into the staking pool, triggering the need for an off-chain accounting update",
+      "Off-chain system captures state data via getAccountData before invoking pauseForUpdate, creating a race condition window",
+      "User exploits the timing window by calling unqueueTokens to withdraw queued tokens before the contract is paused",
+      "Contract is paused via pauseForUpdate and updateDistribution is executed using the stale snapshot that includes the already-unqueued tokens",
+      "User claims LSD tokens for the queued amount they already withdrew, effectively stealing from the protocol"
+    ],
+    "code_snippet": "it('off-chain mechanism in an incorrect order can lead to user funds being stolen', async () => {\n  // depositQueuedTokens called, making room for accounting update\n  await sq.connect(signers[1]).depositQueuedTokens();\n  \n  // Wrong order: getAccountData called BEFORE pauseForUpdate\n  var a_data = await sq.getAccountData();\n  \n  // User unqueues while contract still unpaused\n  await sq.connect(signers[1]).unqueueTokens(0, 0, [], toEther(500));\n  \n  // Pause happens too late\n  await sq.pauseForUpdate();\n  \n  // Distribution updated with stale data\n  await sq.updateDistribution(tree.root, ..., toEther(500), toEther(500));\n  \n  // User claims for tokens they already unqueued\n  await sq.connect(signers[1]).claimLSDTokens(toEther(500), toEther(500), tree.getProof(1));\n});"
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "Off-chain state snapshot (getAccountData) must be captured before on-chain pause (pauseForUpdate) is enforced",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Contract is in unpaused state when getAccountData is invoked, allowing unqueueTokens to execute",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "User has active queued token balance available to unqueue during the race condition window",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The protocol relies on off-chain oracle calculations for accounting that require a consistent state view to construct the Merkle tree",
+    "The intended workflow requires pausing the contract before capturing state to prevent mutations, but this ordering is not enforced atomically on-chain",
+    "When depositQueuedTokens is called, it necessitates an accounting update but leaves the contract unpaused, allowing a window between state reading and pausing",
+    "If the off-chain system reads state before pausing, users can front-run the pause operation by unqueueing tokens, invalidating the snapshot data while the Merkle tree is computed with stale values",
+    "The updateDistribution function executes with stale data, crediting users for token amounts they no longer hold in the queue, resulting in unauthorized minting of LSD tokens and loss of protocol funds"
+  ],
+  "metadata": {
+    "solodit_id": "21188",
+    "source_link": "https://github.com/solodit/solodit_content/blob/main/reports/Cyfrin/2023-08-25-cyfrin-stake-link.md",
+    "quality_score": 5,
+    "tags": [
+      "Admin",
+      "Pause",
+      "Timing"
+    ],
+    "ingested_at": "2026-02-19T03:25:12.939927+00:00",
+    "title": "The off-chain mechanism must be ensured to work in a correct order strictly",
+    "impact": "MEDIUM"
+  }
+}

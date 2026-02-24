@@ -1,0 +1,64 @@
+{
+  "entry_id": "cross_chain/incomplete_bridge_validation#5588",
+  "category": "cross_chain",
+  "subcategory": "incomplete_bridge_validation",
+  "vulnerability_pattern": "Cross-chain bridge computes delivery gas/fee parameters using source-chain (or global) configuration instead of destination-chain specific values, causing underpriced messages that can revert on the target chain and strand assets due to missing failure handling/retry paths.",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Destination execution (lzReceive-triggered processing) can revert due to underfunded gas, leaving the bridged NFT/message stuck in limbo with no recovery path; alternatively users overpay and waste excess gas.",
+    "date": "2022-10",
+    "severity": "HIGH",
+    "entry_function": "LayerZeroModule.send(uint256,uint256,uint32,address,uint256,bytes)",
+    "steps": [
+      "Attacker/user initiates a cross-chain NFT/message transfer that uses LayerZeroModule.send to dispatch a payload to a destination chain.",
+      "The module encodes LayerZero relayer adapter parameters using global/source-derived `_baseGas()` and `_gasPerByte()` rather than destination-chain specific baseGas/gasPerByte.",
+      "On a destination chain where opcode/relayer costs are higher, LayerZero underprices delivery; the destination-side lzReceive/crossChainMessage execution runs out of gas and reverts.",
+      "Because failed lzReceive is not handled with fault-proof logging/retry state, no useful failure event/recovery mechanism is emitted and the NFT/message remains stuck."
+    ],
+    "code_snippet": "lZEndpoint.send{value: msgValue}(\n  uint16(_interfaces().getChainId(ChainIdType.HOLOGRAPH, uint256(toChain), ChainIdType.LAYERZERO)),\n  abi.encodePacked(address(this), address(this)),\n  crossChainPayload,\n  payable(msgSender),\n  address(this),\n  abi.encodePacked(uint16(1), uint256(_baseGas() + (crossChainPayload.length * _gasPerByte())))\n);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Destination chain has different effective gas requirements (e.g., higher opcode costs and/or LayerZero relayer config) than the source/global `_baseGas` and `_gasPerByte` values assume.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Message fee (`msgValue`) is sized based on the miscomputed adapter gas, so delivery is underfunded relative to destination execution needs.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "send can only be called by the operator module (`require(msg.sender == address(_operator()))`), so the exploit manifests via normal operator-mediated bridging flows rather than arbitrary external calls.",
+      "required": false,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "At the time of bridging, the destination-side relayer/baseGas settings differ from the global values used in encoding, making the underpricing observable.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "LayerZero delivery gas is encoded via relayer adapter parameters that depend on baseGas and gasPerByte for the destination environment.",
+    "The implementation builds these parameters using `_baseGas()` and `_gasPerByte()` which are global getters, not keyed per destination chain.",
+    "If destination execution requires more gas than encoded, the destination receive path can revert due to insufficient gas, preventing message finalization.",
+    "The code path does not make lzReceive fault-proof (e.g., reserved gas to emit failure events / persist retry state), so reverts can strand assets without an on-chain recovery signal."
+  ],
+  "metadata": {
+    "solodit_id": "5588",
+    "source_link": "https://code4rena.com/reports/2022-10-holograph",
+    "quality_score": 5,
+    "tags": [
+      "Gas Limit",
+      "LayerZero"
+    ],
+    "ingested_at": "2026-02-18T18:56:01.780609+00:00",
+    "title": "[H-03]  LayerZeroModule miscalculates gas, risking loss of assets",
+    "impact": "HIGH"
+  }
+}

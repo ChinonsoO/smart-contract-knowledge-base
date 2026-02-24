@@ -1,0 +1,60 @@
+{
+  "entry_id": "vault_yield/first_depositor#3337",
+  "category": "vault_yield",
+  "subcategory": "first_depositor",
+  "vulnerability_pattern": "First Depositor Inflation Attack on Vault Shares",
+  "exploit_instance": {
+    "protocol": "Notional",
+    "loss": "Attacker profited 4999 BPT (approximately 50% of victim's deposit) via share value manipulation; victim lost 9999 BPT to rounding errors",
+    "date": "2022-09",
+    "severity": "MEDIUM",
+    "entry_function": "BaseRewardPool4626.deposit(uint256 assets, address receiver)",
+    "steps": [
+      "Attacker deposits 1 BPT as first depositor to mint 1 strategy token, establishing 1:1 ratio",
+      "Attacker calls Aura reward pool deposit function with vault address as receiver, transferring 9999 BPT to inflate totalBPTHeld to 10000 while totalStrategyToken remains 1",
+      "Victim deposits 19999 BPT but receives only 1 strategy token due to integer division rounding: (19999 * 1) / 10000 = 1",
+      "Attacker redeems 1 strategy token to receive 14999 BPT, profiting from the inflated share price"
+    ],
+    "code_snippet": "function _convertBPTClaimToStrategyTokens(StrategyContext memory context, uint256 bptClaim)\n    internal pure returns (uint256 strategyTokenAmount) {\n    if (context.totalBPTHeld == 0) {\n        return (bptClaim * uint256(Constants.INTERNAL_TOKEN_PRECISION)) / \n            BalancerConstants.BALANCER_PRECISION;\n    }\n    strategyTokenAmount = (bptClaim * context.vaultState.totalStrategyTokenGlobal) / context.totalBPTHeld;\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Vault must have zero prior deposits (totalBPTHeld == 0)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must be able to deposit underlying assets to the yield pool/reward contract on behalf of the vault address",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must possess sufficient capital to significantly inflate the asset-to-share ratio (e.g., 10000x the initial deposit)",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Vault uses proportional share minting formula: shares = (deposit * totalSupply) / totalAssets",
+    "First depositor mints minimum 1 share with minimum 1 asset, establishing baseline 1:1 ratio",
+    "Attacker artificially inflates totalAssets by donating/directly depositing assets to the vault's underlying reward pool without receiving shares, creating extreme price per share (e.g., 10000:1)",
+    "Subsequent victim's deposit calculation suffers precision loss due to integer division: (large_deposit * 1) / inflated_assets rounds down significantly",
+    "Attacker redeems small share amount at inflated valuation to extract disproportionate assets, profiting from the rounding error"
+  ],
+  "metadata": {
+    "solodit_id": "3337",
+    "source_link": "https://github.com/sherlock-audit/2022-09-notional-judging/issues/70",
+    "quality_score": 4,
+    "tags": [
+      "ERC4626",
+      "First Depositor Issue",
+      "Initial Deposit"
+    ],
+    "ingested_at": "2026-02-19T04:59:31.352032+00:00",
+    "title": "M-12: Vault Share/Strategy Token Calculation Can Be Broken By First User/Attacker",
+    "impact": "MEDIUM"
+  }
+}

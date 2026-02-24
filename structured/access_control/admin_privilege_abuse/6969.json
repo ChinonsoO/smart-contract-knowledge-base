@@ -1,0 +1,56 @@
+{
+  "entry_id": "access_control/admin_privilege_abuse#6969",
+  "category": "access_control",
+  "subcategory": "admin_privilege_abuse",
+  "vulnerability_pattern": "Privileged administrator can configure an arbitrary external call target and function selector, enabling abuse of user-approved token allowances to perform unauthorized transfers (admin privilege abuse via arbitrary selector/call injection).",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Draining of users' ERC20 balances up to the amount they approved to the protocol (allowance-based theft).",
+    "date": "unknown",
+    "severity": "HIGH",
+    "entry_function": "executeTakerBid",
+    "steps": [
+      "As the privileged owner, register a new asset type mapping to a currency token contract as the transfer manager and set the selector to an ERC20 transferFrom-like selector.",
+      "Craft and sign an order whose 'collection' (or equivalent field) is set to the victim address so it will be interpreted as the 'from' address during the transfer call, and set the order's asset type to the newly registered asset type.",
+      "Call the trade execution entrypoint with the crafted order so the protocol performs a low-level call to the configured token contract, invoking transferFrom(victim, owner, amount) using the victim's prior allowance to the protocol."
+    ],
+    "code_snippet": "looksRareProtocol.addTransferManagerForAssetType(\n    2,\n    address(mockERC20),\n    mockERC20.transferFrom.selector\n);\n// makerAsk.collection = victimUser (used as `from`)\nlooksRareProtocol.executeTakerBid(\n    takerBid,\n    makerAsk,\n    signature,\n    _EMPTY_MERKLE_TREE,\n    _EMPTY_AFFILIATE\n);\n// result: ERC20 transferFrom(victim -> owner, amount) succeeds due to prior approval"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Attacker controls a privileged role that can register/modify the transfer manager and its function selector for an asset type.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Victim previously approved the protocol contract to spend the victim's ERC20 tokens (sufficient allowance and balance exist).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Execution path uses the configured transfer manager and selector without enforcing a fixed transfer interface or validating that the target is a compliant transfer manager for that asset type.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The design allows a privileged role to set both an external call target and an arbitrary selector for a new asset type.",
+    "The trade execution path performs a call using the configured selector, so the privileged role can point it at an ERC20 token and select transferFrom.",
+    "Because users approve the protocol to spend their currency tokens, the protocol can successfully call transferFrom(victim, attacker, amount) when parameters are arranged accordingly.",
+    "By crafting order fields so a victim address is treated as the transfer 'from' and choosing the recipient/amount, the privileged role can drain tokens up to the victim's allowance without the victim's consent."
+  ],
+  "metadata": {
+    "solodit_id": "6969",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/LooksRare-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Admin"
+    ],
+    "ingested_at": "2026-02-18T17:43:16.036319+00:00",
+    "title": "The Protocol owner can drain users' currency tokens",
+    "impact": "HIGH"
+  }
+}

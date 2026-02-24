@@ -1,0 +1,57 @@
+{
+  "entry_id": "price_manipulation/twap_manipulation#6927",
+  "category": "price_manipulation",
+  "subcategory": "twap_manipulation",
+  "vulnerability_pattern": "Lazy Snapshot Rate Oracle Manipulation",
+  "exploit_instance": {
+    "protocol": "Morpho",
+    "loss": "Inflated yield extraction from P2P borrowers or griefing via rate distortion",
+    "date": "",
+    "severity": "HIGH",
+    "entry_function": "_updateSPYs",
+    "steps": [
+      "Borrow all available liquidity from the underlying lending pool using flashloaned collateral to maximize utilization rate and spike borrow/supply rates to artificial maximums",
+      "Trigger the P2P rate update by depositing a minimal amount into the protocol, causing the system to snapshot the manipulated instantaneous rates as the new P2P rate",
+      "Repay the flash loan within the same transaction to restore pool rates to normal levels without accruing interest on the manipulation debt",
+      "Extract excess yield on existing supply positions (or force borrowers to overpay) until the next organic protocol interaction updates the rate"
+    ],
+    "code_snippet": "function _updateSPYs(address _marketAddress) internal {\n    DataTypes.ReserveData memory reserveData = lendingPool.getReserveData(\n        IAToken(_marketAddress).UNDERLYING_ASSET_ADDRESS()\n    );\n    uint256 meanSPY = Math.average(\n        reserveData.currentLiquidityRate,\n        reserveData.currentVariableBorrowRate\n    ) / SECONDS_PER_YEAR; // In ray\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Attacker must hold an existing supply position in the P2P market to profit from the artificially inflated APY; without a position the attack is limited to griefing",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must possess or flashloan sufficient capital to borrow the entire liquid supply of the underlying lending pool",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Manipulation and rate update must occur atomically within a single transaction before state reverts to prevent interest accrual on manipulation capital",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The protocol derives its internal P2P rate from an instantaneous snapshot of external lending pool supply and borrow rates rather than a time-weighted average",
+    "External pool rates are highly manipulable via flash loans that temporarily maximize utilization, causing variable borrow rates to spike to protocol maximums",
+    "Because the rate update mechanism is lazy and permissionless, an attacker can force the protocol to ingest these transient extreme values as the canonical rate for extended periods",
+    "The attacker can subsequently revert the external manipulation while the protocol remains locked to the poisoned rate, enabling extraction of unearned yield from counterparties until organic activity triggers a rate correction"
+  ],
+  "metadata": {
+    "solodit_id": "6927",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Morpho-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "TWAP"
+    ],
+    "ingested_at": "2026-02-19T02:11:17.723238+00:00",
+    "title": "P2P rate can be manipulated as it\u2019s a lazy-updated snapshot",
+    "impact": "HIGH"
+  }
+}

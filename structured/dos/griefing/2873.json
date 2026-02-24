@@ -1,0 +1,58 @@
+{
+  "entry_id": "dos/griefing#2873",
+  "category": "dos",
+  "subcategory": "griefing",
+  "vulnerability_pattern": "Unrestricted Recipient Parameter Allowing Griefing via Time Lock Extension",
+  "exploit_instance": {
+    "protocol": "Yieldy",
+    "loss": "Denial of Service (perpetual locking of user funds/claims)",
+    "date": "2022-06",
+    "severity": "High",
+    "entry_function": "stake(address _recipient, uint256 _amount)",
+    "steps": [
+      "Attacker identifies a victim address with an active or pending warm-up claim",
+      "Attacker calls the public stake() function specifying the victim as _recipient and staking only 1 wei",
+      "The victim's warmUpInfo.expiry is overwritten to a future epoch (current epoch + warmUpPeriod), resetting their waiting period",
+      "Attacker repeats this process indefinitely, preventing the victim from ever reaching the expiry and claiming their tokens"
+    ],
+    "code_snippet": "if (warmUpPeriod == 0) {\n    IYieldy(YIELDY_TOKEN).mint(_recipient, _amount);\n} else {\n    warmUpInfo[_recipient] = Claim({\n        amount: info.amount + _amount,\n        credits: info.credits + IYieldy(YIELDY_TOKEN).creditsForTokenBalance(_amount),\n        expiry: epoch.number + warmUpPeriod\n    });\n    IYieldy(YIELDY_TOKEN).mint(address(this), _amount);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "warmUpPeriod must be greater than 0 to trigger the time-locked branch",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "stake function must allow arbitrary caller to specify any address as recipient without authorization",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must possess at least 1 wei of staking tokens to execute the griefing",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The staking function permits any external caller to specify an arbitrary address as the recipient parameter without validating authorization from that recipient",
+    "When the warm-up period is active, the function updates the recipient's claim state and unconditionally sets the expiry field to the current epoch plus the warm-up period duration",
+    "Because the expiry is overwritten regardless of the stake amount, even a micro-deposit of 1 wei resets the entire waiting timer for the victim's accumulated claims",
+    "This enables an attacker to indefinitely extend the lock period of a victim's funds at negligible cost, creating a perpetual denial of service condition"
+  ],
+  "metadata": {
+    "solodit_id": "2873",
+    "source_link": "https://code4rena.com/reports/2022-06-yieldy",
+    "quality_score": 4,
+    "tags": [
+      "DOS",
+      "Denial-Of-Service"
+    ],
+    "ingested_at": "2026-02-18T23:35:09.062390+00:00",
+    "title": "[H-02] `Staking.sol#stake()` DoS by staking 1 wei for the recipient when `warmUpPeriod > 0`",
+    "impact": "HIGH"
+  }
+}

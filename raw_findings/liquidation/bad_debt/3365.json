@@ -1,0 +1,99 @@
+{
+  "assignment": {
+    "category": "liquidation",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "liquidation.bad_debt"
+    ],
+    "subcategory": "bad_debt"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2022-08-sentiment-judging/tree/main/122-M \n## Found by \nxiaoming90\n\n## Summary\n\nProtocol reserve, which serves as a liquidity backstop or to compensate the protocol, within a LToken vault can be lent out to the borrowers.\n\n## Vulnerability Detail\n\nThe purpose of the protocol reserve within a LToken vault is to compensate the protocol or serve as a liquidity backstop. However, based on the current setup, it is possible for the protocol reserve within a Ltoken vault to be lent out.\n\nThe following functions within the `LToken` contract show that the protocol reserve is intentionally preserved by removing the protocol reserve from the calculation of total assets within a LToken vault. As such, whenever the Liquidity Providers (LPs) attempt to redeem their LP token, the protocol reserves will stay intact and will not be withdrawn by the LPs.\n\nhttps://github.com/sherlock-audit/2022-08-sentiment/blob/main/protocol/src/tokens/LToken.sol#L191\n\n```solidity\nfunction totalAssets() public view override returns (uint) {\n    return asset.balanceOf(address(this)) + getBorrows() - getReserves();\n}\n```\n\nhttps://github.com/sherlock-audit/2022-08-sentiment/blob/main/protocol/src/tokens/LToken.sol#L195\n\n```solidity\nfunction getBorrows() public view returns (uint) {\n    return borrows + borrows.mulWadUp(getRateFactor());\n}\n```\n\nhttps://github.com/sherlock-audit/2022-08-sentiment/blob/main/protocol/src/tokens/LToken.sol#L176\n\n```solidity\nfunction getReserves() public view returns (uint) {\n    return reserves + borrows.mulWadUp(getRateFactor())\n    .mulWadUp(reserveFactor);\n}\n```\n\nHowever, this measure is not applied consistently across the protocol. The following `lendTo` function shows that as long as the borrower has sufficient collateral to ensure their account remains healthy, the borrower could borrow as many assets from the LToken vault as they wish.\n\nIn the worst-case scenario, the borrower can borrow all the assets from the LToken vault, including the protocol reserve.\n\nhttps://github.com/sherlock-audit/2022-08-sentiment/blob/main/protocol/src/tokens/LToken.sol#L128\n\n```solidity\nFile: LToken.sol\n121:     /**\n122:         @notice Lends a specified amount of underlying asset to an account\n123:         @param account Address of account\n124:         @param amt Amount of token to lend\n125:         @return isFirstBorrow Returns if the account is borrowing the asset for\n126:             the first time\n127:     */\n128:     function lendTo(address account, uint amt)\n129:         external\n130:         whenNotPaused\n131:         accountManagerOnly\n132:         returns (bool isFirstBorrow)\n133:     {\n134:         updateState();\n135:         isFirstBorrow = (borrowsOf[account] == 0);\n136: \n137:         uint borrowShares;\n138:         require((borrowShares = convertAssetToBorrowShares(amt)) != 0, \"ZERO_BORROW_SHARES\");\n139:         totalBorrowShares += borrowShares;\n140:         borrowsOf[account] += borrowShares;\n141: \n142:         borrows += amt;\n143:         asset.safeTransfer(account, amt);\n144:         return isFirstBorrow;\n145:     }\n```\n\n## Impact\n\nThe purpose of the protocol reserve within a LToken vault is to compensate the protocol or serve as a liquidity backstop. Without the protocol reserve, the protocol will become illiquidity, and there is no fund to compensate the protocol.\n\n## Recommendation\n\nConsider updating the `lendTo` function to ensure that the protocol reserve is preserved and cannot be lent out. If the underlying asset of a LToken vault is less than or equal to the protocol reserve, the lending should be paused as it is more important to preserve the protocol reserve compared to lending them out.\n\n```diff\nfunction lendTo(address account, uint amt)\n    external\n    whenNotPaused\n    accountManagerOnly\n    returns (bool isFirstBorrow)\n{\n    updateState();\n    isFirstBorrow = (borrowsOf[account] == 0);\n    \n    require\n\n    uint borrowShares;\n    require((borrowShares = convertAssetToBorrowShares(amt)) != 0, \"ZERO_BORROW_SHARES\");\n    totalBorrowShares += borrowShares;\n    borrowsOf[account] += borrowShares;\n\n    borrows += amt;\n    asset.safeTransfer(account, amt);\n    \n+   require(asset.balanceOf(address(this)) >= getReserves(), \"Not enough liquidity for lending\") \n    \n    return isFirstBorrow;\n}\n```\n\n## Sentiment Team\nWe removed reserves completely in this [PR](https://github.com/sentimentxyz/protocol/pull/236).\n\n## Lead Senior Watson\nConfirmed fix.",
+    "contest_id": "1",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/1",
+    "contest_prize_txt": "75000 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 2,
+    "github_link": "https://github.com/sherlock-audit/2022-08-sentiment-judging/tree/main/122-M",
+    "id": "3365",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "xiaoming90"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Protocol Reserve"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Lending Pool"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "150",
+    "protocol_name": "Sentiment",
+    "protocols_protocol": {
+      "name": "Sentiment",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-9-protocol-reserve-within-a-ltoken-vault-can-be-lent-out-sherlock-sentiment-sentiment-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Sentiment",
+    "summary": "\nThis bug report is about the protocol reserve within a LToken vault being lent out to borrowers. The protocol reserve is intended to serve as a liquidity backstop or to compensate the protocol, but the current setup allows it to be lent out. There is a function within the `LToken` contract that shows that the protocol reserve is intentionally preserved, but this measure is not applied consistently across the protocol. The `lendTo` function shows that as long as the borrower has sufficient collateral, the borrower could borrow as many assets from the LToken vault as they wish, including the protocol reserve. This could lead to the protocol becoming illiquidity, with no fund to compensate the protocol.\n\nTo fix this bug, the `lendTo` function should be updated to ensure that the protocol reserve is preserved and cannot be lent out. If the underlying asset of a LToken vault is less than or equal to the protocol reserve, the lending should be paused as it is more important to preserve the protocol reserve compared to lending them out. The Sentiment Team has removed reserves completely in a PR, and the fix has been confirmed by Lead Senior Watson.",
+    "title": "M-9: Protocol Reserve Within A LToken Vault Can Be Lent Out"
+  }
+}

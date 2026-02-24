@@ -1,0 +1,58 @@
+{
+  "entry_id": "reentrancy/cross_function_reentrancy#7091",
+  "category": "reentrancy",
+  "subcategory": "cross_function_reentrancy",
+  "vulnerability_pattern": "push-payment-pattern-with-external-callback-risk",
+  "exploit_instance": {
+    "protocol": "Gauntlet",
+    "loss": "Funds inaccessible (DoS)",
+    "date": "N/A",
+    "severity": "HIGH",
+    "entry_function": "calculateAndDistributeManagerFees",
+    "steps": [
+      "Vault includes ERC777 tokens or manager address is blacklisted in underlying token (e.g., USDC)",
+      "User or manager invokes any function that triggers fee distribution (deposit, withdraw, setManager)",
+      "safeTransfer pushes fees to manager, invoking ERC777 callback or reverting on blacklist",
+      "External call failure reverts transaction, blocking all dependent Vault operations permanently"
+    ],
+    "code_snippet": "function calculateAndDistributeManagerFees() internal {\n    ...\n    for (uint256 i = 0; i < amounts.length; i++) {\n        tokens[i].safeTransfer(manager, amounts[i]);\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Vault must hold ERC777 tokens or tokens with blacklist functionality",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Manager address must be a contract (for callback) or blacklisted address",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Manager fees must be accrued and ready for distribution",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The Vault implements a push pattern for fee distribution, directly transferring tokens to the manager address during core operations",
+    "External calls to arbitrary addresses (manager) during token transfers invoke ERC777 callbacks or may fail due to blacklisting",
+    "Since calculateAndDistributeManagerFees is a dependency for multiple critical functions (deposit, withdraw, setManager), any revert in the external call blocks all these functions",
+    "This creates a cross-function vulnerability where state modification in one function path can permanently deny access to funds across all entry points"
+  ],
+  "metadata": {
+    "solodit_id": "7091",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Gauntlet-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Admin",
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T03:02:31.351699+00:00",
+    "title": "Malicious manager could cause Vault funds to be inaccessible",
+    "impact": "HIGH"
+  }
+}

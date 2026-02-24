@@ -1,0 +1,59 @@
+{
+  "entry_id": "business_logic/incorrect_accounting#5773",
+  "category": "business_logic",
+  "subcategory": "incorrect_accounting",
+  "vulnerability_pattern": "Mismatched decimal normalization in oracle price ratio calculations causing incorrect scaling and zero/overflow-like outputs",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Incorrect accounting for peg/depeg checks and price reporting; can trigger false depeg events or prevent depeg detection, potentially halting markets or mispricing payouts (no exact $ loss specified).",
+    "date": "2022-09",
+    "severity": "HIGH",
+    "entry_function": "PegOracle.getOraclePrice() (used by controller depeg logic)",
+    "steps": [
+      "Integrate or configure a price feed whose `decimals()` is not 8 (e.g., 6-decimal or 18-decimal feed).",
+      "Call the oracle price function that computes `nowPrice` using the current implementation\u2019s scaling (adds 4 decimals, then adds (18-d), then removes 6).",
+      "Use the returned value in downstream accounting (e.g., depeg threshold checks), resulting in values off by orders of magnitude or returning 0 for 18-decimal feeds.",
+      "Observe incorrect state transitions such as false depeg triggers, missed depeg detection, or unusable oracle output that cripples dependent logic."
+    ],
+    "code_snippet": "nowPrice = (price1 * 10000) / price2;\nnowPrice = nowPrice * int256(10**(18 - priceFeed1.decimals()));\nreturn nowPrice / 1000000;"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The system must be using (or later add) a price feed whose reported decimals differ from the implicit assumption (8), such as 6 or 18 decimals.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "An actor with privileges to configure/add markets or oracle feeds (or governance/admin process) must be able to point the oracle at such a feed.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Downstream logic relies on the oracle output for accounting decisions (e.g., peg/depeg checks, pricing, or payout computations), so mis-scaling materially affects outcomes.",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The oracle computes a ratio and then applies decimal adjustments that implicitly assume a specific feed decimal count.",
+    "The sequence multiplies by 10^4, then by 10^(18-d), then divides by 10^6, resulting in a net scaling of 10^(16-d).",
+    "When d=8, the net scaling aligns with expectations, but for d=6 it over-scales by 10^4 and for d=18 it under-scales leading to truncation to 0 in integer division contexts.",
+    "Because this output is used in accounting-sensitive checks (such as depeg detection), incorrect scaling can cause false positives/negatives or make the system unusable when 18-decimal feeds are used."
+  ],
+  "metadata": {
+    "solodit_id": "5773",
+    "source_link": "https://code4rena.com/reports/2022-09-y2k-finance",
+    "quality_score": 5,
+    "tags": [
+      "Decimals",
+      "Oracle",
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T18:20:05.578229+00:00",
+    "title": "[H-01] Incorrect handling of `pricefeed.decimals()`",
+    "impact": "HIGH"
+  }
+}

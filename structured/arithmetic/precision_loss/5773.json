@@ -1,0 +1,59 @@
+{
+  "entry_id": "arithmetic/precision_loss#5773",
+  "category": "arithmetic",
+  "subcategory": "precision_loss",
+  "vulnerability_pattern": "Precision loss / decimal mis-normalization when combining oracle prices with differing decimals, causing incorrect scaling (including division-to-zero) and mispriced ratio outputs",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Incorrect oracle ratio returned (wrong magnitude or zero), which can break depeg detection / pricing logic and lead to incorrect system behavior dependent on the oracle value",
+    "date": "2022-09",
+    "severity": "HIGH",
+    "entry_function": "PegOracle.sol (price ratio computation using pricefeed.decimals()), used by Controller.sol depeg/price checks",
+    "steps": [
+      "Configure an oracle pair where priceFeed1.decimals() is not 8 (e.g., 18-decimal USD/ETH Chainlink feed or a 6-decimal mock feed).",
+      "Call the function that computes the ratio (nowPrice) using the formula that adds (18 - decimals) then later divides by 1e6.",
+      "Observe the returned oracle value is incorrectly scaled (e.g., 4 orders of magnitude off for 6 decimals) or becomes 0 due to integer division when using 18-decimal feeds.",
+      "Trigger downstream logic that relies on this value (e.g., depeg checks), which then evaluates with the wrong magnitude and can misclassify peg status or fail."
+    ],
+    "code_snippet": "nowPrice = (price1 * 10000) / price2;\nnowPrice = nowPrice * int256(10**(18 - priceFeed1.decimals()));\nreturn nowPrice / 1000000;"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The configured oracle/feed for priceFeed1 has decimals != 8 (e.g., 6 or 18), so the implemented scaling produces an incorrect magnitude or zero due to integer truncation",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "An authorized party can add/configure a market/oracle pair that uses a non-8-decimal Chainlink feed (or the protocol later integrates such feeds)",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Downstream components rely on the oracle ratio value for decisions (pricing/depeg conditions), so mis-scaling materially affects protocol behavior",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The computation mixes multiple manual scaling factors (x10000, x10^(18-d), /1e6) without ensuring the final output decimals are invariant to d=priceFeed1.decimals().",
+    "Net scaling is (16 - d) decimals, so outputs vary with d; only when d=8 does it accidentally align with the intended 8-decimal representation.",
+    "For d=6 the output gains 10 decimals (4 orders of magnitude error), and for d=18 the intermediate ratio can be truncated to 0 due to integer division, returning 0.",
+    "Because the oracle output feeds depeg/price checks, incorrect scaling or zero values can cause false positives/negatives or cripple integrations that use 18-decimal ETH-denominated feeds."
+  ],
+  "metadata": {
+    "solodit_id": "5773",
+    "source_link": "https://code4rena.com/reports/2022-09-y2k-finance",
+    "quality_score": 5,
+    "tags": [
+      "Decimals",
+      "Oracle",
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T18:05:41.474797+00:00",
+    "title": "[H-01] Incorrect handling of `pricefeed.decimals()`",
+    "impact": "HIGH"
+  }
+}

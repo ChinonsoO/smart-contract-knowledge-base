@@ -1,0 +1,661 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="business_logic" subcategory="state_update_ordering">
+  <vulnerability category="business_logic" subcategory="state_update_ordering">
+    <pattern>reentrancy via external token transfer before state update (checks-effects-interactions violation)</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>attacker can withdraw/refund token funds twice (steal tokenX) when tokenX is ERC777</loss>
+      <date>unknown</date>
+      <severity>MEDIUM</severity>
+      <entry_function>resolveQueuedTrades()</entry_function>
+      <steps>
+        <step index="1">resolveQueuedTrades() calls _openQueuedTrade(queueId, price) for a queued trade.</step>
+        <step index="2">_openQueuedTrade() performs an external call tokenX.transfer(queuedTrade.user, queuedTrade.totalFee - revisedFee) before updating queuedTrade.isQueued to false.</step>
+        <step index="3">If tokenX is ERC777, the transfer triggers a tokensReceived hook that re-enters the router and calls cancelQueuedTrade()/#cancelQueuedTrade while queuedTrade.isQueued is still true.</step>
+        <step index="4">The re-entrant cancel path refunds/returns tokenX based on queuedTrade still being queued, then control returns to _openQueuedTrade which finally sets queuedTrade.isQueued = false, resulting in excess payout/refund to the attacker.</step>
+      </steps>
+      <code_snippet>function _openQueuedTrade(uint256 queueId, uint256 price) internal {
+    ...
+    if (revisedFee &lt; queuedTrade.totalFee) {
+        tokenX.transfer(
+            queuedTrade.user,
+            queuedTrade.totalFee - revisedFee
+        );
+    }
+
+    queuedTrade.isQueued = false;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">queuedTrade.isQueued is updated after the external token transfer, so during the external call it remains true and re-entrant logic can treat the trade as still queued</precondition>
+      <precondition type="timing" level="REQUIRED">tokenX transfer must be able to invoke a callback during transfer (e.g., ERC777 tokensReceived) enabling re-entrancy in the same transaction</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">attacker controls queuedTrade.user (or otherwise can cause re-entrant calls from the token receiver hook) and can call the cancel function reachable during re-entrancy</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The function makes an external call (token transfer) before applying the state change that marks the queued trade as processed.</step>
+      <step index="2">ERC777 transfers can execute receiver hooks that allow re-entering the contract during the transfer interaction.</step>
+      <step index="3">Because isQueued remains true during the external call, re-entrant execution can invoke cancellation/refund paths that rely on isQueued being true.</step>
+      <step index="4">After re-entrant refund/cancel, the original function continues and finalizes the trade, enabling the attacker to receive both the refund/cancel payout and the original transfer difference, leading to token theft.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3627</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>CEI, ERC777, Reentrancy</tags>
+      <ingested_at>2026-02-18T18:47:53.267765+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="state_update_ordering">
+    <pattern>Implicit default fallback for per-item configuration causes retroactive behavior changes when the global default is updated (missing explicit state update persists as 'unset')</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Reserved token beneficiary can unintentionally change for an existing tier, redirecting reserved token allocations to an unintended recipient</loss>
+      <date>unknown</date>
+      <severity>MEDIUM</severity>
+      <entry_function>setDefaultReservedTokenBeneficiary</entry_function>
+      <steps>
+        <step index="1">A tier is created with a reserved token beneficiary equal to the current default beneficiary, so the per-tier beneficiary mapping is left unset.</step>
+        <step index="2">Later, an authorized party updates the global default reserved token beneficiary.</step>
+        <step index="3">Future beneficiary lookups for that tier fall back to the new default (because per-tier value is unset), causing reserved tokens for that tier to be attributed to the wrong beneficiary.</step>
+      </steps>
+      <code_snippet>if (_reservedTokenBeneficiaryOf[_nft][_tierId] == address(0)) {
+  return defaultReservedTokenBeneficiaryOf[_nft];
+}
+return _reservedTokenBeneficiaryOf[_nft][_tierId];
+// During tier creation, if _tierToAdd.reservedTokenBeneficiary == defaultReservedTokenBeneficiaryOf[msg.sender],
+// _reservedTokenBeneficiaryOf[msg.sender][_tierId] is not explicitly set.</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Per-tier reserved beneficiary is not stored when it equals the current global default, leaving the mapping entry at the zero/unset value</precondition>
+      <precondition type="access" level="REQUIRED">An authorized actor can update the global default reserved token beneficiary after tiers have been created</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">The global default is changed after the tier is created but before reserved token distribution/beneficiary resolution for that tier</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The system uses a per-tier mapping for beneficiary, but falls back to a global default when the per-tier value is unset.</step>
+      <step index="2">Tier creation omits writing the per-tier beneficiary when it matches the current global default, encoding 'same as default' as 'unset'.</step>
+      <step index="3">If the global default later changes, the meaning of 'unset' changes, so existing tiers that relied on the old default silently inherit the new default.</step>
+      <step index="4">Beneficiary resolution then returns the updated global default for that tier, redirecting reserved token benefits away from the originally intended beneficiary.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5810</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-10-juicebox</source_link>
+      <quality_score>5</quality_score>
+      <tags>Don't update state</tags>
+      <ingested_at>2026-02-18T18:48:21.986682+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="state_update_ordering">
+    <pattern>Conditional state update skipped before reward calculation, causing distribution to use stale accumulator values depending on input ordering</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Users are underpaid rewards because reward-per-share accumulator is not refreshed, so distribution uses an outdated accumulated value</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>claimRewards(address _recipient, bytes[] _blsPubKeys)</entry_function>
+      <steps>
+        <step index="1">Caller provides a list of keys where the first key does not satisfy the gating condition for refreshing reward state (e.g., first key is inactive / no longer part of the reward source set).</step>
+        <step index="2">Because the gating condition fails, the function skips the state-refresh path that would fetch new rewards and update the global per-share accumulator.</step>
+        <step index="3">The loop still processes subsequent keys and calls the reward distribution routine, which computes payout using the stale accumulator value.</step>
+        <step index="4">Caller receives less ETH rewards than they are eligible for at that moment (underpayment persists until a later call triggers the accumulator update).</step>
+      </steps>
+      <code_snippet>if (i == 0 &amp;&amp; !Syndicate(payable(liquidStakingNetworkManager.syndicate())).isNoLongerPartOfSyndicate(_blsPubKeys[i])) {
+    _claimFundsFromSyndicateForDistribution(
+        liquidStakingNetworkManager.syndicate(),
+        _blsPubKeys
+    );
+    updateAccumulatedETHPerLP();
+}
+...
+_distributeETHRewardsToUserForToken(msg.sender, address(token), token.balanceOf(msg.sender), _recipient);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Reward distribution uses a cached/global accumulator (e.g., accumulatedETHPerLPShare) that must be updated prior to payout to reflect newly unlocked rewards</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Caller can choose ordering/content of the input list such that the first element fails the update gate while later elements still proceed to distribution</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">There exist unlocked/claimable rewards not yet incorporated into the accumulator at the time of the call, making a stale accumulator value materially lower than the correct value</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The function refreshes reward state (claim + accumulator update) only inside a conditional block tied to i==0 and a status check on the first key.</step>
+      <step index="2">When that condition is false, the function still proceeds to distribute rewards for each key, but without updating the accumulator first.</step>
+      <step index="3">Reward payout logic that depends on an accumulator will underpay when the accumulator is stale relative to the true unlocked rewards.</step>
+      <step index="4">Because the caller controls the key list ordering, they can unintentionally (or adversarially) trigger the stale-path by putting an inactive key first, leading to consistent underpayment until a later call updates state.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5937</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-11-stakehouse</source_link>
+      <quality_score>5</quality_score>
+      <tags>Don't update state</tags>
+      <ingested_at>2026-02-18T18:48:33.500370+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="state_update_ordering">
+    <pattern>State accounting variable not updated for all minting paths, causing redemption limits to be enforced against an incomplete state snapshot</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Users can be unable to fully redeem outstanding tokens; last redeemers may be stuck (denial of redemption / insolvency relative to accounting limits)</loss>
+      <date>2023-01</date>
+      <severity>MEDIUM</severity>
+      <entry_function>redeem(address asset, uint256 amount)</entry_function>
+      <steps>
+        <step index="1">Users mint redeemable tokens via asset deposits that correctly increase an internal net-deposits accounting variable.</step>
+        <step index="2">At some point, additional tokens are minted via an alternate quote-deposit path (used to cover negative PnL) that does not increase the same net-deposits accounting variable.</step>
+        <step index="3">Some holders redeem, which withdraws assets and decreases the net-deposits accounting variable, eventually making it lower than the remaining outstanding token supply that was partially minted via the unaccounted path.</step>
+        <step index="4">A later holder attempts to redeem but the call reverts because the withdrawal amount exceeds the tracked net-deposits, even though total minted supply includes the untracked quote-minted portion.</step>
+      </steps>
+      <code_snippet>function _withdrawAsset(uint256 amount, address to) private {
+    if (amount &gt; netAssetDeposits) {
+        revert InsufficientAssetDeposits(netAssetDeposits, amount);
+    }
+    netAssetDeposits -= amount;
+
+    vault.withdraw(address(assetToken), amount);
+    IERC20(assetToken).transfer(to, amount);
+}
+
+function redeem(address asset, uint256 amount) external onlyController returns (uint256) {
+    if (asset == assetToken) {
+        (uint256 base, ) = _openLong(amount);
+        _withdrawAsset(base, address(controller));
+        return base;
+    } else if (asset == quoteToken) {
+        revert QuoteRedeemDisabled(msg.sender);
+    } else {
+        revert UnsupportedAsset(asset);
+    }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Some tokens must be minted through a pathway that does not update the internal net-deposits accounting variable used to gate redemptions</precondition>
+      <precondition type="economic" level="REQUIRED">Negative PnL conditions must occur so that quote-token deposits (and associated minting) are permitted and used</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Redemption is only possible through the enabled asset-token redemption branch; quote-token redemption is disabled, forcing all redemption pressure through the asset-limited path</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The system tracks redeemable capacity using an internal net-deposits variable updated on asset deposits and asset withdrawals.</step>
+      <step index="2">An alternate minting route via quote deposits mints the same redeemable token but does not increase the net-deposits variable, creating a mismatch between supply and redeemable capacity.</step>
+      <step index="3">Redemption enforces a hard check that the withdrawal amount cannot exceed the tracked net-deposits, so the mismatch eventually manifests as a revert for remaining redeemers.</step>
+      <step index="4">Because quote-token redemption is disabled, users cannot switch to redeem via quote to resolve the imbalance, resulting in stranded token holders.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6266</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>Don't update state</tags>
+      <ingested_at>2026-02-18T18:48:47.770424+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="state_update_ordering">
+    <pattern>State variable tracking net deposits is updated using nominal token amounts rather than redeemable value, so later withdrawals based on changed exchange rate can exceed the tracked balance and revert due to incorrect state-update ordering/assumptions.</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Denial of withdrawal for some redeemers; UXD redemption can revert, temporarily locking funds until offsetting price movements or later deposits/withdrawals change net deposits.</loss>
+      <date>2023-01</date>
+      <severity>MEDIUM</severity>
+      <entry_function>_withdrawAsset(uint256 amount, address to)</entry_function>
+      <steps>
+        <step index="1">A user deposits base assets via the depository; net-deposit state is incremented by the raw deposited asset amount.</step>
+        <step index="2">Market price/exchange rate changes so that redeeming the previously minted amount returns more base asset than was originally deposited.</step>
+        <step index="3">The user redeems and the withdrawal path computes an asset amount greater than the tracked net deposits.</step>
+        <step index="4">Withdrawal reverts because the contract checks amount &gt; netAssetDeposits and then would underflow when subtracting, preventing redemption.</step>
+      </steps>
+      <code_snippet>function _depositAsset(uint256 amount) private {
+    netAssetDeposits += amount;
+
+    IERC20(assetToken).approve(address(vault), amount);
+    vault.deposit(assetToken, amount);
+}
+
+function _withdrawAsset(uint256 amount, address to) private {
+    if (amount &gt; netAssetDeposits) {
+        revert InsufficientAssetDeposits(netAssetDeposits, amount);
+    }
+    netAssetDeposits -= amount;
+
+    vault.withdraw(address(assetToken), amount);
+    IERC20(assetToken).transfer(to, amount);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">Withdrawal must be priced/executed such that the base-asset amount returned for redeeming the minted tokens exceeds the original deposited base-asset amount (i.e., exchange rate/price moved against the netAssetDeposits accounting).</precondition>
+      <precondition type="state" level="REQUIRED">Contract must rely on a single net-deposits accumulator (deposits add, withdrawals subtract) to gate withdrawals, rather than tracking value-adjusted balances or using position size directly.</precondition>
+      <precondition type="timing" level="AMPLIFYING">The issue is most likely to manifest late in a withdrawal sequence (tail end), after enough withdrawals reduce netAssetDeposits so that a subsequent redeem's computed amount crosses the remaining tracked balance; it may self-correct with later opposite price movements or deposits.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">State updates assume a 1:1 relationship between deposited asset units and future withdrawable asset units, but mint/redeem amounts depend on a changing price-derived exchange rate.</step>
+      <step index="2">The contract increments netAssetDeposits on deposit by the deposited amount, then decrements it on withdrawal by the computed redemption output amount.</step>
+      <step index="3">If redemption output can exceed the original deposit due to price movement, the subtraction is blocked (or would underflow), causing a revert and preventing withdrawals.</step>
+      <step index="4">This is a business-logic/state-accounting ordering issue: the guard uses a stale/inappropriate state accumulator instead of a value-consistent measure of liabilities/assets, leading to denial of service for legitimate redeemers.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6270</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>Don't update state, Overflow/Underflow</tags>
+      <ingested_at>2026-02-18T18:49:23.169885+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="state_update_ordering">
+    <pattern>Deleting a parent struct does not clear nested mapping entries, leaving stale per-key snapshots that can be later reused when state-dependent loops read mapping values for keys that reappear, causing incorrect reward/interest accounting due to improper state cleanup and update ordering.</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Excess rewards paid to an informed staker at the expense of other stakers due to inflated interestEarned from stale snapshot values (rateAtStakeTime/lpsAtStakeTime) being reused.</loss>
+      <date>2023-01</date>
+      <severity>HIGH</severity>
+      <entry_function>unstake(uint256)</entry_function>
+      <steps>
+        <step index="1">Attacker stakes an NFT so snapshot[bucketId] entries are written for the then-current set of bucket indexes.</step>
+        <step index="2">Attacker unstakes; contract executes `delete stakes[tokenId_]` but nested `snapshot` mapping entries for previously used bucketIds remain in storage.</step>
+        <step index="3">Attacker re-stakes the same tokenId when their current bucket set differs, so only the new current bucketIds are overwritten in snapshot; old bucketIds not currently present keep prior values.</step>
+        <step index="4">After re-stake, attacker changes positions (e.g., moves liquidity) such that bucketIds used in the first stake reappear in `getPositionIndexes(tokenId_)` without having been overwritten during the second stake.</step>
+        <step index="5">When claiming rewards, reward calculation iterates current positionIndexes and reads stale snapshot values for reappearing bucketIds, treating them as if they were recorded at the earlier stake time and overcounting accrued interest.</step>
+      </steps>
+      <code_snippet>function unstake(uint256 tokenId_) external override {
+    if (msg.sender != stakes[tokenId_].owner) revert NotOwnerOfDeposit();
+
+    address ajnaPool = stakes[tokenId_].ajnaPool;
+
+    // claim rewards, if any
+    _claimRewards(tokenId_, IPool(ajnaPool).currentBurnEpoch());
+
+    delete stakes[tokenId_];
+
+    emit Unstake(msg.sender, ajnaPool, tokenId_);
+
+    // transfer LP NFT from contract to sender
+    IERC721(address(positionManager)).safeTransferFrom(address(this), msg.sender, tokenId_);
+}
+
+// StakeInfo contains a nested mapping that is not cleared by deleting the struct:
+struct StakeInfo {
+    address ajnaPool;
+    uint96  lastInteractionBurnEpoch;
+    address owner;
+    uint96  stakingEpoch;
+    mapping(uint256 =&gt; BucketState) snapshot;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Caller must be the recorded owner of the stake (must pass `msg.sender == stakes[tokenId_].owner`).</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">The staker must reuse the same tokenId across unstake/re-stake so that stale nested mapping entries can be read again.</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">At least one bucketId must be present in the first stake's snapshot, absent during the second stake (so not overwritten), and later reintroduced into `getPositionIndexes(tokenId_)` before claiming.</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Rewards/interest computation must use snapshot values keyed by current positionIndexes without independently validating they correspond to the latest stake, enabling over-accrual when stale values persist.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">`unstake()` uses `delete stakes[tokenId_]` to clear stake state, but Solidity delete does not traverse/clear nested mappings inside a struct.</step>
+      <step index="2">The nested `snapshot` mapping retains BucketState values for bucketIds written during previous stakes, even after unstake.</step>
+      <step index="3">`stake()` only overwrites snapshot entries for the bucketIds returned by `getPositionIndexes(tokenId_)` at staking time, leaving other previously-written keys unchanged.</step>
+      <step index="4">Reward calculation later iterates the current `positionIndexes` and reads `stakeInfo.snapshot[bucketId]`; if bucketIds reappear that were not overwritten in the latest stake, stale `lpsAtStakeTime`/`rateAtStakeTime` from an older stake are used.</step>
+      <step index="5">Using older snapshot values makes the contract treat some positions as if they were staked earlier (or with different LP/rate), inflating `interestEarned` and resulting in excess rewards.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6287</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>Don't update state</tags>
+      <ingested_at>2026-02-18T18:49:40.543537+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="state_update_ordering">
+    <pattern>State update ordering omission where a function mutates balances but skips a required terminal-state transition (e.g., insolvency/bankruptcy flagging), leaving accounting inconsistent with economic reality</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Future depositors receive fewer LPs than expected due to LP dilution from an unflagged bankrupt bucket (value transfer from new depositors to existing LP holders)</loss>
+      <date>2023-01</date>
+      <severity>HIGH</severity>
+      <entry_function>moveQuoteToken()</entry_function>
+      <steps>
+        <step index="1">Choose a source bucket where collateral is zero and LP supply is non-zero (bucketCollateral == 0 &amp;&amp; lpsRemaining != 0).</step>
+        <step index="2">Call moveQuoteToken() to move enough quote tokens out of the source bucket so its remaining quote becomes zero (unscaledRemaining == 0).</step>
+        <step index="3">Because moveQuoteToken() omits the bankruptcy check, the bucket is not marked bankrupt and LP supply is not reset.</step>
+        <step index="4">Later, a new user deposits into the bucket and receives fewer LP tokens than expected because the stale LP supply remains, effectively diluting the depositor.</step>
+      </steps>
+      <code_snippet>if (removeParams.bucketCollateral == 0 &amp;&amp; unscaledRemaining == 0 &amp;&amp; lpsRemaining != 0) {
+	emit BucketBankruptcy(params_.index, lpsRemaining);
+	bucket.lps            = 0;
+	bucket.bankruptcyTime = block.timestamp;
+} else {
+	bucket.lps = lpsRemaining;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Source bucket ends the move with bucketCollateral == 0, unscaledRemaining == 0, and lpsRemaining != 0 (i.e., should be considered bankrupt).</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">moveQuoteToken() can remove all quote tokens from the source bucket (the moved amount equals the bucket's remaining quote).</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">There exists a later depositor who deposits after the unflagged bankrupt state and receives LP based on incorrect accounting, causing dilution.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The system has a defined terminal-state transition for buckets: when collateral is zero, quote is zero, but LP supply is non-zero, the bucket must be marked bankrupt and LP reset.</step>
+      <step index="2">removeQuoteToken() performs this transition via an explicit conditional that emits an event, zeroes LP, and sets bankruptcyTime.</step>
+      <step index="3">moveQuoteToken() has the same effect on the source bucket’s quote balance as removeQuoteToken(), but omits the bankruptcy conditional, so state is left inconsistent.</step>
+      <step index="4">Leaving a bankrupt bucket unflagged preserves stale LP supply, so subsequent deposits mint fewer LP than they should, transferring value from new depositors to existing LP holders.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6295</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>Don't update state, Validation</tags>
+      <ingested_at>2026-02-18T18:50:06.446204+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="state_update_ordering">
+    <pattern>State-dependent limit checked only at creation time, allowing stale parameters to bypass updated constraints at execution (missing revalidation on execute)</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Extraordinary proposals can be executed with a tokensRequested amount that exceeds the then-current treasury-slice limit, resulting in over-allocation of tokens versus intended cap.</loss>
+      <date>unknown</date>
+      <severity>MEDIUM</severity>
+      <entry_function>ExtraordinaryFunding.proposeExtraordinary</entry_function>
+      <steps>
+        <step index="1">Submit extraordinary proposal A requesting the maximum allowed tokens under the current treasury-slice limit; the limit check passes at propose time and tokensRequested is stored.</step>
+        <step index="2">Before proposal B is submitted or executed, get proposal A funded/executed so the system state changes (funded extraordinary proposal count increases), reducing the effective limit for future proposals.</step>
+        <step index="3">Submit extraordinary proposal B around the same initial period (or have B already submitted while funded count was unchanged) with the same tokensRequested value that was valid under the earlier limit; B passes voting.</step>
+        <step index="4">Execute proposal B later without re-checking tokensRequested against the now-lower limit, causing B to receive a stale, potentially excessive token amount.</step>
+      </steps>
+      <code_snippet>if (totalTokensRequested &gt; getSliceOfTreasury(Maths.WAD - _getMinimumThresholdPercentage())) revert ExtraordinaryFundingProposalInvalid();
+...
+newProposal.tokensRequested = totalTokensRequested;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">The protocol's limit for extraordinary funding decreases as the number of funded extraordinary proposals increases, but execution does not revalidate stored tokensRequested against the current limit.</precondition>
+      <precondition type="timing" level="REQUIRED">Multiple extraordinary proposals must be proposed before the funded-proposal count changes (or at least before a later execution changes the threshold), and then executed after at least one other extraordinary proposal has been funded/executed in the interim.</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">The treasury must hold enough tokens to satisfy executing the stale higher tokensRequested amounts, enabling over-allocation relative to the intended cap.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">At proposal creation, the contract enforces a state-derived maximum (treasury slice based on a threshold percentage).</step>
+      <step index="2">The requested amount is persisted as tokensRequested and later used for execution payouts.</step>
+      <step index="3">Because the threshold/limit is state-dependent and can decrease after other proposals are funded/executed, the originally validated tokensRequested can become invalid under the updated state.</step>
+      <step index="4">Execution does not re-check tokensRequested against the current limit, so a proposal can receive more tokens than would be permitted if validated at execution time.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6302</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>Don't update state</tags>
+      <ingested_at>2026-02-18T18:50:19.323037+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="state_update_ordering">
+    <pattern>State update ordering bug where partial settlement/repayment changes ownership/accounting of assets but does not update the shared/global indexing structure until a later condition, leaving released assets inaccessible or incorrectly accounted</pattern>
+    <exploit>
+      <protocol>Sherlock (Ajna)</protocol>
+      <loss>Lenders cannot withdraw/claim settled collateral token IDs because bucket-level token-id accounting is not updated; withdrawals may revert and collateral can remain frozen potentially indefinitely (effective loss of access to principal/claims).</loss>
+      <date>2023-01</date>
+      <severity>MEDIUM</severity>
+      <entry_function>ERC721Pool.settle(address borrowerAddress_, uint256 maxDepth_)</entry_function>
+      <steps>
+        <step index="1">A borrower is in auction/default and `settle()` is called to settle pool debt with a limited `maxDepth_` and/or insufficient reserves/deposits, leading to partial settlement.</step>
+        <step index="2">During `Auctions.settlePoolDebt()`, some borrower collateral token IDs may be removed/settled, but borrower still has remaining debt (`t0DebtRemaining &gt; 0`).</step>
+        <step index="3">Because `ERC721Pool.settle()` only calls `_rebalanceTokens()` when `t0DebtRemaining == 0`, bucket cumulative collateral token-id arrays are not rebalanced/updated for the removed token IDs.</step>
+        <step index="4">Later, lenders attempting to withdraw/claim collateral via logic that reads `bucketTokenIds` encounter missing IDs and the operation can revert, leaving the settled collateral unavailable (frozen).</step>
+      </steps>
+      <code_snippet>function settle(address borrowerAddress_, uint256 maxDepth_) external nonReentrant override {
+    PoolState memory poolState = _accruePoolInterest();
+    ...
+    (
+        uint256 collateralRemaining,
+        uint256 t0DebtRemaining,
+        uint256 collateralSettled,
+        uint256 t0DebtSettled
+    ) = Auctions.settlePoolDebt(
+        auctions,
+        buckets,
+        deposits,
+        loans,
+        params
+    );
+
+    // slither-disable-next-line incorrect-equality
+    if (t0DebtRemaining == 0) _rebalanceTokens(params.borrower, collateralRemaining);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Settlement is partial such that `t0DebtRemaining &gt; 0` after `Auctions.settlePoolDebt()` returns.</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Insufficient reserves and/or bucket deposits and/or limited `maxDepth_` prevents fully clearing borrower debt in the settlement call.</precondition>
+      <precondition type="state" level="REQUIRED">Some collateral token IDs are removed/settled in the process, making `collateralSettled &gt; 0` while debt remains (creating a need to rebalance token-id accounting).</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The system tracks ERC721 collateral availability for lenders using bucket-level token-id arrays (e.g., `bucketTokenIds`) that must be kept in sync when collateral moves.</step>
+      <step index="2">In `ERC721Pool.settle()`, `_rebalanceTokens()` is gated by `t0DebtRemaining == 0`, so the bookkeeping update is skipped whenever settlement does not fully clear the debt.</step>
+      <step index="3">However, partial settlement can still remove some collateral from the borrower, creating a mismatch: borrower/collateral state changes without updating the shared token-id index.</step>
+      <step index="4">When lenders later attempt to withdraw collateral, the protocol consults the stale/mismatched token-id arrays and can revert due to missing IDs, effectively freezing the settled collateral and causing loss of access until a full settlement occurs (which may never happen).</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6308</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>Business Logic, Don't update state</tags>
+      <ingested_at>2026-02-18T18:50:31.735458+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="state_update_ordering">
+    <pattern>State update ordering bug where a function advances a time/domain checkpoint without first accounting for accrued value since the previous checkpoint, causing cumulative accounting drift across repeated calls</pattern>
+    <exploit>
+      <protocol>Spearbit</protocol>
+      <loss>Incorrect interest accounting leading to misstated issuance/interest variables; potential misallocation or incorrect balances if downstream logic relies on accounted interest</loss>
+      <date>unknown</date>
+      <severity>MEDIUM</severity>
+      <entry_function>TransitionLoanManager.add(address)</entry_function>
+      <steps>
+        <step index="1">Call the add function when the current domain start differs from the current timestamp, causing the contract to advance the domain start checkpoint.</step>
+        <step index="2">Because accrued interest since the prior domain start is not accounted before updating the checkpoint, the internal accounted-interest value becomes stale/incorrect.</step>
+        <step index="3">Repeat add multiple times (e.g., adding loans in multiple transactions or across different timestamps), compounding the mismatch between real accrued interest and tracked accounted interest.</step>
+        <step index="4">Downstream computations that depend on accounted interest/issuance parameters use the incorrect state, producing wrong interest distribution or reporting.</step>
+      </steps>
+      <code_snippet>function add(address loan_) external override nonReentrant {
+    ...
+    uint256 domainStart_ = domainStart;
+    uint256 accruedInterest;
+    if (domainStart_ == 0 || domainStart_ != block.timestamp) {
+        accruedInterest = getAccruedInterest();
+        domainStart = _uint48(block.timestamp);
+    }
+    ...
+    _updateIssuanceParams(issuanceRate += newRate_, accountedInterest + accruedInterest);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">add is invoked at least twice across different timestamps or after time has advanced such that additional interest accrues between calls</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">The function updates the domain/time checkpoint (domainStart) without first incorporating accrued interest since the previous checkpoint into accountedInterest</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">System behavior (e.g., issuance parameters or interest allocation) depends on accountedInterest being consistent with real accrued interest</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The function advances the global domain start when the stored checkpoint differs from the current timestamp.</step>
+      <step index="2">Accrued interest since the last checkpoint is not incorporated before overwriting the checkpoint, so the stored accounted-interest value lags reality.</step>
+      <step index="3">Repeated calls to the function across time cause the mismatch to accumulate, making accounting progressively incorrect.</step>
+      <step index="4">A defensive fix is to snapshot accrued interest before updating the checkpoint and pass it into the issuance/accounting update, mirroring the canonical global-advance logic under stated preconditions (no late payments).</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6951</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/MapleV2.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Don't update state</tags>
+      <ingested_at>2026-02-18T18:50:47.503952+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="state_update_ordering">
+    <pattern>State is tracked by mutable member index; removing/swapping members changes indices without resetting per-epoch voting state, enabling double-vote and vote denial within the same epoch</pattern>
+    <exploit>
+      <protocol>Spearbit</protocol>
+      <loss>Integrity failure of oracle voting: a previously-voted slot can be reassigned to a different member (blocking their vote), and a removed/re-added member can obtain a fresh slot to vote again in the same epoch</loss>
+      <date>unknown</date>
+      <severity>HIGH</severity>
+      <entry_function>Oracle.removeMember</entry_function>
+      <steps>
+        <step index="1">Initialize members array with two members: members[0]=m0 and members[1]=m1.</step>
+        <step index="2">During an epoch, m0 votes via reportBeacon(...), which records a voted flag for index 0 in ReportsPositions.</step>
+        <step index="3">Admin calls removeMember(m0); deleteItem swaps/pops so m1 moves into index 0 while ReportsPositions[0] remains true.</step>
+        <step index="4">Now m1 attempts to vote; memberIndex resolves to 0 and the contract reverts as AlreadyReported because ReportsPositions.get(0) is true.</step>
+        <step index="5">If admin later re-adds m0 in the same epoch, m0 is appended at a new index (e.g., 1) and can vote again because ReportsPositions[1] is unset.</step>
+      </steps>
+      <code_snippet>if (ReportsPositions.get(uint256(memberIndex))) {
+    revert AlreadyReported(_epochId, msg.sender);
+}
+
+// memberIndex comes from: int256 memberIndex = OracleMembers.indexOf(msg.sender);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">An authorized admin can call removeMember (and optionally re-add members) during an active epoch</precondition>
+      <precondition type="state" level="REQUIRED">Per-epoch voting state is keyed by member index (e.g., ReportsPositions/ReportsVariants) and is not cleared/updated when member indices change due to deleteItem swap/pop</precondition>
+      <precondition type="timing" level="REQUIRED">Removal occurs after at least one vote has been recorded in the current epoch and before other members attempt to vote in that same epoch</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Voting eligibility is checked by looking up a per-epoch 'already reported' flag using memberIndex derived from the members array position.</step>
+      <step index="2">OracleMembers.deleteItem uses swap-with-last and pop, which can change the index associated with an address when a member is removed.</step>
+      <step index="3">Because the per-epoch state is not migrated or cleared, a different address can inherit an index whose 'already voted' flag is true, causing an unintended revert and preventing that address from voting in the epoch.</step>
+      <step index="4">If the removed address is re-added, it receives a new array index with no vote flag set, allowing it to cast another vote in the same epoch, breaking one-member-one-vote assumptions.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7011</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/LiquidCollective-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Don't update state, Vote</tags>
+      <ingested_at>2026-02-18T18:51:03.970027+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="state_update_ordering">
+    <pattern>Cached EIP-712 domain separator not invalidated after mutable token metadata changes, causing signature verification to use stale domain data while an external domain separator view returns updated data</pattern>
+    <exploit>
+      <protocol>Spearbit</protocol>
+      <loss>Unexpected permit/EIP-712 signature validation behavior due to mismatch between cached internal domain separator and updated token name/symbol; potential acceptance/rejection inconsistencies rather than direct fund loss</loss>
+      <date>unknown</date>
+      <severity>MEDIUM</severity>
+      <entry_function>setDetails(string,string)</entry_function>
+      <steps>
+        <step index="1">Owner updates token name/symbol via setDetails, changing the intended EIP-712 signing domain parameters.</step>
+        <step index="2">External callers observe DOMAIN_SEPARATOR() reflecting the updated name, and may produce or validate signatures using this updated domain value.</step>
+        <step index="3">permit() computes the digest via _hashTypedDataV4(), which calls _domainSeparatorV4() and returns the cached _CACHED_DOMAIN_SEPARATOR when chainId/contract match, not reflecting the name/symbol update.</step>
+        <step index="4">Resulting permit digest uses the old domain separator, creating inconsistent behavior (e.g., signatures created with the new domain fail; signatures tied to the old domain may still be considered valid under permit semantics), surprising integrators and users.</step>
+      </steps>
+      <code_snippet>function setDetails(string calldata _newName, string calldata _newSymbol) external override onlyOwner {
+    token.name = _newName;
+    token.symbol = _newSymbol;
+    emit UpdateDetails(_newName, _newSymbol);
+}
+
+function _domainSeparatorV4() internal view returns (bytes32) {
+    if (address(this) == _CACHED_THIS &amp;&amp; block.chainid == _CACHED_CHAIN_ID) {
+        return _CACHED_DOMAIN_SEPARATOR;
+    } else {
+        return _buildDomainSeparator(_TYPE_HASH, _HASHED_NAME, _HASHED_VERSION);
+    }
+}
+
+function DOMAIN_SEPARATOR() external view override returns (bytes32) {
+    return keccak256(
+        abi.encode(_TYPE_HASH, keccak256(abi.encode(token.name)), _HASHED_VERSION, block.chainid, address(this))
+    );
+}
+
+function permit(...) ... {
+    bytes32 _hash = _hashTypedDataV4(_structHash);
+    ...
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">An authorized party can change domain-relevant metadata (e.g., token name/symbol) after deployment (onlyOwner can call setDetails).</precondition>
+      <precondition type="state" level="REQUIRED">The EIP-712 implementation caches the domain separator and continues returning _CACHED_DOMAIN_SEPARATOR when chainId and contract address match, without recomputing on name/symbol changes.</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">There exist two domain separator sources with different behavior: an external DOMAIN_SEPARATOR() that recomputes using current state and an internal _domainSeparatorV4() that may return cached state.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">EIP-712 signature digests bind to a domain separator that includes domain fields such as name/version/chainId/verifyingContract.</step>
+      <step index="2">If any domain field is mutable (e.g., name/symbol used to derive the domain name) then cached domain separator values must be invalidated or recomputed to preserve consistent signing/verification.</step>
+      <step index="3">Here, setDetails mutates token name/symbol but the cached _CACHED_DOMAIN_SEPARATOR used by _domainSeparatorV4() is not updated, so permit() continues hashing with the old domain separator.</step>
+      <step index="4">Meanwhile, DOMAIN_SEPARATOR() recomputes using the updated name, producing a different value; the mismatch can cause unexpected permit acceptance/rejection and integration errors due to inconsistent domain assumptions.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7144</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/ConnextNxtp-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Don't update state</tags>
+      <ingested_at>2026-02-18T18:51:17.803833+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="state_update_ordering">
+    <pattern>State update ordering bug where a burn operation updates token-transfer/burn bookkeeping but fails to clear the authoritative ownership state, leaving a stale owner mapping that enables post-burn approvals/transfers of a non-existent asset (resurrection via stale state).</pattern>
+    <exploit>
+      <protocol>Spearbit</protocol>
+      <loss>Potential economic loss via resale of resurrected/burnt NFTs on secondary markets; protocol funds not directly drained but users may buy worthless tokens and cancellation/claim reverts due to zero open amount.</loss>
+      <date>unknown</date>
+      <severity>MEDIUM</severity>
+      <entry_function>safeTransferFrom(address,address,uint256)</entry_function>
+      <steps>
+        <step index="1">Create at least two orders so later transfer accounting does not underflow and obtain the tokenId corresponding to a specific order.</step>
+        <step index="2">Cancel one order to trigger the NFT burn; burn bookkeeping marks transfer to zero but the underlying order owner state is not cleared.</step>
+        <step index="3">Call ownerOf(tokenId) and observe it still returns the pre-burn owner (stale owner).</step>
+        <step index="4">As the stale owner, call safeTransferFrom (or approve then transfer) on the burned tokenId to transfer it to an attacker-controlled address, effectively resurrecting the NFT.</step>
+      </steps>
+      <code_snippet>function testNFTMovementAfterBurn() public {
+    _createOrderBook(0, 0);
+    address attacker2 = address(0x1337);
+    // Step 1: make 2 orders to avoid bal sub overflow when moving burnt NFT in step 3
+    uint256 orderIndex1 = _createPostOnlyOrder(Constants.BID, Constants.RAW_AMOUNT);
+    _createPostOnlyOrder(Constants.BID, Constants.RAW_AMOUNT);
+    CloberOrderBook.OrderKey memory orderKey = CloberOrderBook.OrderKey({
+        isBid: Constants.BID,
+        priceIndex: Constants.PRICE_INDEX,
+        orderIndex: orderIndex1
+    });
+    uint256 tokenId = orderToken.encodeId(orderKey);
+    // Step 2: burn 1 NFT by cancelling one of the orders
+    vm.startPrank(Constants.MAKER);
+    orderBook.cancel(Constants.MAKER, _toArray(orderKey));
+    // verify ownership is still maker
+    assertEq(orderToken.ownerOf(tokenId), Constants.MAKER, &quot;NFT_OWNER&quot;);
+    // Step 3: resurrect burnt token by calling safeTransferFrom
+    orderToken.safeTransferFrom(Constants.MAKER, attacker2, tokenId);
+    // verify ownership is now attacker2
+    assertEq(orderToken.ownerOf(tokenId), attacker2, &quot;NFT_OWNER&quot;);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Burn path records the NFT as burned/transferred to the zero address but does not clear the authoritative owner field/mapping used by ownerOf and transfer authorization.</precondition>
+      <precondition type="access" level="REQUIRED">Attacker controls or can act as the stale recorded owner (or obtain approval) to invoke approve/safeTransferFrom for the tokenId after burn.</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">TokenId remains derivable/known for the burned order (e.g., deterministic encoding from order key) so post-burn calls can reference it.</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">There exists a secondary market or counterparty willing to buy the resurrected NFT, creating a profit opportunity despite the token having no claimable value.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Cancelling an order burns the corresponding NFT, and onBurn records it as transferred to the zero address.</step>
+      <step index="2">However, the order's owner state is not zeroed during the burn, so ownerOf continues to return the prior owner, indicating stale ownership state.</step>
+      <step index="3">Transfer/approval logic relies on ownerOf/ownership state, so the stale owner can still call approve or safeTransferFrom using the burned tokenId.</step>
+      <step index="4">This enables a 'resurrection' where a burned token is transferred to a new address, creating misleading ownership of a non-existent/valueless token and enabling potential fraudulent resale; operational actions like cancel/claim revert because open order amount is zero.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7261</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Clober-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Don't update state, NFT</tags>
+      <ingested_at>2026-02-18T18:51:36.346785+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="state_update_ordering">
+    <pattern>State update ordering bug where a function creates/replaces a position but fails to update all dependent accounting/state (and net settlement flows) for the new owner/allocator, causing inconsistent aggregate parameters and incorrect asset balance adjustments between participants</pattern>
+    <exploit>
+      <protocol>Spearbit</protocol>
+      <loss>Incorrect vault accounting (slope/yIntercept/epoch lien counts) and missing net asset settlement between caller/borrower and vault can lead to mispriced shares/interest accrual, broken invariants, and value leakage via under/over-payment during lien buyouts</loss>
+      <date>unknown</date>
+      <severity>HIGH</severity>
+      <entry_function>VaultImplementation.buyoutLien</entry_function>
+      <steps>
+        <step index="1">Call `VaultImplementation.buyoutLien` targeting a lien such that a new lien is created/assigned to a (public) vault as the new payee.</step>
+        <step index="2">During the buyout, the function pays the buyout amount out of the calling vault, but does not update the calling vault's accounting variables (`slope`, `yIntercept`, and `epochData[endEpoch].liensOpenForEpoch`) for the newly created lien.</step>
+        <step index="3">Because the function does not reconcile the difference between the new lien amount and the buyout amount, the caller/vault do not transfer the net wETH owed (either `msg.sender` to vault when buyout &gt; new lien, or vault to `msg.sender` when new lien &gt; buyout), leaving balances inconsistent and enabling economic imbalance or invariant breakage.</step>
+      </steps>
+      <code_snippet>VaultImplementation.buyoutLien: creates a new lien/payee but does not update public-vault accounting (slope, yIntercept, epochData[...].liensOpenForEpoch) for the new lien; also pays buyout from the vault without settling (newLienAmount - buyoutAmount) between msg.sender and the vault. Related accounting updates exist for swapped-out lien payee via handleBuyoutLien, but not for the new vault.</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">The vault involved is a public vault whose accounting depends on `slope`, `yIntercept`, and `epochData[endEpoch].liensOpenForEpoch` being updated when liens are created/assigned</precondition>
+      <precondition type="economic" level="REQUIRED">There exists a non-zero delta between the new lien amount and the buyout amount such that a net asset transfer should occur between `msg.sender` (borrower/caller) and the vault</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">`msg.sender` can call the buyout endpoint under the protocol's normal authorization rules (i.e., no additional privileged role is needed beyond what buyoutLien permits)</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">`buyoutLien` replaces/swaps a lien by creating a new lien and paying out a buyout amount.</step>
+      <step index="2">For public vaults, aggregate parameters (`slope`, `yIntercept`) and per-epoch counts (`epochData[...].liensOpenForEpoch`) must be updated whenever liens are opened/assigned to maintain correct accounting.</step>
+      <step index="3">The implementation updates these values for the swapped-out lien's payee when that payee is a public vault (via `handleBuyoutLien`), but fails to update them for the new public vault receiving the new lien.</step>
+      <step index="4">The function also sources the buyout payment from the vault but does not settle the difference between the new lien amount and buyout amount between `msg.sender` and the vault, leading to balance mismatches and potential value leakage or broken invariants.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7287</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Astaria-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Business Logic, Don't update state</tags>
+      <ingested_at>2026-02-18T18:51:55.813070+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

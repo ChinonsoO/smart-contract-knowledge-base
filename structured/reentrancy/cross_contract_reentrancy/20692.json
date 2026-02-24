@@ -1,0 +1,64 @@
+{
+  "entry_id": "reentrancy/cross_contract_reentrancy#20692",
+  "category": "reentrancy",
+  "subcategory": "cross_contract_reentrancy",
+  "vulnerability_pattern": "Cross-Function Reentrancy via External Call Hook",
+  "exploit_instance": {
+    "protocol": "Hubble Exchange",
+    "loss": "Gas griefing via queue bloating; denial of service for withdrawal processing",
+    "date": "2023-04",
+    "severity": "Medium",
+    "entry_function": "processWithdrawals",
+    "steps": [
+      "Attacker deploys malicious smart contract implementing a receive() function that calls the protocol's deposit (mintWithReserve) and withdraw functions",
+      "Attacker initiates a withdrawal to the malicious contract address, adding an entry to the withdrawal queue",
+      "When processWithdrawals executes an external ETH transfer call to the malicious contract, the receive function is triggered mid-execution",
+      "The receive function reenters the protocol to deposit and immediately withdraw, appending new entries to the withdrawal array while the parent loop is still iterating",
+      "The queue length increases during the while loop execution (i < withdrawals.length), forcing the current and subsequent transactions to process attacker-created entries and waste excessive gas"
+    ],
+    "code_snippet": "(bool success, bytes memory data) = withdrawal.usr.call{value: withdrawal.amount}(\"\");"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "State-modifying functions (deposit/withdraw) lack reentrancy guards and share mutable state (withdrawal queue) with the calling function",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker controls a smart contract capable of receiving native tokens and executing arbitrary logic in receive/fallback functions",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "External call must occur within an iterative loop that depends on dynamic array length as the loop condition",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Cost of reentrancy transactions must be negligible compared to gas wasted by victims processing the bloated queue",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The vulnerability originates from processWithdrawals making an external call to transfer native tokens, which invokes the recipient's receive function and creates a reentrancy hook",
+    "Critical functions that modify the withdrawal queue (mintWithReserve and withdraw) lack nonReentrant modifiers, allowing state modification during the external call execution",
+    "An attacker exploits this by reentering from the receive function to deposit and withdraw again, which appends new entries to the withdrawals array while the parent loop condition (i < withdrawals.length) remains unresolved",
+    "This causes the withdrawal queue to expand indefinitely during a single transaction, creating a first-in-first-out blockage where legitimate users must process attacker entries, resulting in gas exhaustion or excessive costs"
+  ],
+  "metadata": {
+    "solodit_id": "20692",
+    "source_link": "https://github.com/sherlock-audit/2023-04-hubble-exchange-judging/issues/153",
+    "quality_score": 5,
+    "tags": [
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:19:55.858953+00:00",
+    "title": "M-7: Malicious user can grief withdrawing users via VUSD reentrancy",
+    "impact": "MEDIUM"
+  }
+}

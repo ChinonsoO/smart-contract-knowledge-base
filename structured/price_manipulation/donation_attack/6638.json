@@ -1,0 +1,62 @@
+{
+  "entry_id": "price_manipulation/donation_attack#6638",
+  "category": "price_manipulation",
+  "subcategory": "donation_attack",
+  "vulnerability_pattern": "Decimal Precision Mismatch in Accumulator-Based Reward Distribution",
+  "exploit_instance": {
+    "protocol": "Blueberry",
+    "loss": "Users receive 99.9999999% fewer reward tokens than entitled (factor of 1e9 underpayment)",
+    "date": "2023-02",
+    "severity": "HIGH",
+    "entry_function": "burn",
+    "steps": [
+      "User deposits into farming position and receives wrapped LP tokens representing their share",
+      "User invokes burn() to close position and claim accumulated farming rewards",
+      "Contract harvests legacy reward tokens (9 decimals) and converts to new version (18 decimals)",
+      "Contract calculates reward share using 9-decimal accumulators but incorrectly divides by 1e18 instead of 1e9",
+      "Contract transfers truncated 9-decimal amount for 18-decimal token, leaving excess effectively donated to contract"
+    ],
+    "code_snippet": "uint256 stIchi = (stIchiPerShare * amount).divCeil(1e18);\nuint256 enIchi = (enIchiPerShare * amount) / 1e18;"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Contract must hold unclaimed reward tokens from previous harvests",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Caller must possess wrapped LP tokens to burn",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Reward accumulator precision must be lower than reward token decimals",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Reward accumulators track per-share rewards in 9-decimal precision while LP amounts use 18 decimals",
+    "Multiplying 9-decimal accumulator by 18-decimal amount produces 27-decimal intermediate value",
+    "Dividing by 1e18 (amount precision) instead of 1e9 (accumulator precision) yields 9-decimal result",
+    "Transferring this 9-decimal-scaled value to user for an 18-decimal token causes massive underpayment",
+    "The undistributed remainder remains in contract, effectively donated to the protocol or future claimants",
+    "This constitutes a precision loss vulnerability that extracts value from users during reward distribution"
+  ],
+  "metadata": {
+    "solodit_id": "6638",
+    "source_link": "https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/319",
+    "quality_score": 5,
+    "tags": [
+      "Configuration",
+      "Decimals",
+      "Deposit/Reward tokens"
+    ],
+    "ingested_at": "2026-02-19T01:33:34.485568+00:00",
+    "title": "H-1: Too few `ICHI` v2 farming reward tokens transferred to the user due to incorrect decimal precision",
+    "impact": "HIGH"
+  }
+}

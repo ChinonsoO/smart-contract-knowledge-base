@@ -1,0 +1,63 @@
+{
+  "entry_id": "reentrancy/cross_contract_reentrancy#6246",
+  "category": "reentrancy",
+  "subcategory": "cross_contract_reentrancy",
+  "vulnerability_pattern": "Reentrancy via Token Transfer Hook Before State Update",
+  "exploit_instance": {
+    "protocol": "Debt DAO Line-of-Credit",
+    "loss": "Multiple withdrawals of deposit plus interest causing excess token drainage, and state corruption via count variable underflow",
+    "date": "",
+    "severity": "MEDIUM",
+    "entry_function": "close(bytes32 id)",
+    "steps": [
+      "Attacker deploys malicious lender contract implementing the ERC777 tokensReceived hook interface and establishes a credit position using an ERC777 token",
+      "Attacker calls close() to initiate credit closure, which invokes _close() and triggers LineLib.sendOutTokenOrETH to transfer tokens to the lender before updating state variables",
+      "The token transfer invokes the lender's tokensReceived callback, allowing arbitrary code execution before the credit struct is deleted and count is decremented",
+      "In the callback, the attacker contract recursively calls close() again, exploiting the unchanged state to withdraw additional funds repeatedly and causing the count variable to underflow"
+    ],
+    "code_snippet": "function _close(Credit memory credit, bytes32 id) internal virtual returns (bool) {\n    // ...\n    if (credit.deposit + credit.interestRepaid > 0) {\n        LineLib.sendOutTokenOrETH(\n            credit.token,\n            credit.lender,\n            credit.deposit + credit.interestRepaid\n        );\n    }\n    // state updates happen after external call\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must be the registered lender for the credit position to receive the token transfer and callback",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Credit token must implement transfer hooks (ERC777, ERC677, or similar) to trigger callback on recipient",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Credit must have non-zero deposit or interestRepaid balance available to withdraw",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Value of tokens extracted must exceed gas costs for recursive calls",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The _close function performs an external call to transfer tokens via LineLib.sendOutTokenOrETH to the lender address before updating the contract's state variables (deleting the credit struct and decrementing count)",
+    "If the credit token is an ERC777 or hook-bearing ERC20, the transfer triggers a callback (tokensReceived) to the lender contract before the state update completes, violating checks-effects-interactions pattern",
+    "A malicious lender can implement the callback to recursively call close() again, reentering the function while the original credit state still appears active and before count has been decremented",
+    "Each reentrant call allows the lender to withdraw deposit plus interest again, and the repeated decrements on count cause an integer underflow that permanently prevents the line contract from reaching REPAID status"
+  ],
+  "metadata": {
+    "solodit_id": "6246",
+    "source_link": "https://code4rena.com/reports/2022-11-debtdao",
+    "quality_score": 5,
+    "tags": [
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:33:49.860342+00:00",
+    "title": "[M-06] The lender can draw out extra credit token from borrower\u2019s account",
+    "impact": "MEDIUM"
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "entry_id": "arithmetic/precision_loss#6349",
+  "category": "arithmetic",
+  "subcategory": "precision_loss",
+  "vulnerability_pattern": "Decimal normalization assumes tokenDecimals <= 18; computing 10**(18 - tokenDecimals) underflows/overflows for tokenDecimals > 18, causing precision conversion to revert instead of handling higher-decimal assets.",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Denial of service for deposits/withdrawals using tokens with decimals greater than 18 (transactions revert; funds/flows blocked for those assets).",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "_handleDeposit / _handleWithdraw",
+    "steps": [
+      "Configure or select an ERC20-like token with decimals set above 18 (e.g., 24).",
+      "Attempt to deposit via the trading flow that calls _handleDeposit with this token.",
+      "Observe the transaction reverting due to arithmetic underflow/overflow during decimal scaling (panic 0x11).",
+      "Attempt to withdraw via the flow that calls _handleWithdraw with the same token and observe the same revert."
+    ],
+    "code_snippet": "// Pseudocode representative of the bug pattern\nuint8 d = token.decimals();\nuint256 scale = 10 ** (18 - uint256(d)); // reverts if d > 18 (underflow/overflow)\nuint256 normalized = amount * scale;"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The asset used for deposit/withdraw has decimals strictly greater than 18.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Caller can trigger deposit/withdraw paths that invoke the internal handlers for the chosen token (standard user access; no special privileges needed).",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The handler logic normalizes token amounts to an 18-decimal internal unit using an exponent based on (18 - tokenDecimals).",
+    "When tokenDecimals > 18, (18 - tokenDecimals) becomes negative; in unsigned arithmetic this underflows, or an invalid exponent causes overflow during 10**x.",
+    "Solidity 0.8+ checked arithmetic triggers a panic (0x11) on underflow/overflow, reverting the entire transaction.",
+    "Therefore any deposit or withdrawal involving tokens with decimals greater than 18 consistently reverts, creating a denial-of-service condition for those assets."
+  ],
+  "metadata": {
+    "solodit_id": "6349",
+    "source_link": "https://code4rena.com/reports/2022-12-tigris",
+    "quality_score": 4,
+    "tags": [
+      "Decimals"
+    ],
+    "ingested_at": "2026-02-18T18:07:03.009001+00:00",
+    "title": "[M-19] _handleDeposit and _handleWithdraw do not account for tokens with decimals higher than 18",
+    "impact": "MEDIUM"
+  }
+}

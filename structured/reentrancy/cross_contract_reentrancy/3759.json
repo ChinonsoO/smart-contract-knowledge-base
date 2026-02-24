@@ -1,0 +1,59 @@
+{
+  "entry_id": "reentrancy/cross_contract_reentrancy#3759",
+  "category": "reentrancy",
+  "subcategory": "cross_contract_reentrancy",
+  "vulnerability_pattern": "read-only reentrancy via ERC1155 safe transfer callback",
+  "exploit_instance": {
+    "protocol": "Bond Protocol",
+    "loss": "price oracle manipulation causing incorrect valuations in integrated protocols",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "_mintToken",
+    "steps": [
+      "Attacker initiates bond minting via create() or _handlePayout() with a contract address as recipient",
+      "ERC1155 _mint triggers onERC1155Received callback to attacker contract before updating supply state",
+      "Attacker's callback invokes external protocol that queries tokenMetadata.supply for bond pricing",
+      "External protocol calculates price using stale pre-mint supply while attacker already holds new tokens",
+      "Attacker exploits the price discrepancy to extract value from the integrated protocol"
+    ],
+    "code_snippet": "function _mintToken(\n    address to_,\n    uint256 tokenId_,\n    uint256 amount_\n) internal {\n    _mint(to_, tokenId_, amount_, bytes(\"\"));\n    tokenMetadata[tokenId_].supply += amount_;\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Recipient address must implement ERC1155TokenReceiver interface to receive mint callback",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Integrated protocol must rely on tokenMetadata.supply for price or valuation calculations",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Supply state variable is updated after the external callback execution",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "ERC1155 standard mandates safeTransfer must call onERC1155Received on recipient contracts implementing the interface",
+    "The vulnerable contract calls _mint (triggering callback) before updating tokenMetadata.supply state variable",
+    "During the reentrancy window, external protocols querying supply receive the pre-mint value despite tokens being minted",
+    "This transient state inconsistency causes price calculation errors in dependent protocols using supply as a parameter",
+    "Attacker can atomically exploit the pricing discrepancy between the stale supply view and actual token balance"
+  ],
+  "metadata": {
+    "solodit_id": "3759",
+    "source_link": "https://github.com/sherlock-audit/2022-11-bond-judging/issues/23",
+    "quality_score": 5,
+    "tags": [
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:27:27.207151+00:00",
+    "title": "M-3: Read-only reentrancy in BondFixedTermTeller",
+    "impact": "MEDIUM"
+  }
+}

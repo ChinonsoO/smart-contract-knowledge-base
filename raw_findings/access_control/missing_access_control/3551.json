@@ -1,0 +1,94 @@
+{
+  "assignment": {
+    "category": "access_control",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "access_control.missing_access_control"
+    ],
+    "subcategory": "missing_access_control"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2022-10-nftport-judging/issues/81 \n\n## Found by \n0x52\n\n## Summary\n\nIn ERC721NFTProduct and ERC1155NFTProduct roles can be frozen which is supposed to lock role to current addresses and not allow any changes. The problem is that admin can still use AccessControlUpgradable#grantRole and revokeRole to grant and remove roles to addresses because hasRole allows \"ADMIN_ROLE\" to bypass all role restrictions even \"DEFAULT_ADMIN_ROLE\".\n\n## Vulnerability Detail\n\n    function hasRole(bytes32 role, address account)\n        public\n        view\n        virtual\n        override\n        returns (bool)\n    {\n        return\n            super.hasRole(ADMIN_ROLE, account) || super.hasRole(role, account);\n    }\n\nIn GranularRoles.sol and AccessControlUpgradable.sol, developers are careful to never grant the \"DEFAULT_ADMIN_ROLE\" to any user. Additionally they never set the admin role of any role so that it's admin will remain \"DEFAULT_ADMIN_ROLE\". In theory this should make so that there is no way to grant or revoke roles outside of GranularRoles#_initRoles and updateRoles. The issue is that the override by GranularRoles#hasRole allows \"ADMIN_ROLE\" to bypass any role restriction including \"DEFAULT_ADMIN_ROLE\". This allows \"ADMIN_ROLE\" to directly call AccessControlUpgradable#grantRole and revokeRole, which makes the entire freezing system useless as it doesn't actually stop any role modification.\n\n## Impact\n\nFreezing roles doesn't actually prevent \"ADMIN_ROLE\" from modifying roles as intended. Submitting as high due to gross over-extension of admin authority clearly violating intended guardrails.\n\n## Code Snippet\n\n[GranularRoles.sol#L87-L96](https://github.com/sherlock-audit/2022-10-nftport/blob/main/evm-minting-master/contracts/lib/GranularRoles.sol#L87-L96)\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nOverride AccessControlUpgradable#grantRole and revokeRole in GranularRoles.sol to revert when called:\n\n     GranularRoles.sol\n\n    +   function grantRole(bytes32 role, address account) public virtual override {\n    +       revert();\n    +   }\n\n    +   function revokeRole(bytes32 role, address account) public virtual override {\n    +       revert();\n    +   }\n\n## Discussion\n\n**Evert0x**\n\nAdmin role having more power than intended is not a med/high issue for the protocol team.\n\n**hyperspacebunny**\n\n@Evert0x This actually is valid and pretty high priority for us since it's a workaround for some pretty explicit rules in our permissions system. Can you reopen it?\n\n**hyperspacebunny**\n\nFixed in https://github.com/nftport/evm-minting-sherlock-fixes/pull/15\n\n**rayn731**\n\nThe fix will disable `DEFAULT_ADMIN_ROLE` to grant/revoke roles, but `_owner` still has the ability to grant/revoke roles even if all roles are frozen?\n\n**hyperspacebunny**\n\nYup, our current intent is that the owner should always have control over the roles if they want to self-manage, freezing is just to remove the delegation to `ADMIN_ROLE`",
+    "contest_id": "14",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/14",
+    "contest_prize_txt": "25000 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 3,
+    "github_link": "https://github.com/sherlock-audit/2022-10-nftport-judging/issues/81",
+    "id": "3551",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "0x52"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Access Control"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "125",
+    "protocol_name": "NFTPort",
+    "protocols_protocol": {
+      "name": "NFTPort",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquidity manager"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "NFT Lending"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Payments"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "m-6-freezing-roles-in-erc721nftproduct-and-erc1155nftproduct-is-moot-sherlock-nftport-nftport-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "NFTPort",
+    "summary": "\nThis bug report is about an issue in the ERC721NFTProduct and ERC1155NFTProduct smart contracts, which are used to manage Non-Fungible Tokens (NFTs). The issue is that roles can be frozen, which is supposed to lock the role to the current address and prevent any changes. However, the admin can still use AccessControlUpgradable#grantRole and revokeRole to grant and remove roles to addresses because hasRole allows \"ADMIN_ROLE\" to bypass all role restrictions even \"DEFAULT_ADMIN_ROLE\". This means that the freezing system is useless as it doesn't actually stop any role modification. \n\nThe vulnerability was found by 0x52, who used manual review to identify the issue. The code snippet linked to GranularRoles.sol#L87-L96, which contains the override by GranularRoles#hasRole allowing \"ADMIN_ROLE\" to bypass any role restriction. The impact of this issue is that the freezing system doesn't prevent \"ADMIN_ROLE\" from modifying roles as intended, and the severity of the issue was rated as high due to the gross over-extension of admin authority. \n\nA fix was proposed to override AccessControlUpgradable#grantRole and revokeRole in GranularRoles.sol to revert when called. This was then implemented in the pull request https://github.com/nftport/evm-minting-sherlock-fixes/pull/15, which disables \"DEFAULT_ADMIN_ROLE\" to grant/revoke roles. However, the owner still has the ability to grant/revoke roles even if all roles are frozen, as this is the current intent of the system.",
+    "title": "M-6: Freezing roles in ERC721NFTProduct and ERC1155NFTProduct is moot"
+  }
+}

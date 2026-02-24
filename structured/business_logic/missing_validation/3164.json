@@ -1,0 +1,56 @@
+{
+  "entry_id": "business_logic/missing_validation#3164",
+  "category": "business_logic",
+  "subcategory": "missing_validation",
+  "vulnerability_pattern": "missing validation of payment recipient address leading to funds sent to the zero address",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "A portion of sale proceeds (ETH) is irreversibly burned by being sent to address(0) when a royalty/fee recipient resolves to the zero address with a non-zero amount.",
+    "date": "2022-08",
+    "severity": "MEDIUM",
+    "entry_function": "sale settlement / payout distribution function that uses royaltyInfo/getRoyalties/getFeeRecipients outputs",
+    "steps": [
+      "A creator/collection config or external royalty API returns a recipient list containing address(0) with a non-zero fee/royalty amount.",
+      "The marketplace computes the payout amounts and filters out only zero-amount entries, but does not reject/replace address(0) recipients.",
+      "During settlement, the contract transfers the computed ETH amount to address(0), permanently burning that portion of proceeds."
+    ],
+    "code_snippet": "// Pseudocode illustrating the missing recipient validation\n(recipients, amounts) = getRoyaltiesOrFees(tokenId, salePrice);\nfor i in 0..recipients.length-1 {\n  if (amounts[i] == 0) continue;\n  // Missing: require(recipients[i] != address(0)) or fallback behavior\n  payable(recipients[i]).transfer(amounts[i]);\n}\n"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "At least one royalty/fee resolution method returns address(0) as a recipient with a non-zero amount.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Settlement pays in ETH (native currency) such that transferring to address(0) irreversibly burns value rather than redirecting via token mechanics.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "An attacker or misconfigured creator can influence the royalty/fee data source (on-chain config or standard royalty interface output).",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Royalty/fee interfaces may legally return address(0) as a recipient address even when the amount is non-zero.",
+    "The payout logic correctly ignores zero-amount entries but does not validate that recipient addresses are non-zero.",
+    "When a non-zero amount is paired with address(0), the transfer succeeds and burns ETH, causing protocol value leakage.",
+    "Treating address(0) as 'no recipient' and falling back to other recipient-determination priorities prevents unintended burning and preserves proceeds."
+  ],
+  "metadata": {
+    "solodit_id": "3164",
+    "source_link": "https://code4rena.com/reports/2022-08-foundation",
+    "quality_score": 5,
+    "tags": [
+      "Validation"
+    ],
+    "ingested_at": "2026-02-18T18:40:33.176321+00:00",
+    "title": "[M-01] Creator fees may be burned",
+    "impact": "MEDIUM"
+  }
+}

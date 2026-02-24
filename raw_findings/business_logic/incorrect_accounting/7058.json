@@ -1,0 +1,104 @@
+{
+  "assignment": {
+    "category": "business_logic",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "business_logic.incorrect_accounting"
+    ],
+    "subcategory": "incorrect_accounting"
+  },
+  "finding": {
+    "auditfirm_id": "6",
+    "auditfirms_auditfirm": {
+      "logo_square": "spearbit_square.png",
+      "name": "Spearbit"
+    },
+    "bookmarked": false,
+    "content": "## Severity\n**Medium Risk**\n\n## Context\n- Swapper.sol#L22-L38\n- Swapper.sol#L83-L96\n- SwapperV2.sol#L22-L39\n- SwapperV2.sol#L86-L93\n- Executor.sol#L143-L149\n- Executor.sol#L191-L199\n- Executor.sol#L242-L249\n- Executor.sol#L338-L345\n- XChainExecFacet.sol#L30-L38\n\n## Description\nThe LiFi code bases contain two similar source files: **Swapper.sol** and **SwapperV2.sol**. One of the differences is the processing of `msg.value` for native tokens, see pieces of code below. The implementation of **SwapperV2.sol** sends previously available native tokens to the `msg.sender`.\n\n### Exploit Example\nAssume that:\n- The LiFi Diamond contract contains **0.1 ETH**.\n- A call is done with `msg.value == 1 ETH`.\n- `_swapData[0].fromAmount == 0.5 ETH`, which is the amount to be swapped.\n\n**Option 1 - Swapper.sol**:\n```\ninitialBalances == 1.1 ETH - 1 ETH == 0.1 ETH\n```\n\n**Option 2 - SwapperV2.sol**:\n```\ninitialBalances == 1.1 ETH\n```\n\nAfter the swap:\n- `getOwnBalance() is 1.1 - 0.5 == 0.6 ETH`.\n\n**Option 1 - Swapper.sol**:\n```\nreturns 0.6 - 0.1 = 0.5 ETH\n```\n\n**Option 2 - SwapperV2.sol**:\n```\nreturns 0.6 ETH (so includes the previously present ETH).\n```\n\n**Note:** The implementations of `noLeftovers()` are also different in **Swapper.sol** and **SwapperV2.sol**. This issue is related to \"Pulling tokens by `LibSwap.swap()` is counterintuitive\", because the ERC20 tokens are pulled in via `LibSwap.swap()`, whereas the `msg.value` is directly added to the balance. \n\nAs there normally shouldn\u2019t be any tokens in the LiFi Diamond contract, the risk is limited.\n\n```solidity\ncontract Swapper is ILiFi {\n    function _fetchBalances(...) ... {\n        ...\n        for (uint256 i = 0; i < length; i++) {\n            address asset = _swapData[i].receivingAssetId;\n            uint256 balance = LibAsset.getOwnBalance(asset);\n            if (LibAsset.isNativeAsset(asset)) {\n                balances[i] = balance - msg.value;\n            } else {\n                balances[i] = balance;\n            }\n        }\n        return balances;\n    }\n}\n```\n\n```solidity\ncontract SwapperV2 is ILiFi {\n    function _fetchBalances(...) ... {\n        ...\n        for (uint256 i = 0; i < length; i++) {\n            balances[i] = LibAsset.getOwnBalance(_swapData[i].receivingAssetId);\n        }\n        ...\n    }\n}\n```\n\n### Comparable Functions\nThe following functions do a comparable processing of `msg.value` for the initial balance:\n- `swapAndCompleteBridgeTokensViaStargate()` of **Executor.sol**\n- `swapAndCompleteBridgeTokens()` of **Executor.sol**\n- `swapAndExecute()` of **Executor.sol**\n- `swapAndCompleteBridgeTokens()` of **XChainExecFacet**\n\n```solidity\nif (!LibAsset.isNativeAsset(transferredAssetId)) {\n    ...\n} else {\n    startingBalance = LibAsset.getOwnBalance(transferredAssetId) - msg.value;\n}\n```\n\nHowever, in **Executor.sol**, the function `swapAndCompleteBridgeTokensViaStargate()` isn\u2019t optimal for ERC20 tokens because ERC20 tokens are already deposited in the contract before calling this function.\n\n```solidity\nfunction swapAndCompleteBridgeTokensViaStargate(... ) ... {\n    ...\n    if (!LibAsset.isNativeAsset(transferredAssetId)) {\n        startingBalance = LibAsset.getOwnBalance(transferredAssetId); // doesn't correct for initial balance\n    } else {\n        ...\n    }\n}\n```\n\n### Assumptions\nAssume:\n- **0.1 ETH** was in the contract.\n- **1 ETH** was added by the bridge.\n- **0.5 ETH** is swapped.\n\nThen the starting balance is calculated to be:\n```\n0.1 ETH + 1 ETH == 1.1 ETH\n```\nSo no funds are returned to the receiver as the end balance is:\n```\n1.1 ETH - 0.5 ETH == 0.6 ETH\n```\nThis is smaller than **1.1 ETH**. Whereas it should have been:\n```\n(1.1 ETH - 0.5 ETH) - 0.1 ETH == 0.5 ETH.\n```\n\n## Recommendation\n- First implement the suggestions of \"Pulling tokens by `LibSwap.swap()` is counterintuitive\".\n- Consider implementing the suggestions of \"Consider using wrapped native token\".\n- Also consider whether any tokens left in the LiFi Diamond and the Executor should be taken into account:\n  - If they are: use the correction with `msg.value` everywhere in function `swapAndCompleteBridgeTokensViaStargate()` of **Executor.sol** code, and make a correction of the initial balance with the received tokens.\n  - If not: then the initial balances are not relevant and `fetchBalances()` and the comparable code in other functions can be removed.\n- Also see \"Processing of end balances\".\n- Also see \"Integrate all variants of `_executeAndCheckSwaps()`\".\n\n**LiFi:** Fixed with PR #94.  \n**Spearbit:** Verified.",
+    "contest_id": "",
+    "contest_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/LIFI-Spearbit-Security-Review.pdf",
+    "contest_prize_txt": "",
+    "finders_count": 3,
+    "firm_logo_square": "spearbit_square.png",
+    "firm_name": "Spearbit",
+    "general_score": 4,
+    "github_link": "",
+    "id": "7058",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Jonah1005"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "DefSec"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Gerard Persoon"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Business Logic"
+        }
+      }
+    ],
+    "kind": "PDF",
+    "pdf_link": "https://solodit-bucket.s3.amazonaws.com/storage/reports/spearbit/LIFI-Spearbit-Security-Review.pdf",
+    "pdf_page_from": 26,
+    "protocol_id": "2",
+    "protocol_name": "LI.FI",
+    "protocols_protocol": {
+      "name": "LI.FI",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Bridge"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquidity manager"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "processing-of-initial-balances-spearbit-lifi-pdf",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/LIFI-Spearbit-Security-Review.pdf",
+    "sponsor_link": "",
+    "sponsor_name": "",
+    "summary": "\nThis bug report is about the LiFi code bases which contains two similar source files - Swapper.sol and SwapperV2.sol. The difference between the two is the processing of msg.value for native tokens. An exploit example is provided to explain the issue. It states that when a call is done with msg.value equal to 1 ETH, and the _swapData[0].fromAmount is 0.5 ETH, the implementation of SwapperV2.sol sends the previously available native token to the msg.sender. This leads to an incorrect initial balance calculation. The report also suggests two options to fix the issue - either consider the tokens left in the LiFi Diamond and Executor and make a correction with msg.value, or remove fetchBalances() and comparable code in other functions as the initial balances are not relevant. The issue has been fixed with PR #94 and verified.",
+    "title": "Processing of initial balances"
+  }
+}

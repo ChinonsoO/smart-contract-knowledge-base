@@ -1,0 +1,104 @@
+{
+  "assignment": {
+    "category": "frontrunning_mev",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "frontrunning_mev.tx_ordering_dependence"
+    ],
+    "subcategory": "tx_ordering_dependence"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2023-01-ajna-judging/issues/140 \n\n## Found by \nJeiwan\n\n## Summary\nDepositing of CryptoPunks NFTs may be front run, a malicious actor may deposit someone else's CryptoPunks NFT.\n## Vulnerability Detail\nDue to the CryptoPunks NFT collection not implementing the ERC721 standard, depositing of CryptoPunks NFTs is implemented via a direct sale:\n1. token owner needs to call [offerPunkForSaleToAddress](https://etherscan.io/address/0xb47e3cd837ddf8e4c57f05d70ab865de6e193bbb#code) and set the `toAddress` value to the address of the pool the token will be deposited to;\n1. token owner then calls the [addCollateral](https://github.com/sherlock-audit/2023-01-ajna/blob/main/contracts/src/ERC721Pool.sol#L251) function of the ERC721 pool;\n1. the pool [buys the token](https://github.com/sherlock-audit/2023-01-ajna/blob/main/contracts/src/ERC721Pool.sol#L577) from its owner.\n\nHowever, `addCollateral` can be called by anyone: the pool will buy the token and will deposit it on the caller's account even if the caller is not the owner of the token.\n## Impact\nCryptoPunks NFTs owner may lose their NFTs when trying to deposit them to an ERC721 pool. A malicious actor may front run the depositing and deposit the NFTs to their account. The malicious actor may then withdraw the NFTs.\n## Code Snippet\n[ERC721Pool.sol#L577](https://github.com/sherlock-audit/2023-01-ajna/blob/main/contracts/src/ERC721Pool.sol#L577)\n[CryptoPunksMarket](https://etherscan.io/address/0xb47e3cd837ddf8e4c57f05d70ab865de6e193bbb#code):\n```solidity\nfunction offerPunkForSaleToAddress(uint punkIndex, uint minSalePriceInWei, address toAddress) {\n    if (!allPunksAssigned) throw;\n    if (punkIndexToAddress[punkIndex] != msg.sender) throw;\n    if (punkIndex >= 10000) throw;\n    punksOfferedForSale[punkIndex] = Offer(true, punkIndex, msg.sender, minSalePriceInWei, toAddress);\n    PunkOffered(punkIndex, minSalePriceInWei, toAddress);\n}\n\nfunction buyPunk(uint punkIndex) payable {\n    if (!allPunksAssigned) throw;\n    Offer offer = punksOfferedForSale[punkIndex];\n    if (punkIndex >= 10000) throw;\n    if (!offer.isForSale) throw;                // punk not actually for sale\n    if (offer.onlySellTo != 0x0 && offer.onlySellTo != msg.sender) throw;  // punk not supposed to be sold to this user\n    if (msg.value < offer.minValue) throw;      // Didn't send enough ETH\n    if (offer.seller != punkIndexToAddress[punkIndex]) throw; // Seller no longer owner of punk\n\n    address seller = offer.seller;\n\n    punkIndexToAddress[punkIndex] = msg.sender;\n    balanceOf[seller]--;\n    balanceOf[msg.sender]++;\n    Transfer(seller, msg.sender, 1);\n\n    punkNoLongerForSale(punkIndex);\n    pendingWithdrawals[seller] += msg.value;\n    PunkBought(punkIndex, msg.value, seller, msg.sender);\n\n    // Check for the case where there is a bid from the new owner and refund it.\n    // Any other bid can stay in place.\n    Bid bid = punkBids[punkIndex];\n    if (bid.bidder == msg.sender) {\n        // Kill bid and refund value\n        pendingWithdrawals[msg.sender] += bid.value;\n        punkBids[punkIndex] = Bid(false, punkIndex, 0x0, 0);\n    }\n}\n```\n## Tool used\nManual Review\n## Recommendation\nBefore buying a CryptoPunks NFT, consider checking that `msg.sender` is the owner of the token. For example:\n```diff\ndiff --git a/contracts/src/ERC721Pool.sol b/contracts/src/ERC721Pool.sol\nindex b1bf36b..a512a9d 100644\n--- a/contracts/src/ERC721Pool.sol\n+++ b/contracts/src/ERC721Pool.sol\n@@ -574,6 +574,7 @@ contract ERC721Pool is FlashloanablePool, IERC721Pool {\n                 ICryptoKitties(_getArgAddress(COLLATERAL_ADDRESS)).transferFrom(msg.sender ,address(this), tokenId);\n             }\n             else{\n+                require(ICryptoPunks(_getArgAddress(COLLATERAL_ADDRESS)).punkIndexToAddress(tokenId) == msg.sender);\n                 ICryptoPunks(_getArgAddress(COLLATERAL_ADDRESS)).buyPunk(tokenId);\n             }\n\n```\n\n## Discussion\n\n**grandizzy**\n\nwill fix with the fix for https://github.com/sherlock-audit/2023-01-ajna-judging/issues/163",
+    "contest_id": "32",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/32",
+    "contest_prize_txt": "75000 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 5,
+    "github_link": "https://github.com/sherlock-audit/2023-01-ajna-judging/issues/140",
+    "id": "6289",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Jeiwan"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Allowance"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Front-Running"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "CryptoPunks"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "46",
+    "protocol_name": "Ajna",
+    "protocols_protocol": {
+      "name": "Ajna",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Launchpad"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Synthetics"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "h-3-cryptopunks-nfts-may-be-stolen-via-deposit-frontrunning-sherlock-ajna-ajna-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Ajna",
+    "summary": "\nThis bug report is about the vulnerability of CryptoPunks NFTs (non-fungible tokens) being stolen via deposit frontrunning. This vulnerability is found by Jeiwan and is due to the CryptoPunks NFTs not implementing the ERC721 standard. The code for the vulnerability is ERC721Pool.sol#L577. The bug allows a malicious actor to front run the depositing and deposit the NFTs to their account, and then withdraw them. This can lead to the token owner losing their NFTs when trying to deposit them to an ERC721 pool.\n\nThe recommendation is to check that the `msg.sender` is the owner of the token before buying a CryptoPunks NFT. This can be done by adding a line of code to the ERC721Pool.sol file. The discussion states that this vulnerability will be fixed with the fix for another issue.\n\nIn conclusion, this bug report outlines a vulnerability with CryptoPunks NFTs, which can lead to the token owner losing their NFTs when trying to deposit them to an ERC721 pool. The recommendation is to check that the `msg.sender` is the owner of the token before buying a CryptoPunks NFT. The vulnerability will be fixed with the fix for another issue.",
+    "title": "H-3: CryptoPunks NFTs may be stolen via deposit frontrunning"
+  }
+}

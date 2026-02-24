@@ -1,0 +1,59 @@
+{
+  "entry_id": "business_logic/missing_validation#6659",
+  "category": "business_logic",
+  "subcategory": "missing_validation",
+  "vulnerability_pattern": "Oracle price consumption missing validation of returned round freshness/completeness and answer sanity, allowing stale or invalid data to be treated as a current price",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Incorrect token pricing due to stale/invalid oracle round data can enable mispriced operations (e.g., over/under-valued collateral, bad accounting) leading to user/protocol losses depending on downstream usage of the price.",
+    "date": "2023-02",
+    "severity": "MEDIUM",
+    "entry_function": "ChainlinkAdapterOracle.getPrice(address)",
+    "steps": [
+      "A caller (or another protocol component) invokes getPrice(_token) to obtain a token/USD price for a sensitive operation.",
+      "The oracle registry returns latestRoundData with an invalid condition (e.g., round not complete, answer <= 0, or stale/inconsistent round metadata) but the consumer does not validate these properties.",
+      "The function computes and returns a price derived from the unvalidated answer, and downstream logic uses it as a valid current price, enabling mispricing-related exploitation or incorrect state transitions."
+    ],
+    "code_snippet": "function getPrice(address _token) external view override returns (uint256) {\n        // remap token if possible\n        address token = remappedTokens[_token];\n        if (token == address(0)) token = _token;\n\n        uint256 maxDelayTime = maxDelayTimes[token];\n        if (maxDelayTime == 0) revert NO_MAX_DELAY(_token);\n\n        // try to get token-USD price\n        uint256 decimals = registry.decimals(token, USD);\n        (, int256 answer, , uint256 updatedAt, ) = registry.latestRoundData(\n            token,\n            USD\n        );\n        if (updatedAt < block.timestamp - maxDelayTime)\n            revert PRICE_OUTDATED(_token);\n\n        return (answer.toUint256() * 1e18) / 10**decimals;\n    }"
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "The oracle feed must return data that is stale or not fully updated (e.g., updatedAt too old, timestamp == 0, or inconsistent round metadata) at the time getPrice is called.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Downstream protocol logic must rely on getPrice output for value-sensitive calculations (e.g., collateral valuation, borrowing limits, liquidations, accounting) without independent sanity checks.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "The attacker must have an economic path to benefit from mispricing (e.g., open/close positions, borrow/repay, trigger liquidations) and the mispricing magnitude must be sufficient to overcome fees/slippage.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The function consumes oracle latestRoundData and directly uses the returned answer to compute a price.",
+    "Only a maxDelayTime-based staleness check against updatedAt is present; additional validity checks recommended by oracle providers (completed round, positive answer, consistent round metadata) are missing.",
+    "If the oracle returns a stale/incomplete/invalid round (or a non-positive answer), the adapter can return an incorrect price rather than reverting.",
+    "Any downstream component that assumes this returned price is current and valid can be manipulated into executing value-sensitive actions at a wrong rate, causing loss or incorrect accounting."
+  ],
+  "metadata": {
+    "solodit_id": "6659",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Data Validation",
+      "Missing-Logic",
+      "Oracle",
+      "Stale Price"
+    ],
+    "ingested_at": "2026-02-18T18:45:19.513149+00:00",
+    "title": "M-12: Chainlink's latestRoundData  return stale or incorrect result",
+    "impact": "MEDIUM"
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "entry_id": "token_integration/fee_on_transfer#6064",
+  "category": "token_integration",
+  "subcategory": "fee_on_transfer",
+  "vulnerability_pattern": "fee_on_transfer_amount_discrepancy",
+  "exploit_instance": {
+    "protocol": "prePO",
+    "loss": "recipient receives excess collateral tokens; treasury receives reduced fees; incorrect deposit accounting state",
+    "date": "2022-12",
+    "severity": "MEDIUM",
+    "entry_function": "deposit",
+    "steps": [
+      "User calls deposit() specifying amount X of a fee-on-transfer baseToken",
+      "Contract receives X - fee but uses input parameter X for subsequent collateral calculations",
+      "Collateral minting formula over-calculates based on X, granting user more collateral tokens than entitled",
+      "DepositRecord and treasury fee calculations use inflated amount X instead of actual received amount"
+    ],
+    "code_snippet": "baseToken.transferFrom(msg.sender, address(this), _amount);\nuint256 collateralMintAmount = (_amount - treasuryFee).mulDiv(exchangeRate, BASE);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "baseToken implements fee-on-transfer mechanics where transfer amount differs from received amount",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "transfer fee percentage is non-zero",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "user has approved sufficient token allowance for the contract",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Standard ERC20 transferFrom does not guarantee that the recipient's balance increases by exactly the amount parameter due to fee-on-transfer implementations",
+    "The contract calculates collateral minting amounts using the pre-transfer input parameter rather than the actual balance delta",
+    "This creates a discrepancy where the protocol credits the user for tokens that were deducted as fees and never actually entered the contract",
+    "The discrepancy propagates to treasury fee calculations and global deposit records, resulting in economic loss to the protocol",
+    "Mitigation requires measuring balance before and after transfer to determine the actual amount received"
+  ],
+  "metadata": {
+    "solodit_id": "6064",
+    "source_link": "https://code4rena.com/reports/2022-12-prepo",
+    "quality_score": 4,
+    "tags": [
+      "Fee On Transfer",
+      "Rebasing Tokens"
+    ],
+    "ingested_at": "2026-02-19T03:34:45.854787+00:00",
+    "title": "[M-02] The recipient receives free collateral token if an ERC20 token that deducts a fee on transfer used as baseToken",
+    "impact": "MEDIUM"
+  }
+}

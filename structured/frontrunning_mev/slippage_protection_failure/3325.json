@@ -1,0 +1,59 @@
+{
+  "entry_id": "frontrunning_mev/slippage_protection_failure#3325",
+  "category": "frontrunning_mev",
+  "subcategory": "slippage_protection_failure",
+  "vulnerability_pattern": "Static slippage limit overriding dynamic tolerance parameter",
+  "exploit_instance": {
+    "protocol": "Notional Leveraged Vaults",
+    "loss": "Denial of service, funds temporarily locked due to impossible settlement",
+    "date": "2022-09",
+    "severity": "HIGH",
+    "entry_function": "_executeSettlement",
+    "steps": [
+      "User initiates settlement with DynamicTradeParams specifying acceptable oracle slippage tolerance",
+      "Contract calculates minimum primary tokens using time-weighted oracle balance",
+      "Contract applies hardcoded balancerPoolSlippageLimitPercent (1%) instead of provided dynamic oracleSlippagePercent",
+      "If market volatility exceeds the static 1% limit, the slippage check fails causing transaction revert",
+      "Settlement becomes impossible until governance updates the static parameter or market conditions improve"
+    ],
+    "code_snippet": "params.minPrimary = poolContext._getTimeWeightedPrimaryBalance(oracleContext, strategyContext, bptToSettle);\nparams.minPrimary = params.minPrimary * strategyContext.vaultSettings.balancerPoolSlippageLimitPercent / uint256(BalancerConstants.VAULT_PERCENT_BASIS);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "balancerPoolSlippageLimitPercent is configured to a restrictive value (e.g., 1%)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Market volatility causes actual slippage to exceed the hardcoded static limit but remain within the intended dynamic oracle tolerance",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Settlement function is triggered when vault positions require settling",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The settlement function receives dynamic slippage parameters (oracleSlippagePercent) encoded in secondaryTradeParams",
+    "The function calculates minPrimary based on time-weighted oracle price but fails to decode or apply the dynamic oracleSlippagePercent",
+    "Instead, it strictly applies the static balancerPoolSlippageLimitPercent to determine minimum acceptable output",
+    "This creates an immutable slippage ceiling regardless of transaction context or user-specified tolerances",
+    "When market volatility exceeds the static limit, all settlement transactions revert causing protocol denial of service"
+  ],
+  "metadata": {
+    "solodit_id": "3325",
+    "source_link": "https://github.com/sherlock-audit/2022-09-notional-judging/issues/42",
+    "quality_score": 5,
+    "tags": [
+      "Slippage"
+    ],
+    "ingested_at": "2026-02-19T00:18:20.515355+00:00",
+    "title": "H-5: Settlement slippage is not implemented correctly which may lead to some vaults being impossible to settle",
+    "impact": "HIGH"
+  }
+}

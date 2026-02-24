@@ -1,0 +1,67 @@
+{
+  "entry_id": "vault_yield/share_inflation#7308",
+  "category": "vault_yield",
+  "subcategory": "share_inflation",
+  "vulnerability_pattern": "Premature vault redemption with incomplete reserve funding enabling share value extraction",
+  "exploit_instance": {
+    "protocol": "Astaria",
+    "loss": "Early redeemers receive less than pro-rata share of eventual total assets, transferring value to remaining share holders",
+    "date": "Audit Finding",
+    "severity": "HIGH",
+    "entry_function": "redeem/withdraw",
+    "steps": [
+      "Depositor initiates withdrawal from vault and receives proxy shares representing claim on pending withdraw reserve",
+      "Attacker transfers small amount of underlying assets directly to proxy contract, satisfying totalAssets() > 0 check with incomplete funding",
+      "Depositor redeems proxy shares while contract holds only partial assets, receiving proportionally smaller amount than entitled to",
+      "Vault subsequently transfers full withdraw reserve amount to proxy contract",
+      "Remaining share holders redeem at inflated per-share value, extracting value from the premature redeemer"
+    ],
+    "code_snippet": "if (s.finalAuctionEnd != 0 || totalAssets() == 0) { revert InvalidState(); }"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Proxy shares exist representing claims on pending withdrawal reserve",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Auction end condition is not finalized (finalAuctionEnd == 0)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Anyone can transfer underlying assets directly to the proxy contract bypassing deposit mechanisms",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Redemption occurs before vault transfers full withdraw reserve to proxy",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Vault share redemption calculates payout based on current totalAssets divided by totalSupply of shares",
+    "If redemption is permitted when totalAssets represents only partial expected funding, the redemption price per share is artificially deflated",
+    "Direct asset transfers can prematurely satisfy the totalAssets > 0 condition without ensuring the full expected funding is present",
+    "Early redeemers receive less than their pro-rata share of the eventual total assets, effectively transferring value to remaining share holders who redeem after full funding arrives"
+  ],
+  "metadata": {
+    "solodit_id": "7308",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Astaria-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic",
+      "EIP-4626",
+      "ERC4626",
+      "Validation"
+    ],
+    "ingested_at": "2026-02-19T05:19:41.182235+00:00",
+    "title": "WithdrawProxy allows redemptions before PublicVault callstransferWithdrawReserve",
+    "impact": "HIGH"
+  }
+}

@@ -1,0 +1,104 @@
+{
+  "assignment": {
+    "category": "arithmetic",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "arithmetic.precision_loss"
+    ],
+    "subcategory": "precision_loss"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "## Handle\n\ncmichel\n\n\n## Vulnerability details\n\nThe `Vault.balance` function uses the `balanceOfThis` function which scales (\"normalizes\") all balances to 18 decimals.\n\n```\nfor (uint8 i; i < _tokens.length; i++) {\n    address _token = _tokens[i];\n    // everything is padded to 18 decimals\n    _balance = _balance.add(_normalizeDecimals(_token, IERC20(_token).balanceOf(address(this))));\n}\n```\n\nNote that `balance()`'s second term `IController(manager.controllers(address(this))).balanceOf()` is not normalized, but it must be.\n\nThis leads to many issues through the contracts that use `balance` but don't treat these values as normalized values.\nFor example, in `Vault.withdraw`, the computed `_amount` value is normalized (in 18 decimals).\nBut the `uint256 _balance = IERC20(_output).balanceOf(address(this));` value is not normalized but compared to the normalized `_amount` and even subtracted:\n\n```solidity\n// @audit compares unnormalzied output to normalized output\nif (_balance < _amount) {\n    IController _controller = IController(manager.controllers(address(this)));\n    // @audit cannot directly subtract unnormalized\n    uint256 _toWithdraw = _amount.sub(_balance);\n    if (_controller.strategies() > 0) {\n        _controller.withdraw(_output, _toWithdraw);\n    }\n    uint256 _after = IERC20(_output).balanceOf(address(this));\n    uint256 _diff = _after.sub(_balance);\n    if (_diff < _toWithdraw) {\n        _amount = _balance.add(_diff);\n    }\n}\n```\n\n## Impact\nImagine in `withdraw`, the `output` is USDC with 6 decimals, then the normalized `_toWithdraw` with 18 decimals (due to using `_amount`) will be a huge number and attempt to withdraw an inflated amount.\nAn attacker can steal tokens this way by withdrawing a tiny amount of shares and receive an inflated USDC or USDT amount (or any `_output` token with less than 18 decimals).\n\n## Recommended Mitigation Steps\nWhenever using anything involving `vault.balanceOfThis()` or `vault.balance()` one needs to be sure that any derived token amount needs to be denormalized again before using them.",
+    "contest_id": "30",
+    "contest_link": "https://code4rena.com/contests/2021-09-yaxis-contest",
+    "contest_prize_txt": "$30,000 USDC (plus $30,000 in tokens)",
+    "finders_count": 2,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 4,
+    "github_link": "https://github.com/code-423n4/2021-09-yaxis-findings/issues/131",
+    "id": "769",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "cmichel"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "hickuphh3  jonah1005"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Wrong Math"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Decimals"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "346",
+    "protocol_name": "yAxis",
+    "protocols_protocol": {
+      "name": "yAxis",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Staking Pool"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "h-08-vaultwithdraw-mixes-normalized-and-standard-amounts-code4rena-yaxis-yaxis-contest-git",
+    "source_link": "https://code4rena.com/reports/2021-09-yaxis",
+    "sponsor_link": "https://twitter.com/yaxis_project",
+    "sponsor_name": "yAxis",
+    "summary": "\nThis bug report is about the `Vault.balance` function in a smart contract. This function uses the `balanceOfThis` function which normalizes all balances to 18 decimals. However, the second term `IController(manager.controllers(address(this))).balanceOf()` is not normalized, leading to issues in the contracts that use `balance` but don't treat these values as normalized values. This can lead to an attacker stealing tokens by withdrawing a tiny amount of shares and receiving an inflated amount of a token with less than 18 decimals.\n\nThe recommended mitigation steps for this issue are to make sure any derived token amount is denormalized again before using them.",
+    "title": "[H-08] Vault.withdraw mixes normalized and standard amounts"
+  }
+}

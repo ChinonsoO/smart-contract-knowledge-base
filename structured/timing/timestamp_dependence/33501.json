@@ -1,0 +1,58 @@
+{
+  "entry_id": "timing/timestamp_dependence#33501",
+  "category": "timing",
+  "subcategory": "timestamp_dependence",
+  "vulnerability_pattern": "Cross-chain timestamp validation mismatch",
+  "exploit_instance": {
+    "protocol": "Renzo",
+    "loss": "Denial of service for price updates; valid cross-chain messages incorrectly revert due to timestamp validation failure",
+    "date": "2024",
+    "severity": "MEDIUM",
+    "entry_function": "xRenzoBridge::_updatePrice",
+    "steps": [
+      "L1 bridge captures block.timestamp and encodes it with price data when initiating cross-chain message",
+      "Cross-chain messaging protocol relays payload containing L1 timestamp to L2",
+      "L2 bridge receives message and validates timestamp against local block.timestamp to reject future dates",
+      "Due to independent L1/L2 clocks and sequencer timestamp adjustments, L2 block.timestamp may be less than L1 timestamp causing valid updates to revert"
+    ],
+    "code_snippet": "if (_timestamp > block.timestamp) {\n    revert InvalidTimestamp(_timestamp);\n}"
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "L1 and L2 block timestamps operate on independent clocks without strict synchronization guarantees",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Cross-chain message payload includes L1 block.timestamp for validation on L2",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "L2 sequencer can adjust timestamps within bounded tolerance windows (e.g., 24 hours past, 1 hour future)",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The contract assumes temporal consistency between L1 and L2 block timestamps for validation logic",
+    "In rollup architectures, L2 timestamps are set by the sequencer independently and may lag behind L1",
+    "When L1 timestamp exceeds the current L2 timestamp, the future-date check incorrectly triggers",
+    "This results in rejection of legitimate price updates, breaking oracle availability during clock divergence periods"
+  ],
+  "metadata": {
+    "solodit_id": "33501",
+    "source_link": "https://code4rena.com/reports/2024-04-renzo",
+    "quality_score": 5,
+    "tags": [
+      "Timing",
+      "block.number vs block.timestamp"
+    ],
+    "ingested_at": "2026-02-19T03:28:48.472920+00:00",
+    "title": "[M-06] `L1::xRenzoBridge` and `L2::xRenzoBridge` uses the `block.timestamp` as dependency, which can cause issues",
+    "impact": "MEDIUM"
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "entry_id": "business_logic/state_update_ordering#7011",
+  "category": "business_logic",
+  "subcategory": "state_update_ordering",
+  "vulnerability_pattern": "State is tracked by mutable member index; removing/swapping members changes indices without resetting per-epoch voting state, enabling double-vote and vote denial within the same epoch",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Integrity failure of oracle voting: a previously-voted slot can be reassigned to a different member (blocking their vote), and a removed/re-added member can obtain a fresh slot to vote again in the same epoch",
+    "date": "unknown",
+    "severity": "HIGH",
+    "entry_function": "Oracle.removeMember",
+    "steps": [
+      "Initialize members array with two members: members[0]=m0 and members[1]=m1.",
+      "During an epoch, m0 votes via reportBeacon(...), which records a voted flag for index 0 in ReportsPositions.",
+      "Admin calls removeMember(m0); deleteItem swaps/pops so m1 moves into index 0 while ReportsPositions[0] remains true.",
+      "Now m1 attempts to vote; memberIndex resolves to 0 and the contract reverts as AlreadyReported because ReportsPositions.get(0) is true.",
+      "If admin later re-adds m0 in the same epoch, m0 is appended at a new index (e.g., 1) and can vote again because ReportsPositions[1] is unset."
+    ],
+    "code_snippet": "if (ReportsPositions.get(uint256(memberIndex))) {\n    revert AlreadyReported(_epochId, msg.sender);\n}\n\n// memberIndex comes from: int256 memberIndex = OracleMembers.indexOf(msg.sender);"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "An authorized admin can call removeMember (and optionally re-add members) during an active epoch",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Per-epoch voting state is keyed by member index (e.g., ReportsPositions/ReportsVariants) and is not cleared/updated when member indices change due to deleteItem swap/pop",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Removal occurs after at least one vote has been recorded in the current epoch and before other members attempt to vote in that same epoch",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Voting eligibility is checked by looking up a per-epoch 'already reported' flag using memberIndex derived from the members array position.",
+    "OracleMembers.deleteItem uses swap-with-last and pop, which can change the index associated with an address when a member is removed.",
+    "Because the per-epoch state is not migrated or cleared, a different address can inherit an index whose 'already voted' flag is true, causing an unintended revert and preventing that address from voting in the epoch.",
+    "If the removed address is re-added, it receives a new array index with no vote flag set, allowing it to cast another vote in the same epoch, breaking one-member-one-vote assumptions."
+  ],
+  "metadata": {
+    "solodit_id": "7011",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/LiquidCollective-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Don't update state",
+      "Vote"
+    ],
+    "ingested_at": "2026-02-18T18:51:03.970027+00:00",
+    "title": "Oracle.removeMember could, in the same epoch, allow members to vote multiple times and other members to not vote at all",
+    "impact": "HIGH"
+  }
+}

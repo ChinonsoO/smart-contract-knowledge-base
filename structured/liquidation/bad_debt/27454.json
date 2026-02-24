@@ -1,0 +1,68 @@
+{
+  "entry_id": "liquidation/bad_debt#27454",
+  "category": "liquidation",
+  "subcategory": "bad_debt",
+  "vulnerability_pattern": "liquidation-front-running-via-ownership-transfer",
+  "exploit_instance": {
+    "protocol": "DittoETH",
+    "loss": "protocol-bad-debt-accumulation",
+    "date": "2023-09",
+    "severity": "HIGH",
+    "entry_function": "transferFrom",
+    "steps": [
+      "Attacker mints NFT representation of undercollateralized short position",
+      "Liquidator submits flagShort or liquidateSecondary transaction to mempool",
+      "Attacker front-runs by transferring NFT to secondary controlled address",
+      "Original position record is marked Cancelled while new record created for recipient",
+      "Liquidation transaction reverts due to Cancelled status on original position ID",
+      "Process repeats indefinitely preventing liquidation and forcing protocol to absorb bad debt"
+    ],
+    "code_snippet": "vm.prank(alice);\ndiamond.transferFrom(alice, aliceSecondAddr, 1);\n// Liquidation reverts: vm.expectRevert(Errors.InvalidShortId.selector);\n// diamond.flagShort(asset, alice, Constants.SHORT_STARTING_ID, Constants.HEAD);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Position must be tokenized as transferable NFT",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attacker must observe liquidation transaction in mempool before execution",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Position collateral ratio below liquidation threshold",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker controls both source and destination addresses",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Positions representing debt can be wrapped as NFTs enabling transfers between addresses",
+    "NFT transfer mechanism deletes the source position record by setting status to Cancelled and creates new instance at destination",
+    "Liquidation functions validate target position status and revert if Cancelled",
+    "Attacker monitors mempool for pending liquidation transactions targeting their position",
+    "Attacker front-runs with NFT transfer to invalidate the position ID targeted by liquidators",
+    "Liquidation reverts on stale reference while position remains active under new ownership, evading bad debt realization"
+  ],
+  "metadata": {
+    "solodit_id": "27454",
+    "source_link": "https://github.com/Cyfrin/2023-09-ditto",
+    "quality_score": 5,
+    "tags": [
+      "Front-Running",
+      "Liquidation"
+    ],
+    "ingested_at": "2026-02-19T01:04:03.859788+00:00",
+    "title": "Owner of a bad ShortRecord can front-run flagShort calls AND liquidateSecondary and prevent liquidation",
+    "impact": "HIGH"
+  }
+}

@@ -1,0 +1,60 @@
+{
+  "entry_id": "dos/gas_limit#2939",
+  "category": "dos",
+  "subcategory": "gas_limit",
+  "vulnerability_pattern": "External Transfer Revert Blocking Critical State Transition",
+  "exploit_instance": {
+    "protocol": "Putty",
+    "loss": "Denial of Service - User strike funds permanently locked in contract",
+    "date": "2022-06",
+    "severity": "MEDIUM",
+    "entry_function": "withdraw",
+    "steps": [
+      "User invokes withdraw() to retrieve escrowed strike amount from an expired or exercised order position",
+      "Contract calculates platform fee and performs inline ERC20.safeTransfer to owner() address before sending remaining strike to user",
+      "Owner address is configured as zero address (for tokens reverting on zero transfer) or malicious contract implementing reverting ERC777 tokensReceived hook",
+      "The external transfer to owner reverts, causing entire withdraw transaction to revert and blocking user access to their strike funds"
+    ],
+    "code_snippet": "if (fee > 0) {\n    feeAmount = (order.strike * fee) / 1000;\n    ERC20(order.baseAsset).safeTransfer(owner(), feeAmount);\n}\nERC20(order.baseAsset).safeTransfer(msg.sender, order.strike - feeAmount);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Platform fee rate must be greater than zero (fee > 0)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Contract owner must be either zero address or a contract capable of reverting on token receipt",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Base asset token must implement revert-on-zero-address behavior OR be ERC777 standard with hook-enabled rejection",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The withdraw function implements a push-payment pattern that atomically couples user fund retrieval with owner fee distribution in a single transaction",
+    "External token transfers to arbitrary recipient addresses are susceptible to failure due to recipient-side validation logic or hook implementations",
+    "Failure of the owner fee transfer causes the entire transaction to revert due to atomic execution semantics, preventing the user withdrawal from completing",
+    "This coupling creates a griefing vector where owner address configuration or token standard characteristics can permanently deny service to users attempting to withdraw escrowed assets"
+  ],
+  "metadata": {
+    "solodit_id": "2939",
+    "source_link": "https://code4rena.com/reports/2022-06-putty",
+    "quality_score": 4,
+    "tags": [
+      "DOS",
+      "ERC20",
+      "ERC777",
+      "Withdraw Pattern"
+    ],
+    "ingested_at": "2026-02-18T23:20:14.840729+00:00",
+    "title": "[M-06] [Denial-of-Service] Contract Owner Could Block Users From Withdrawing Their Strike",
+    "impact": "MEDIUM"
+  }
+}

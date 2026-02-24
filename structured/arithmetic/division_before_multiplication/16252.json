@@ -1,0 +1,59 @@
+{
+  "entry_id": "arithmetic/division_before_multiplication#16252",
+  "category": "arithmetic",
+  "subcategory": "division_before_multiplication",
+  "vulnerability_pattern": "Royalties for multiple items are computed using an averaged (salePrice / itemCount) per-item price, causing incorrect proportional payouts when item prices or per-token royalty rates differ; the division is applied before weighting/multiplying per item.",
+  "exploit_instance": {
+    "protocol": "Code4rena (Caviar)",
+    "loss": "Misdistribution of royalties: higher-priced or higher-royalty NFTs are underpaid while lower-priced NFTs are overpaid, leading to loss of entitled funds/yield for some royalty recipients.",
+    "date": "2023-04",
+    "severity": "MEDIUM",
+    "entry_function": "PrivatePool.buy(...) (royalty calculation during purchase settlement; ERC2981 royaltyInfo queried per token id using an averaged salePrice)",
+    "steps": [
+      "Prepare a purchase containing multiple NFTs with materially different relative values/weights (e.g., weights 1 and 10) and set per-token royalty recipients and fee rates via ERC2981 per-id royalty configuration.",
+      "Execute the buy path for the batch (compute total weight, obtain quote, then call buy with sufficient payment) so the contract computes royalties for each NFT using salePrice divided equally across all NFTs in the batch.",
+      "Observe that royalty payouts are based on the averaged per-item salePrice rather than each NFT's relative value/weight, resulting in underpayment to the expensive/high-fee NFT recipient and overpayment to the cheaper/low-fee recipient."
+    ],
+    "code_snippet": "// Conceptual faulty pattern (simplified)\nuint256 perItemSalePrice = salePrice / tokenIds.length; // division before considering per-item weight/value\nfor (uint256 i = 0; i < tokenIds.length; i++) {\n    (address recipient, uint256 royalty) = IERC2981(nft).royaltyInfo(tokenIds[i], perItemSalePrice);\n    // pay royalty to recipient\n}\n"
+  },
+  "constraints": [
+    {
+      "type": "ECONOMIC",
+      "condition": "Batch purchase contains NFTs with different effective prices/values (e.g., different weights) and/or different per-token royalty rates such that proportionality matters.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The system queries and pays ERC2981 royalties per token id during a batch buy, while using a per-item salePrice derived by equally dividing the total sale price across items.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker/buyer can choose which token ids to include in a single purchase (compose an uneven batch) and thereby trigger the averaged-price royalty calculation.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The royalty algorithm derives a per-item salePrice by dividing the batch sale price equally among the NFTs in that purchase.",
+    "Equal division implicitly assumes each NFT in the batch has the same economic value; this fails when NFTs have different weights/prices.",
+    "Because ERC2981 royaltyInfo is queried per token id, per-token royalty recipients and fee rates can differ, amplifying the impact of using an incorrect per-item salePrice.",
+    "In uneven batches, expensive/high-royalty NFTs are underpaid and cheaper/low-royalty NFTs are overpaid, resulting in measurable misdistribution (loss of entitled royalties/yield) rather than a mere rounding issue."
+  ],
+  "metadata": {
+    "solodit_id": "16252",
+    "source_link": "https://code4rena.com/reports/2023-04-caviar",
+    "quality_score": 5,
+    "tags": [
+      "ERC2981",
+      "NFT",
+      "Royalty",
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T17:51:08.456488+00:00",
+    "title": "[M-07] Royalty recipients will not get fair share of royalties",
+    "impact": "MEDIUM"
+  }
+}

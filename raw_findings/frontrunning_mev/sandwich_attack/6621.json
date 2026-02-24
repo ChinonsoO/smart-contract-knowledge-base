@@ -1,0 +1,119 @@
+{
+  "assignment": {
+    "category": "frontrunning_mev",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "frontrunning_mev.sandwich_attack"
+    ],
+    "subcategory": "sandwich_attack"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2023-02-carapace-judging/issues/26 \n\n## Found by \nlibratus, monrel, jkoppel, chaduke, immeas, 0Kage\n\n## Summary\n``accruePremiumAndExpireProtections()`` will increase ``totalSTokenUnderlying``, and thus increase the exchange rate of the ``ProtectionPool``. A malicious user can launch a sandwich attack and profit. This violates the ``Fair Distribution`` principle of the protocol: \n[https://www.carapace.finance/WhitePaper#premium-pricing](https://www.carapace.finance/WhitePaper#premium-pricing)\n\n## Vulnerability Detail\nLet's show how a malicious user, Bob, can launch a sandwich attack to ``accruePremiumAndExpireProtections()`` and profit. \n\n1. Suppose there are 1,000,000 underlying tokens for the ``ProtectionPool``, and ``totalSupply = 1,000,000``, therefore the exchange rate is 1/1 share. Suppose Bob has 100,000 shares. \n\n2. Suppose ``accruePremiumAndExpireProtections()`` is going to be called and add 100,000 to ``totalSTokenUnderlying`` at L346. \n\n[https://github.com/sherlock-audit/2023-02-carapace/blob/main/contracts/core/pool/ProtectionPool.sol#L279-L354](https://github.com/sherlock-audit/2023-02-carapace/blob/main/contracts/core/pool/ProtectionPool.sol#L279-L354)\n\n3) Bob front-runs ``accruePremiumAndExpireProtections()`` and calls ``deposit()`` to deposit 100,000 underlying tokens into the contract. The check for ``ProtectionPoolPhase`` will pass for an open phase. As a result, there are 1,100,000 underlying tokens, and 1,100,000 shares, the exchange rate is still 1/1 share. Bob now has 200,000 shares. \n \n```javascript\n function deposit(uint256 _underlyingAmount, address _receiver)\n    external\n    override\n    whenNotPaused\n    nonReentrant\n  {\n    _deposit(_underlyingAmount, _receiver);\n  }\n\n  function _deposit(uint256 _underlyingAmount, address _receiver) internal {\n    /// Verify that the pool is not in OpenToBuyers phase\n    if (poolInfo.currentPhase == ProtectionPoolPhase.OpenToBuyers) {\n      revert ProtectionPoolInOpenToBuyersPhase();\n    }\n\n    uint256 _sTokenShares = convertToSToken(_underlyingAmount);\n    totalSTokenUnderlying += _underlyingAmount;\n    _safeMint(_receiver, _sTokenShares);\n    poolInfo.underlyingToken.safeTransferFrom(\n      msg.sender,\n      address(this),\n      _underlyingAmount\n    );\n\n    /// Verify leverage ratio only when total capital/sTokenUnderlying is higher than minimum capital requirement\n    if (_hasMinRequiredCapital()) {\n      /// calculate pool's current leverage ratio considering the new deposit\n      uint256 _leverageRatio = calculateLeverageRatio();\n\n      if (_leverageRatio > poolInfo.params.leverageRatioCeiling) {\n        revert ProtectionPoolLeverageRatioTooHigh(_leverageRatio);\n      }\n    }\n\n    emit ProtectionSold(_receiver, _underlyingAmount);\n }\n```\n4) Now ``accruePremiumAndExpireProtections()``gets  called and 100,000  is added to  ``totalSTokenUnderlying`` at L346. As a result, we have 1,200,000 underlying tokens with 1,100,000 shares. The exchange rate becomes 12/11 share. \n\n5) Bob calls the ``withdraw()`` function (assume he made a request two cycles back, he could do that since he had 100,000 underlying tokens in the pool) to withdraw 100,000 shares and he will get ``100,000*12/11 = 109,090`` underlying tokens. So he has a profit of 9,090 underlying tokens by the sandwich attack. \n\n## Impact\nA malicious user can launch a sandwich attack to ``accruePremiumAndExpireProtections()``and profit. \n\n\n## Code Snippet\nSee above\n\n## Tool used\nVScode\n\nManual Review\n\n## Recommendation\n- Create a new contract as a temporary place to store the accrued premium, and then deliver it to the ``ProtectionPool`` over a period of time (delivery period) with some ``premiumPerSecond``  to lower the incentive of a quick profit by sandwich attack. \n- Restrict the maximum deposit amount for each cycle. \n- Restrict the maximum withdraw amount for each cycle.\n\n\n## Discussion\n\n**vnadoda**\n\n@clems4ev3r this is a duplicate of #294 and #204 \n\n**vnadoda**\n\n@clems4ev3r can you verify this is a duplicate?\n@hrishibhat can we close this?\n\n**clems4ev3r**\n\n@vnadoda agreed, this is a duplicate of #294 and #204\n\n**vnadoda**\n\n@hrishibhat please close this.",
+    "contest_id": "40",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/40",
+    "contest_prize_txt": "50000 USDC",
+    "finders_count": 6,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 4,
+    "github_link": "https://github.com/sherlock-audit/2023-02-carapace-judging/issues/26",
+    "id": "6621",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "immeas"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "jkoppel"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "chaduke"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "libratus"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "monrel"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0Kage"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Sandwich Attack"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "30",
+    "protocol_name": "Carapace",
+    "protocols_protocol": {
+      "name": "Carapace",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquidity manager"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4.5,
+    "read": false,
+    "report_date": {},
+    "slug": "h-12-sandwich-attack-to-accruepremiumandexpireprotections-sherlock-carapace-carapace-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Carapace",
+    "summary": "\nIssue H-12 is a bug report found by libratus, monrel, jkoppel, chaduke, immeas, and 0Kage that involves a sandwich attack to the ``accruePremiumAndExpireProtections()`` function. This attack violates the \"Fair Distribution\" principle of the protocol. The attack works by having a malicious user, Bob, deposit underlying tokens into the contract, then call ``accruePremiumAndExpireProtections()``, and then withdraw the tokens at a higher rate than the exchange rate before the function was called. This means Bob profits from the attack. \n\nThe code snippet provided shows the ``deposit()`` and ``withdraw()`` functions, which Bob uses for his attack. The impact of this attack is that a malicious user can launch a sandwich attack to ``accruePremiumAndExpireProtections()`` and profit. Recommendations to prevent this attack include creating a new contract to store the accrued premium, restricting the maximum deposit and withdraw amount for each cycle, and delivering the accrued premium to the ``ProtectionPool`` over a period of time with a ``premiumPerSecond``. \n\nThe discussion between vnadoda, clems4ev3r, and hrishibhat concludes that this is a duplicate of #294 and #204, and requests for the issue to be closed.",
+    "title": "H-12: Sandwich attack to accruePremiumAndExpireProtections()"
+  }
+}

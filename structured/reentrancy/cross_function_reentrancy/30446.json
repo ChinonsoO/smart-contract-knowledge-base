@@ -1,0 +1,58 @@
+{
+  "entry_id": "reentrancy/cross_function_reentrancy#30446",
+  "category": "reentrancy",
+  "subcategory": "cross_function_reentrancy",
+  "vulnerability_pattern": "Cross-function reentrancy via ERC777 callback exploiting deferred health validation",
+  "exploit_instance": {
+    "protocol": "Arcadia",
+    "loss": "Total drainage of liquidity pool assets",
+    "date": "2023-12",
+    "severity": "HIGH",
+    "entry_function": "LendingPool.flashAction()",
+    "steps": [
+      "Attacker deposits collateral at minUsdValue threshold and opens margin account",
+      "Trigger flashAction() with ERC777 token, minting debt then transferring funds to malicious actionTarget before health check",
+      "ERC777 tokensReceived callback executes liquidateAccount() and bid(), manipulating collateral value below threshold to trigger debt write-off",
+      "Health check in flashActionByCreditor passes as debt was burned during reentrancy, leaving attacker with stolen funds"
+    ],
+    "code_snippet": "function flashAction(uint256 amountBorrowed, address account, address actionTarget, bytes calldata actionData, bytes3 referrer) external {\n    _deposit(amountBorrowedWithFee, account);\n    asset.safeTransfer(actionTarget, amountBorrowed);\n    uint256 accountVersion = IAccount(account).flashActionByCreditor(actionTarget, actionData);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Debt must be minted to account before asset transfer and health verification",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Underlying asset must implement ERC777 hooks allowing reentrancy into liquidation functions",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Collateral value must be exactly at minUsdValue threshold to drop to zero when partially withdrawn",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "flashAction() mints debt tokens to account before transferring borrowed assets",
+    "Asset transfer to arbitrary actionTarget occurs before flashActionByCreditor health check",
+    "ERC777 tokensReceived hook allows attacker to reenter and liquidate their own undercollateralized account",
+    "Bid with minimal collateral request drops collateral below minUsdValue, causing getCollateralValue() to return 0",
+    "settleLiquidationUnhappyFlow burns all remaining debt, leaving account debt-free before original health check executes"
+  ],
+  "metadata": {
+    "solodit_id": "30446",
+    "source_link": "https://github.com/sherlock-audit/2023-12-arcadia-judging/issues/153",
+    "quality_score": 5,
+    "tags": [
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:48:47.588484+00:00",
+    "title": "H-2: Reentrancy in flashAction() allows draining liquidity pools",
+    "impact": "HIGH"
+  }
+}

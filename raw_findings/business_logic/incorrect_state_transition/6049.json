@@ -1,0 +1,134 @@
+{
+  "assignment": {
+    "category": "business_logic",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "business_logic.incorrect_state_transition"
+    ],
+    "subcategory": "incorrect_state_transition"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\nA user (which can also be one of the autocompounding contracts, `AutoPxGlp` or `AutoPxGmx`) can lose a reward as a result of reward tokens mismanagement by the owner.\n\n### Proof of Concept\n\nThe protocol defines a short list of reward tokens that are hard coded in the `claimRewards` function of the `PirexGmx` contract ([PirexGmx.sol#L756-L759](https://github.com/code-423n4/2022-11-redactedcartel/blob/03b71a8d395c02324cb9fdaf92401357da5b19d1/src/PirexGmx.sol#L756-L759)):\n\n```solidity\nrewardTokens[0] = gmxBaseReward;\nrewardTokens[1] = gmxBaseReward;\nrewardTokens[2] = ERC20(pxGmx); // esGMX rewards distributed as pxGMX\nrewardTokens[3] = ERC20(pxGmx);\n```\n\nThe fact that these addresses are hard coded means that no other reward tokens will be supported by the protocol. However, the `PirexRewards` contract maintains a different list of reward tokens, one per producer token ([PirexRewards.sol#L19-L31](https://github.com/code-423n4/2022-11-redactedcartel/blob/03b71a8d395c02324cb9fdaf92401357da5b19d1/src/PirexRewards.sol#L19-L31)):\n\n```solidity\nstruct ProducerToken {\n    ERC20[] rewardTokens;\n    GlobalState globalState;\n    mapping(address => UserState) userStates;\n    mapping(ERC20 => uint256) rewardStates;\n    mapping(address => mapping(ERC20 => address)) rewardRecipients;\n}\n\n// Producer tokens mapped to their data\nmapping(ERC20 => ProducerToken) public producerTokens;\n```\n\nThese reward tokens can be added ([PirexRewards.sol#L151](https://github.com/code-423n4/2022-11-redactedcartel/blob/03b71a8d395c02324cb9fdaf92401357da5b19d1/src/PirexRewards.sol#L151)) or removed ([PirexRewards.sol#L179](https://github.com/code-423n4/2022-11-redactedcartel/blob/03b71a8d395c02324cb9fdaf92401357da5b19d1/src/PirexRewards.sol#L179)) by the owner, which creates the possibility of mismanagement:\n\n1.  The owner can mistakenly remove one of the reward tokens hard coded in the `PirexGmx` contract;\n2.  The owner can add reward tokens that are not supported by the `PirexGmx` contract.\n\nSuch mismanagement can cause users to lose rewards for two reasons:\n\n1.  Reward state of a user is updated *before* their rewards are claimed;\n2.  It's the reward token addresses set by the owner of the `PirexRewards` contract that are used to transfer rewards.\n\nIn the `claim` function:\n\n1.  `harvest` is called to pull rewards from GMX ([PirexRewards.sol#L377](https://github.com/code-423n4/2022-11-redactedcartel/blob/03b71a8d395c02324cb9fdaf92401357da5b19d1/src/PirexRewards.sol#L377)):\n    ```solidity\n    harvest();\n    ```\n2.  `claimReward` is called on `PirexGmx` to pull rewards from GMX and get the hard coded lists of producer tokens, reward tokens, and amounts ([PirexRewards.sol#L346-L347](https://github.com/code-423n4/2022-11-redactedcartel/blob/03b71a8d395c02324cb9fdaf92401357da5b19d1/src/PirexRewards.sol#L346-L347)):\n    ```solidity\n    (_producerTokens, rewardTokens, rewardAmounts) = producer\n    .claimRewards();\n    ```\n3.  Rewards are recorded for each of the hard coded reward token ([PirexRewards.sol#L361](https://github.com/code-423n4/2022-11-redactedcartel/blob/03b71a8d395c02324cb9fdaf92401357da5b19d1/src/PirexRewards.sol#L361)):\n    ```solidity\n    if (r != 0) {\n        producerState.rewardStates[rewardTokens[i]] += r;\n    }\n    ```\n4.  Later in the `claim` function, owner-set reward tokens are read ([PirexRewards.sol#L386-L387](https://github.com/code-423n4/2022-11-redactedcartel/blob/03b71a8d395c02324cb9fdaf92401357da5b19d1/src/PirexRewards.sol#L386-L387)):\n    ```solidity\n    ERC20[] memory rewardTokens = p.rewardTokens;\n    uint256 rLen = rewardTokens.length;\n    ```\n5.  User reward state is set to 0, which means they've claimed their entire share of rewards ([PirexRewards.sol#L391](https://github.com/code-423n4/2022-11-redactedcartel/blob/03b71a8d395c02324cb9fdaf92401357da5b19d1/src/PirexRewards.sol#L391)), however this is done before a reward is actually claimed:\n    ```solidity\n    p.userStates[user].rewards = 0;\n    ```\n6.  The owner-set reward tokens are iterated and the previously recorded rewards are distributed ([PirexRewards.sol#L396-L415](https://github.com/code-423n4/2022-11-redactedcartel/blob/03b71a8d395c02324cb9fdaf92401357da5b19d1/src/PirexRewards.sol#L396-L415)):\n    ```solidity\n    for (uint256 i; i < rLen; ++i) {\n        ERC20 rewardToken = rewardTokens[i];\n        address rewardRecipient = p.rewardRecipients[user][rewardToken];\n        address recipient = rewardRecipient != address(0)\n            ? rewardRecipient\n            : user;\n        uint256 rewardState = p.rewardStates[rewardToken];\n        uint256 amount = (rewardState * userRewards) / globalRewards;\n\n        if (amount != 0) {\n            // Update reward state (i.e. amount) to reflect reward tokens transferred out\n            p.rewardStates[rewardToken] = rewardState - amount;\n\n            producer.claimUserReward(\n                address(rewardToken),\n                amount,\n                recipient\n            );\n        }\n    }\n    ```\n\nIn the above loop, there can be multiple reasons for rewards to not be sent:\n\n1.  One of the hard coded reward tokens is missing in the owner-set reward tokens list;\n2.  The owner-set reward token list contains a token that's not supported by `PirexGmx` (i.e. it's not in the hard coded reward tokens list);\n3.  The `rewardTokens` array of a producer token turns out to be empty due to mismanagement by the owner.\n\nIn all of the above situations, rewards won't be sent, however user's reward state will still be set to 0.\n\nAlso, notice that calling `claim` won't revert if reward tokens are misconfigured, and the `Claim` event will be emitted successfully, which makes reward tokens mismanagement hard to detect.\n\nThe amount of lost rewards can be different depending on how much GMX a user has staked and how often they claim rewards. Of course, if a mistake isn't detected quickly, multiple users can suffer from this issue. The autocompounding contracts (`AutoPxGlp` and `AutoPxGmx`) are also users of the protocol, and since they're intended to hold big amounts of real users' deposits (they'll probably be the biggest stakers), lost rewards can be big.\n\n### Recommended Mitigation Steps\n\nConsider having one source of reward tokens. Since they're already hard coded in the `PirexGmx` contract, consider exposing them so that `PirexRewards` could read them in the `claim` function. This change will also mean that the `addRewardToken` and `removeRewardToken` functions won't be needed, which makes contract management simpler.\n\nAlso, in the `claim` function, consider updating global and user reward states only after ensuring that at least one reward token was distributed.\n\n**[drahrealm (Redacted Cartel) disagreed with severity and commented](https://github.com/code-423n4/2022-11-redactedcartel-findings/issues/271#issuecomment-1341319775):**\n > To make sure this won't be an issue, we will add the `whenNotPaused` modifier to `claimUserReward` method in `PirexGmx`. Also, as `migrateRewards` is going to be updated to also set the `pirexRewards` address to 0, it will defer any call to claim the rewards\n\n**[Picodes (judge) commented](https://github.com/code-423n4/2022-11-redactedcartel-findings/issues/271#issuecomment-1365200941):**\n> Seems to be the mitigation for [#249](https://github.com/code-423n4/2022-11-redactedcartel-findings/issues/249).\n\n\n\n***\n\n",
+    "contest_id": "183",
+    "contest_link": "https://code4rena.com/contests/2022-11-redacted-cartel-contest",
+    "contest_prize_txt": "$90,500 USDC",
+    "finders_count": 9,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 3,
+    "github_link": "https://github.com/code-423n4/2022-11-redactedcartel-findings/issues/271",
+    "id": "6049",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "__141345__"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "pashov"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "datapunk"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xbepresent"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Jeiwan"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Koolex"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "cryptonue"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "cryptoDave"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "unforgiven"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Business Logic"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "97",
+    "protocol_name": "Redacted Cartel",
+    "protocols_protocol": {
+      "name": "Redacted Cartel",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Staking Pool"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-12-reward-tokens-mismanagement-can-cause-users-losing-rewards-code4rena-redacted-cartel-redacted-cartel-contest-git",
+    "source_link": "https://code4rena.com/reports/2022-11-redactedcartel",
+    "sponsor_link": "https://twitter.com/redactedcartel",
+    "sponsor_name": "Redacted Cartel",
+    "summary": "\nThis bug report covers a vulnerability in the PirexRewards contract that can lead to users losing rewards due to mismanagement by the owner. The protocol defines a short list of reward tokens that are hard coded in the PirexGmx contract. These reward tokens can be added or removed by the owner, which creates the possibility of a mismanagement. \n\nThe bug occurs when the owner mistakenly removes one of the reward tokens hard coded in the PirexGmx contract, adds reward tokens that are not supported by the PirexGmx contract, or when the rewardTokens array of a producer token turns out to be empty due to a mismanagement by the owner. In these situations, rewards won't be sent but user's reward state will still be set to 0.\n\nThe amount of lost rewards can be different depending on how much GMX a user has staked and how often they claim rewards. The autocompounding contracts (AutoPxGlp and AutoPxGmx) are also users of the protocol, and since they're intended to hold big amounts of real users' deposits, lost rewards can be big. \n\nThe recommended mitigation steps for this bug include having one source of reward tokens, exposing the reward tokens that are already hard coded in the PirexGmx contract, and updating global and user reward states only after ensuring that at least one reward token was distributed.",
+    "title": "[M-12] Reward tokens mismanagement can cause users losing rewards"
+  }
+}

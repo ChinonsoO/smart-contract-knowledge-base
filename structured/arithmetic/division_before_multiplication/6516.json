@@ -1,0 +1,58 @@
+{
+  "entry_id": "arithmetic/division_before_multiplication#6516",
+  "category": "arithmetic",
+  "subcategory": "division_before_multiplication",
+  "vulnerability_pattern": "Precision loss from performing integer division before later multiplication in fixed-point arithmetic, causing truncation and materially incorrect results when intermediate values round down.",
+  "exploit_instance": {
+    "protocol": "Code4rena (Numoen)",
+    "loss": "Unnecessary truncation reduces computed interest accrual and/or invariant scaling values; can under-accrue fees/rewards or produce incorrect invariant checks due to rounded-down intermediates.",
+    "date": "2023-01",
+    "severity": "MEDIUM",
+    "entry_function": "_accrueInterest (also affects invariant calculation)",
+    "steps": [
+      "Call the interest accrual path when `totalSupply > 0`, `totalLiquidityBorrowed > 0`, and `timeElapsed > 0`.",
+      "Compute an intermediate rate amount using `mulDiv(borrowRate, totalLiquidityBorrowed, 1e18)`, which performs division early and truncates fractional precision.",
+      "Multiply the truncated intermediate by `timeElapsed` and divide by `365 days`, compounding the earlier truncation into a smaller `dilutionLPRequested` than intended.",
+      "In the invariant path, compute `FullMath.mulDiv(amount, 1e18, liquidity) * tokenScale`; if `liquidity` is large, the mulDiv result can truncate to 0 before scaling, yielding incorrect scaled values."
+    ],
+    "code_snippet": "uint256 dilutionLPRequested = (FullMath.mulDiv(borrowRate, _totalLiquidityBorrowed, 1e18) * timeElapsed) / 365 days;\n\nuint256 scale0 = FullMath.mulDiv(amount0, 1e18, liquidity) * token0Scale;\nuint256 scale1 = FullMath.mulDiv(amount1, 1e18, liquidity) * token1Scale;"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Interest accrual precision loss manifests only when `totalSupply != 0` and `totalLiquidityBorrowed != 0`.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "`timeElapsed > 0` (i.e., `block.timestamp - lastUpdate > 0`) so the truncated intermediate is further used in time-based scaling.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Invariant scaling precision loss becomes severe when `liquidity` is large relative to `amount0/amount1` such that `amount * 1e18 / liquidity` truncates to 0 before multiplying by token scale.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "In fixed-point integer math, dividing early discards fractional components because Solidity integer division truncates toward zero.",
+    "Using `mulDiv(a,b,c)` computes `a*b/c`; if the result is then multiplied by another factor, the multiply cannot recover the truncated fraction.",
+    "The accrual formula computes `borrowRate*borrowed/1e18` first, truncating precision before applying `timeElapsed/365 days`, which can materially reduce accrued dilution amounts.",
+    "Similarly, computing `amount*1e18/liquidity` before applying token scaling can yield 0 for small amounts or large liquidity, leading to incorrect scaled values and potentially incorrect invariant checks.",
+    "Reordering to multiply first (or combining factors into a single `mulDiv` with a larger numerator / final division) preserves precision by performing the division last."
+  ],
+  "metadata": {
+    "solodit_id": "6516",
+    "source_link": "https://code4rena.com/reports/2023-01-numoen",
+    "quality_score": 5,
+    "tags": [
+      "Precision Loss"
+    ],
+    "ingested_at": "2026-02-18T17:58:38.835946+00:00",
+    "title": "[M-06] Division before multiplication incurs unnecessary precision loss",
+    "impact": "MEDIUM"
+  }
+}

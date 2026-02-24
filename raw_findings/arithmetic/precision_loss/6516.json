@@ -1,0 +1,99 @@
+{
+  "assignment": {
+    "category": "arithmetic",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "arithmetic.precision_loss"
+    ],
+    "subcategory": "precision_loss"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\n[src/core/Pair.sol#L56](https://github.com/code-423n4/2023-01-numoen/blob/2ad9a73d793ea23a25a381faadc86ae0c8cb5913/src/core/Pair.sol#L56)<br>\n[src/core/Pair.sol#L57](https://github.com/code-423n4/2023-01-numoen/blob/2ad9a73d793ea23a25a381faadc86ae0c8cb5913/src/core/Pair.sol#L57)<br>\n[core/Lendgine.sol#L252](https://github.com/code-423n4/2023-01-numoen/blob/2ad9a73d793ea23a25a381faadc86ae0c8cb5913/src/core/Lendgine.sol#L252)\n\n### Proof of Concept\n\nIn the current codebase, FullMath.mulDiv is used, the function takes three parameters.\n\nBasically `FullMath.mulDIv(a, b, c)` means `a * b / c`.\n\nThen there are some operations which incur unnecessary precision loss because of division before multiplcation.\n\nWhen accruing interest, the code below:\n\n```solidity\n  /// @notice Helper function for accruing lendgine interest\n  function _accrueInterest() private {\n    if (totalSupply == 0 || totalLiquidityBorrowed == 0) {\n      lastUpdate = block.timestamp;\n      return;\n    }\n\n    uint256 timeElapsed = block.timestamp - lastUpdate;\n    if (timeElapsed == 0) return;\n\n    uint256 _totalLiquidityBorrowed = totalLiquidityBorrowed; // SLOAD\n    uint256 totalLiquiditySupplied = totalLiquidity + _totalLiquidityBorrowed; // SLOAD\n\n    uint256 borrowRate = getBorrowRate(_totalLiquidityBorrowed, totalLiquiditySupplied);\n\n    uint256 dilutionLPRequested = (FullMath.mulDiv(borrowRate, _totalLiquidityBorrowed, 1e18) * timeElapsed) / 365 days;\n    uint256 dilutionLP = dilutionLPRequested > _totalLiquidityBorrowed ? _totalLiquidityBorrowed : dilutionLPRequested;\n    uint256 dilutionSpeculative = convertLiquidityToCollateral(dilutionLP);\n\n    totalLiquidityBorrowed = _totalLiquidityBorrowed - dilutionLP;\n    rewardPerPositionStored += FullMath.mulDiv(dilutionSpeculative, 1e18, totalPositionSize);\n    lastUpdate = block.timestamp;\n\n    emit AccrueInterest(timeElapsed, dilutionSpeculative, dilutionLP);\n  }\n```\n\nNote the line:\n\n```solidity\n uint256 dilutionLPRequested = (FullMath.mulDiv(borrowRate, _totalLiquidityBorrowed, 1e18) * timeElapsed) / 365 days;\n```\n\nThis basically equals to `dilutionLPRequested = (borrowRate * totalLiquidityBorrowed / 1e18 * timeElapsed) / 365 days`\n\nThe first part of division can greatly truncate the value `borrowRate * totalLiquidityBorrowed / 1e18`, the totalLiquidityBorrowed should be normalized and scaled by token precision when adding liqudity instead of division by 1e18 here.\n\nSame preicision loss happens when computng the invariant\n\n```solidity\n  /// @inheritdoc IPair\n  function invariant(uint256 amount0, uint256 amount1, uint256 liquidity) public view override returns (bool) {\n    if (liquidity == 0) return (amount0 == 0 && amount1 == 0);\n\n    uint256 scale0 = FullMath.mulDiv(amount0, 1e18, liquidity) * token0Scale;\n    uint256 scale1 = FullMath.mulDiv(amount1, 1e18, liquidity) * token1Scale;\n```\n\n`scale0 = (amount0 * 1e18 / liqudiity) * token0Scale`<br>\n`scale1 = (amount1 * 1e18 / liqudiity) * token1Scale`\n\nWhereas the amount0 and amount1 should be first be normalized by token0Scale and token1Scale and then divided by liquidity at last. If the liquidity is a larger number  `amount0 * 1e18 / liqudity` is already truncated to 0.\n\n### Recommended Mitigation Steps\n\nWe recommend the protocol avoid divison before multiplication and always perform division operation at last.\n\n**[kyscott18 (Numoen) confirmed](https://github.com/code-423n4/2023-01-numoen-findings/issues/45#issuecomment-1423236922)**\n\n\n\n***\n\n",
+    "contest_id": "207",
+    "contest_link": "https://code4rena.com/contests/2023-01-numoen-contest",
+    "contest_prize_txt": "$60,500 USDC",
+    "finders_count": 2,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 4,
+    "github_link": "https://github.com/code-423n4/2023-01-numoen-findings/issues/45",
+    "id": "6516",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "ladboy233"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Breeje"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Precision Loss"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "50",
+    "protocol_name": "Numoen",
+    "protocols_protocol": {
+      "name": "Numoen",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 1
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 1
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Lending"
+          },
+          "score": 1
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Bridge"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-06-division-before-multiplication-incurs-unnecessary-precision-loss-code4rena-numoen-numoen-contest-git",
+    "source_link": "https://code4rena.com/reports/2023-01-numoen",
+    "sponsor_link": "https://twitter.com/numoen",
+    "sponsor_name": "Numoen",
+    "summary": "\nThis bug report is about a vulnerability in the codebase of a software system. The vulnerability is that the code is performing division before multiplication, which is causing unnecessary precision loss. This is happening when accruing interest and when computing an invariant.\n\nProof of concept is provided with the report, which shows that the code is performing division before multiplication, which is causing the precision loss. The code first divides the value borrowRate * totalLiquidityBorrowed / 1e18, and when computing the invariant, it divides amount0 * 1e18 / liqudiity.\n\nThe impact of this vulnerability is that it causes unnecessary precision loss.\n\nThe bug was identified using manual review.\n\nThe recommended mitigation step is to avoid division before multiplication and always perform division operation at last.",
+    "title": "[M-06] Division before multiplication incurs unnecessary precision loss"
+  }
+}

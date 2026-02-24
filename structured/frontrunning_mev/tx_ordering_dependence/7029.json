@@ -1,0 +1,67 @@
+{
+  "entry_id": "frontrunning_mev/tx_ordering_dependence#7029",
+  "category": "frontrunning_mev",
+  "subcategory": "tx_ordering_dependence",
+  "vulnerability_pattern": "Exchange Rate Manipulation via Direct Balance Inflation and Front-running",
+  "exploit_instance": {
+    "protocol": "Liquid Collective",
+    "loss": "Deposited underlying assets extracted without receiving shares (zero shares minted)",
+    "date": "N/A",
+    "severity": "MEDIUM",
+    "entry_function": "UserDepositManagerV1._deposit",
+    "steps": [
+      "Attacker monitors mempool for pending deposit transactions with specific underlyingAssetValue",
+      "Attacker calculates donation amount: totalSupplyBefore * (underlyingAssetValue - 1) + 1 wei",
+      "Attacker front-runs victim by self-destructing a contract to send calculated wei directly to the vault",
+      "Victim's deposit transaction executes with inflated oldTotalAssetBalance, causing shares formula to round to zero",
+      "Victim receives zero shares while underlyingAssetValue is transferred from their account to the vault"
+    ],
+    "code_snippet": "shares = (underlyingAssetValue * totalSupply()) / oldTotalAssetBalance"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Contract's asset balance can be increased via direct transfer (self-destruct) without minting corresponding shares",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attacker can observe pending transactions in mempool and front-run with higher gas price",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker possesses liquidity \u2265 totalSupplyBefore * (depositAmount - 1) + 1 wei to donate",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Deposit function is callable by target victim (whitelisting may mitigate but not eliminate risk)",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The share calculation formula divides deposit value multiplied by total supply by the current asset balance",
+    "Direct transfers increase the denominator (asset balance) without increasing the numerator (total supply), diluting the exchange rate",
+    "By calculating a specific donation amount, the attacker can force the integer division to result in zero shares for the victim",
+    "The victim's assets are still pulled from their balance and added to the vault, but they receive no representation (shares) in return",
+    "The attacker indirectly benefits as their existing shares (if any) increase in value due to the donated assets, or they simply cause grief"
+  ],
+  "metadata": {
+    "solodit_id": "7029",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/LiquidCollective-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Front-Running",
+      "Share Inflation",
+      "Validation"
+    ],
+    "ingested_at": "2026-02-19T00:40:52.042066+00:00",
+    "title": "SharesManager._mintShares - Depositors may receive zero shares due to front-running",
+    "impact": "MEDIUM"
+  }
+}

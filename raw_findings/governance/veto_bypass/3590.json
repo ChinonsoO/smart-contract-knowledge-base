@@ -1,0 +1,109 @@
+{
+  "assignment": {
+    "category": "governance",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "governance.veto_bypass"
+    ],
+    "subcategory": "veto_bypass"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2022-11-frankendao-judging/issues/70 \n\n## Found by \nHaruxe, 0x52, hansfriese\n\n## Summary\n`Staking.unstake()` doesn't decrease the original voting power that was used in `Staking.stake()`.\n\n## Vulnerability Detail\nWhen users stake/unstake the underlying NFTs, it calculates the token voting power using [getTokenVotingPower()](https://github.com/sherlock-audit/2022-11-frankendao/blob/main/src/Staking.sol#L507-L515) and increases/decreases their voting power accordingly.\n\n```solidity\n    function getTokenVotingPower(uint _tokenId) public override view returns (uint) {\n      if (ownerOf(_tokenId) == address(0)) revert NonExistentToken();\n\n      // If tokenId < 10000, it's a FrankenPunk, so 100/100 = a multiplier of 1\n      uint multiplier = _tokenId < 10_000 ? PERCENT : monsterMultiplier;\n      \n      // evilBonus will return 0 for all FrankenMonsters, as they are not eligible for the evil bonus\n      return ((baseVotes * multiplier) / PERCENT) + stakedTimeBonus[_tokenId] + evilBonus(_tokenId);\n    }\n```\n\nBut `getTokenVotingPower()` uses some parameters like `monsterMultiplier` and `baseVotes` and the output would be changed for the same `tokenId` after the admin changed these settings.\n\nCurrently, `_stake()` and `_unstake()` calculates the token voting power independently and the below scenario would be possible.\n\n- At the first time, `baseVotes = 20, monsterMultiplier = 50`.\n- A user staked a `FrankenMonsters` and his voting power = 10 [here](https://github.com/sherlock-audit/2022-11-frankendao/blob/main/src/Staking.sol#L369-L371).\n- After that, the admin changed `monsterMultiplier = 60`.\n- When a user tries to unstake the NFT, the token voting power will be `20 * 60 / 100 = 12` [here](https://github.com/sherlock-audit/2022-11-frankendao/blob/main/src/Staking.sol#L514).\n- So it will revert with uint underflow [here](https://github.com/sherlock-audit/2022-11-frankendao/blob/main/src/Staking.sol#L436).\n- After all, he can't unstake the NFT.\n\n## Impact\n`votesFromOwnedTokens` might be updated wrongly or users can't unstake for the worst case because it doesn't decrease the same token voting power while unstaking.\n\n## Code Snippet\nhttps://github.com/sherlock-audit/2022-11-frankendao/blob/main/src/Staking.sol#L427-L440\n\n## Tool used\nManual Review\n\n## Recommendation\nI think we should add a mapping like `tokenVotingPower` to save an original token voting power when users stake the token and decrease the same amount when they unstake.\n\n## Discussion\n\n**zobront**\n\nFixed: https://github.com/Solidity-Guild/FrankenDAO/pull/17",
+    "contest_id": "18",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/18",
+    "contest_prize_txt": "16000 USDC",
+    "finders_count": 3,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 5,
+    "github_link": "https://github.com/sherlock-audit/2022-11-frankendao-judging/issues/70",
+    "id": "3590",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Haruxe"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0x52"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "hansfriese"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "DAO"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Add/Subtract Match"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "103",
+    "protocol_name": "FrankenDAO",
+    "protocols_protocol": {
+      "name": "FrankenDAO",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Launchpad"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Payments"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "h-2-stakingunstake-doesnt-decrease-the-original-voting-power-that-was-used-in-stakingstake-sherlock-3d-frankenpunks-frankendao-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "3D FrankenPunks",
+    "summary": "\nThis bug report is about an issue found in the code of the FrankenDAO, a decentralized autonomous organization. The issue is that when users stake and unstake the underlying NFTs (non-fungible tokens), the token voting power is not being decreased accordingly. This is due to the fact that `getTokenVotingPower()` uses some parameters like `monsterMultiplier` and `baseVotes` and the output would be changed for the same `tokenId` after the admin changed these settings. As a result, users cannot unstake their NFTs and `votesFromOwnedTokens` might be updated wrongly. \n\nThe issue was found by Haruxe, 0x52, and hansfriese and was fixed by zobront in the following pull request: https://github.com/Solidity-Guild/FrankenDAO/pull/17. The recommendation given was to add a mapping like `tokenVotingPower` to save an original token voting power when users stake the token and decrease the same amount when they unstake.",
+    "title": "H-2: `Staking.unstake()` doesn't decrease the original voting power that was used in `Staking.stake()`."
+  }
+}

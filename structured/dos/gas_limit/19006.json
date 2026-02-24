@@ -1,0 +1,57 @@
+{
+  "entry_id": "dos/gas_limit#19006",
+  "category": "dos",
+  "subcategory": "gas_limit",
+  "vulnerability_pattern": "Gas/fee estimation uses a payload smaller than the actual message, causing underquoted fees and out-of-gas reverts during cross-chain send",
+  "exploit_instance": {
+    "protocol": "Trust Security",
+    "loss": "Denial of service: message sends revert due to insufficient gas/fees, preventing cross-chain actions until corrected or overfunded",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "quoteLayerZeroFee(uint16,uint16,LzTxObj)",
+    "steps": [
+      "User/operator calls the fee-quote function to estimate fees for a given message type and destination chain.",
+      "The fee quote is computed using a minimal payload that only encodes the message type, not the full message body.",
+      "The caller submits a send transaction using the underestimated fee/gas parameters.",
+      "The underlying messaging endpoint requires more gas/fees for the real payload and the send() transaction reverts due to insufficient gas/fee."
+    ],
+    "code_snippet": "function quoteLayerZeroFee(uint16 _chainId, uint16 _msgType, LzTxObj memory _lzTxParams) public view returns (uint256 _nativeFee, uint256 _zroFee) {\n    bytes memory payload = \"\";\n    if (_msgType == TYPE_REPORT_SNAPSHOT) {\n        payload = abi.encode(TYPE_REPORT_SNAPSHOT);\n    } else if (_msgType == TYPE_REQUEST_SNAPSHOT) {\n        payload = abi.encode(TYPE_REQUEST_SNAPSHOT);\n    } else if (_msgType == TYPE_SWAP_REMOTE) {\n        payload = abi.encode(TYPE_SWAP_REMOTE);\n    } else if (_msgType == TYPE_STAKE_ASSETS) {\n        payload = abi.encode(TYPE_STAKE_ASSETS);\n    } else if (_msgType == TYPE_UNSTAKE_ASSETS) {\n        payload = abi.encode(TYPE_UNSTAKE_ASSETS);\n    } else if (_msgType == TYPE_REPORT_SETTLE) {\n        payload = abi.encode(TYPE_REPORT_SETTLE);\n    } else if (_msgType == TYPE_REQUEST_SETTLE) {\n        payload = abi.encode(TYPE_REQUEST_SETTLE);\n    } else {\n        revert(\"MozBridge: unsupported function type\");\n    }\n\n    bytes memory _adapterParams = _txParamBuilder(_chainId, _msgType, _lzTxParams);\n    return layerZeroEndpoint.estimateFees(_chainId, address(this), payload, useLayerZeroToken, _adapterParams);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Actual sent message payload includes additional structured data (e.g., arrays/struct fields) beyond the message type selector.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Caller relies on the returned quote to fund/provision the send with a tight fee budget (does not significantly overpay).",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "Fee estimation and sending occur before the contract is patched to use the correct payload for estimation.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Fee/gas quotes for cross-chain messaging depend on payload size and encoding.",
+    "The quoting function encodes only the message type, producing a smaller payload than the real message for complex message types.",
+    "Underquoting leads to insufficient gas/fees being attached to the send, which manifests as a revert rather than silent underpayment.",
+    "This results in a denial-of-service condition for message sends until the estimation logic is corrected or callers overfund the fee."
+  ],
+  "metadata": {
+    "solodit_id": "19006",
+    "source_link": "https://github.com/solodit/solodit_content/blob/main/reports/Trust%20Security/2023-05-23-Mozaic%20Archimedes.md",
+    "quality_score": 5,
+    "tags": [
+      "Gas Limit"
+    ],
+    "ingested_at": "2026-02-18T19:01:25.859962+00:00",
+    "title": "TRST-M-10 MozBridge underestimates gas for sending of Moz messages",
+    "impact": "MEDIUM"
+  }
+}

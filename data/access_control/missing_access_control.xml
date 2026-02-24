@@ -1,0 +1,918 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="access_control" subcategory="missing_access_control">
+  <vulnerability category="access_control" subcategory="missing_access_control">
+    <pattern>Missing access control in cross-chain message authentication due to accepting unset trusted sender mappings and zero-address origin sender, enabling unauthorized cross-domain message execution</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Unauthorized cross-chain calls can corrupt controller/vault state (allocations, exchange rates, totals), potentially enabling vault draining or permanently disrupting rebalancing</loss>
+      <date>2023-01</date>
+      <severity>HIGH</severity>
+      <entry_function>XProvider.xReceive</entry_function>
+      <steps>
+        <step index="1">Attacker selects an origin domain that is supported by the messaging bridge but not configured as trusted by the destination contract, so the trusted-sender mapping returns the zero address.</step>
+        <step index="2">Attacker sends a cross-chain message that will be executed via the bridge's unauthenticated/fast delivery attempt, causing the bridge to call the destination with `_originSender` set to `address(0)`.</step>
+        <step index="3">The destination authentication modifier compares `_originSender` to the (unset) trusted mapping value and passes because both are zero, while `msg.sender` is the bridge contract.</step>
+        <step index="4">Using the now-authorized `xReceive` call, attacker triggers internal self-call dispatch to privileged handlers (e.g., allocation/exchange-rate/total-underlying/state feedback setters) and disrupts or manipulates vault/controller state.</step>
+      </steps>
+      <code_snippet>modifier onlySource(address _originSender, uint32 _origin) {
+  require(_originSender == trustedRemoteConnext[_origin] &amp;&amp; msg.sender == connext, &quot;Not trusted&quot;);
+  _;
+}
+
+// Connext fast-path sets originSender to zero when not authenticated
+// ... abi.encodeWithSelector(
+//   IXReceiver.xReceive.selector,
+//   ...,
+//   _reconciled ? _params.originSender : address(0),
+//   _params.originDomain,
+//   _params.callData
+// )</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">The trusted-sender mapping for the provided origin domain is unset (returns address(0)), allowing a zero origin sender to satisfy the equality check</precondition>
+      <precondition type="access" level="REQUIRED">The cross-chain bridge attempts an unauthenticated execution path that supplies `_originSender = address(0)` while `msg.sender` equals the bridge contract</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">The destination contract exposes privileged state-mutating handlers reachable through `xReceive` (e.g., allocation, exchange rate, totals, vault state), so a successful bypass can impact system state</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Authentication relies on `_originSender == trustedRemoteConnext[_origin]` and `msg.sender == connext` without checking that the trusted address is configured and non-zero.</step>
+      <step index="2">When the mapping entry is missing, `trustedRemoteConnext[_origin]` evaluates to `address(0)`.</step>
+      <step index="3">The bridge's fast/unauthenticated attempt can call the receiver with `_originSender` set to `address(0)`.</step>
+      <step index="4">Therefore the equality check can succeed for an untrusted origin domain, granting an attacker access to `xReceive` and downstream privileged state-changing functions.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>12288</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>Access Control</tags>
+      <ingested_at>2026-02-18T17:44:10.837644+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="access_control" subcategory="missing_access_control">
+    <pattern>Missing External Access Control Wrapper for Inherited Pausability Functions</pattern>
+    <exploit>
+      <protocol>Stader</protocol>
+      <loss>0</loss>
+      <date>2023-06</date>
+      <severity>Medium</severity>
+      <entry_function>pause/unpause (not implemented)</entry_function>
+      <steps>
+        <step index="1">Contracts inherit OpenZeppelin's PausableUpgradeable which provides internal _pause() and _unpause() functions</step>
+        <step index="2">No external or public functions are implemented to expose the internal pause/unpause functionality</step>
+        <step index="3">Authorized administrators cannot trigger the pause mechanism during security incidents or emergencies</step>
+        <step index="4">The contracts remain permanently unpausable despite having pause state variables and whenNotPaused modifiers</step>
+      </steps>
+      <code_snippet>contract Auction is PausableUpgradeable {
+    // Missing implementation:
+    // function pause() external onlyManager { _pause(); }
+    // function unpause() external onlyAdmin { _unpause(); }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Contract inherits from PausableUpgradeable with internal pause functions</precondition>
+      <precondition type="access" level="REQUIRED">No external interface exposes the internal _pause or _unpause functions</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Manager or admin role exists that should have authority to pause</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Contracts are designed to be pausable as evidenced by inheritance from PausableUpgradeable and use of whenNotPaused modifiers</step>
+      <step index="2">OpenZeppelin's PausableUpgradeable only provides internal _pause() and _unpause() functions that cannot be called externally</step>
+      <step index="3">Solidity visibility rules require explicit external/public wrapper functions to allow authorized access to internal functionality</step>
+      <step index="4">Absence of these wrapper functions renders the pause capability permanently inaccessible to all users including administrators</step>
+      <step index="5">This constitutes a missing access control implementation for a critical circuit-breaker safety mechanism</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>20175</solodit_id>
+      <source_link>https://code4rena.com/reports/2023-06-stader</source_link>
+      <quality_score>4</quality_score>
+      <tags>Missing Check, Missing-Logic, Pause</tags>
+      <ingested_at>2026-02-18T23:09:39.366117+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="access_control" subcategory="missing_access_control">
+    <pattern>Missing access control on parameter updates that govern reward/emission distribution, allowing an untrusted party to arbitrarily increase payout rate and drain pooled reward balances.</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Up to ~99% of any reward token balance held by a targeted staking/reward distribution contract (dust may remain due to rounding).</loss>
+      <date>unknown</date>
+      <severity>HIGH</severity>
+      <entry_function>changeStakingRewardsSpeeds (ultimately calls changeRewardSpeed on the staking contract)</entry_function>
+      <steps>
+        <step index="1">Identify an existing staking/reward distribution contract holding a large balance of some reward token.</step>
+        <step index="2">Deploy a new vault/position that is allowed to attach to the identified staking contract, making the attacker the recognized creator/controller for that vault context.</step>
+        <step index="3">Call the reward-speed update function to set the targeted reward token emission rate to an extremely large value (no effective upper bound).</step>
+        <step index="4">Wait a short period for rewards to accrue under the inflated emission rate, then claim rewards to transfer out nearly all reward tokens from the staking contract to the attacker.</step>
+      </steps>
+      <code_snippet>address attackerVault = controller.deployVault(..., staking, ..., VaultMetadata({ ... creator: alice, ... }), 0);
+...
+IERC20[] memory rewardTokens = new IERC20[](1);
+rewardTokens[0] = iRewardToken;
+uint160[] memory rewardsSpeeds = new uint160[](1);
+rewardsSpeeds[0] = 990_099_990 ether;
+controller.changeStakingRewardsSpeeds(targets, rewardTokens, rewardsSpeeds);
+...
+vm.warp(block.timestamp + 12);
+MultiRewardStaking(staking).claimRewards(alice, rewardTokens);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Attacker can create a new vault/instance that links to an existing staking contract and is treated as authorized to request reward-speed changes for that staking contract.</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Target staking/reward distribution contract must already hold a non-trivial balance of the reward token to be drained.</precondition>
+      <precondition type="economic" level="REQUIRED">Reward-speed update accepts an excessively large emission value (i.e., no effective cap/validation), making it feasible to accrue most of the contract's reward balance quickly.</precondition>
+      <precondition type="timing" level="REQUIRED" inferred="true">Attacker must wait at least one block/short time interval after increasing emission so claimable rewards accrue before calling the claim function.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The system permits linking a newly created vault to an arbitrary pre-existing staking/reward contract, enabling a new untrusted party to become a recognized 'creator' for that vault context.</step>
+      <step index="2">Authorization for changing reward parameters is tied to being the creator of a vault associated with the staking contract, rather than to an admin role for the staking contract itself.</step>
+      <step index="3">The reward-speed setter lacks bounds/limits on the per-second emission value, so an attacker can set an absurdly high rate for any reward token configured in the staking contract.</step>
+      <step index="4">With an inflated emission rate (and a short wait), the attacker can claim disproportionately large rewards, effectively transferring out almost the entire reward token balance from the staking contract.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>21994</solodit_id>
+      <source_link>https://code4rena.com/reports/2023-01-popcorn</source_link>
+      <quality_score>5</quality_score>
+      <tags>Access Control, Business Logic, Deposit/Reward tokens</tags>
+      <ingested_at>2026-02-18T17:45:06.094392+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="access_control" subcategory="missing_access_control">
+    <pattern>missing_access_control_after_state_transition</pattern>
+    <exploit>
+      <protocol>Ditto</protocol>
+      <loss>Bad debt from unliquidatable positions</loss>
+      <date/>
+      <severity>MEDIUM</severity>
+      <entry_function>exitShort</entry_function>
+      <steps>
+        <step index="1">Attacker calls exitShort with buyBackAmount equal to total debt to trigger full exit logic</step>
+        <step index="2">Function skips minimum position size validation because initial check assumes complete closure</step>
+        <step index="3">Forced bid matching partially executes due to insufficient market depth or manipulated pricing</step>
+        <step index="4">Position remains active with collateral amount below protocol minimum threshold</step>
+        <step index="5">Liquidators ignore the undercollateralized small position resulting in protocol bad debt</step>
+      </steps>
+      <code_snippet>https://github.com/Cyfrin/2023-09-ditto/blob/main/contracts/facets/ExitShortFacet.sol#L175-L180</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">buyBackAmount parameter must equal total debt (e.ercDebt) to bypass initial size validation</precondition>
+      <precondition type="state" level="REQUIRED">Bid matching results in partial fill leaving residual position amount greater than zero but less than minimum required</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Cost of gas and execution for liquidating small positions exceeds the liquidation reward</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Function exitShort allows debt repayment via forced bid creation on behalf of the user</step>
+      <step index="2">Initial access control checks minimum position size but incorrectly skips validation when full repayment is intended</step>
+      <step index="3">External bid matching operation may not acquire the full requested buyBackAmount due to market conditions</step>
+      <step index="4">Missing post-matching validation allows the transaction to complete with position size below protocol minimums</step>
+      <step index="5">Resulting small positions are economically unviable to liquidate creating systemic bad debt risk</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>27453</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>Liquidation, Missing Check</tags>
+      <ingested_at>2026-02-18T23:10:17.289175+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="access_control" subcategory="missing_access_control">
+    <pattern>Paused-state bypass due to missing access control check on a privileged action</pattern>
+    <exploit>
+      <protocol>Sherlock (Notional v2 vaults)</protocol>
+      <loss>Liquidations (deleverage) can still be executed while the vault is paused, potentially forcing users out of positions during an intended safety pause; user impact depends on market/exchange-rate conditions.</loss>
+      <date>2022-09</date>
+      <severity>MEDIUM</severity>
+      <entry_function>deleverageAccount</entry_function>
+      <steps>
+        <step index="1">Governance/admin pauses a vault by clearing the ENABLED flag in the vault configuration.</step>
+        <step index="2">A user has an open vault position and conditions deteriorate (e.g., exchange rate drops) such that the collateral ratio falls below the liquidation threshold.</step>
+        <step index="3">A third-party liquidator calls deleverageAccount against the user even though the vault is paused, and the call succeeds because deleverageAccount does not enforce the ENABLED flag.</step>
+      </steps>
+      <code_snippet>https://github.com/notional-finance/contracts-v2/blob/cf05d8e3e4e4feb0b0cef2c3f188c91cdaac38e0/contracts/external/actions/VaultAccountAction.sol#L261</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault must be in a paused state (ENABLED flag is false) while deleverageAccount remains callable.</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Target account must have an active vault position with collateral ratio low enough to be eligible for deleveraging/liquidation.</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Caller must be able to invoke deleverageAccount (no restriction preventing third-party liquidators from calling it).</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The system uses an ENABLED flag to gate certain vault actions when paused (e.g., entering/rolling), indicating a design intent to restrict behavior during pauses.</step>
+      <step index="2">deleverageAccount lacks the same ENABLED check, creating an inconsistent authorization/state gate for a sensitive action.</step>
+      <step index="3">As a result, a paused vault does not fully prevent state-changing operations: liquidators can still trigger deleveraging against users.</step>
+      <step index="4">This can undermine the operational purpose of pausing (risk containment), because users may still be forced through liquidation mechanics during the pause despite other actions being blocked.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3348</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Access Control</tags>
+      <ingested_at>2026-02-18T17:46:01.336319+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="access_control" subcategory="missing_access_control">
+    <pattern>Missing access control on role administration due to an over-privileged admin bypass in role checks, allowing unauthorized role grants/revocations even when a role-freeze mechanism is intended to prevent changes</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Role-freezing guardrails are bypassed; privileged admin can still modify roles (grant/revoke) despite intended immutability, undermining the access-control model and enabling unintended permission changes.</loss>
+      <date>2022-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>AccessControlUpgradeable.grantRole / AccessControlUpgradeable.revokeRole (reachable because GranularRoles.hasRole treats ADMIN_ROLE as satisfying all role checks, including DEFAULT_ADMIN_ROLE requirements)</entry_function>
+      <steps>
+        <step index="1">Obtain or control an account that has the special admin-bypass role checked by the overridden role predicate (ADMIN_ROLE).</step>
+        <step index="2">Trigger the system's role-freeze mechanism (or operate after roles are frozen) to put the protocol into the state where role changes are intended to be disallowed via the usual update path.</step>
+        <step index="3">Call the underlying access control administrative functions `grantRole(role, account)` and/or `revokeRole(role, account)` directly on the target contract.</step>
+        <step index="4">Because the role check is bypassed by the admin-bypass role, the call succeeds and roles are modified despite the freeze, enabling unauthorized permission changes.</step>
+      </steps>
+      <code_snippet>function hasRole(bytes32 role, address account)
+    public
+    view
+    virtual
+    override
+    returns (bool)
+{
+    return
+        super.hasRole(ADMIN_ROLE, account) || super.hasRole(role, account);
+}
+</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Attacker (or misbehaving privileged actor) must possess the admin-bypass role that satisfies all `hasRole` checks (e.g., ADMIN_ROLE).</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Contracts rely on a role-freeze mechanism and the design assumption that `grantRole`/`revokeRole` are effectively unreachable without DEFAULT_ADMIN_ROLE, but an overridden `hasRole` makes them reachable anyway.</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Target contract exposes inherited `grantRole`/`revokeRole` externally and they are not overridden to revert when roles are frozen.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The permission system intends to prevent arbitrary role mutation by never assigning DEFAULT_ADMIN_ROLE and leaving role admins as DEFAULT_ADMIN_ROLE.</step>
+      <step index="2">A custom `hasRole` override returns true if the caller has a special admin role, effectively making that role equivalent to every role check in the system.</step>
+      <step index="3">OpenZeppelin AccessControl uses `onlyRole(getRoleAdmin(role))` (often DEFAULT_ADMIN_ROLE) for `grantRole`/`revokeRole`, so the bypass causes those checks to pass for the special admin role.</step>
+      <step index="4">As a result, even when roles are frozen and delegation should be removed, the privileged admin can still directly grant/revoke roles, nullifying the freeze and constituting missing/ineffective access control relative to intended restrictions.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3551</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>Access Control</tags>
+      <ingested_at>2026-02-18T17:46:13.127027+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="access_control" subcategory="missing_access_control">
+    <pattern>Missing access control on state-mutating referral configuration allows arbitrary users to write referral relationships and fee-split parameters for any account, enabling unauthorized benefit capture and manipulation of downstream reward/fee logic</pattern>
+    <exploit>
+      <protocol>Codehawks</protocol>
+      <loss>Incorrect referral bonus / fee-discount allocation; attacker can redirect or maximize referral/authority discounts and manipulate a victim's referral rates, causing economic loss or unfair fee reductions</loss>
+      <date>unknown</date>
+      <severity>HIGH</severity>
+      <entry_function>SystemConfig::updateReferrerInfo</entry_function>
+      <steps>
+        <step index="1">Attacker calls updateReferrerInfo and supplies arbitrary values for referrer, referrerRate, and authorityRate.</step>
+        <step index="2">Because the function lacks access control, the attacker writes to referralInfoMap for the chosen key (e.g., sets referralInfoMap[referrer] with attacker-controlled struct fields).</step>
+        <step index="3">Victim (or attacker) later calls createTaker, which triggers _updateReferralBonus and reads referralInfoMap[msg.sender] to compute referral/authority allocation based on the attacker-controlled values.</step>
+        <step index="4">Optional: attacker front-runs a pending createTaker by updating referralInfoMap[msg.sender] immediately before execution to force different referralRate/authorityRate outcomes.</step>
+      </steps>
+      <code_snippet>function updateReferrerInfo(...) external {
+  // no access control
+  referralInfoMap[referrer] = ReferralInfo({
+    referrer: referrer,
+    referrerRate: referrerRate,
+    authorityRate: authorityRate
+  });
+}
+
+// Later, referral allocation uses the taker address
+referralInfoMap[msg.sender];</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">updateReferrerInfo is callable by any external address (no onlyOwner/onlyRole/require(msg.sender==referrer) or equivalent).</precondition>
+      <precondition type="state" level="REQUIRED">createTaker (via _updateReferralBonus) uses referralInfoMap[msg.sender] as the source of referral parameters for fee/bonus allocation.</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">Attacker can front-run or sandwich a victim's createTaker by updating referralInfoMap[victim] shortly before the victim's transaction is mined.</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Referral rates/authority rates influence platform fee discounts or bonus distribution such that changing them changes value transfer or fees paid.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">updateReferrerInfo performs a persistent state write to referralInfoMap without restricting who can call it or who can be modified.</step>
+      <step index="2">The mapping key and stored struct fields can be set to attacker-chosen addresses/rates, so the referral relationship and split parameters are not authenticated.</step>
+      <step index="3">Downstream logic (_updateReferralBonus during createTaker) consumes referralInfoMap[msg.sender], so poisoning that entry directly changes referral bonus/fee discount outcomes for the taker.</step>
+      <step index="4">Because state can be changed at any time, an attacker can pre-set or front-run updates to a victim's mapping entry, causing unexpected or attacker-favorable allocation during the victim's createTaker execution.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>38059</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>Access Control, Validation, msgSender</tags>
+      <ingested_at>2026-02-18T17:46:27.751543+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="access_control" subcategory="missing_access_control">
+    <pattern>Administrative functions protected by a single privileged account without granular role-based access control, enabling overbroad authority and increasing risk from key compromise or misuse.</pattern>
+    <exploit>
+      <protocol>Halborn</protocol>
+      <loss>Unauthorized or erroneous parameter changes (fees, dev fee, fee recipient, pool status/price) that can redirect revenue, degrade market integrity, or halt/impair trading; financial loss is situational and not quantified in the finding.</loss>
+      <date>unknown</date>
+      <severity>HIGH</severity>
+      <entry_function>setFeeTo(address) / setFees(uint16) / setDevFee(uint16) / updatePoolStatus(address,PoolStatus) / updatePoolPrice(address,uint112)</entry_function>
+      <steps>
+        <step index="1">Obtain control of the single privileged authority (e.g., compromised owner key, malicious insider, or governance capture if owner is a contract).</step>
+        <step index="2">Call an admin-only function to change a sensitive system parameter (e.g., setFeeTo to attacker-controlled address, or setFees/setDevFee to near-maximum allowed).</step>
+        <step index="3">Optionally manipulate operational parameters (e.g., updatePoolStatus to disable/enable pools, or updatePoolPrice to distort price) to maximize extraction or disrupt normal user activity.</step>
+        <step index="4">Users continue interacting under altered parameters; fees/revenue get redirected or users experience impaired trading/market conditions.</step>
+      </steps>
+      <code_snippet>function setFeeTo (address _feeTo) onlyOwner external {
+    feeTo = _feeTo;
+}
+
+function setFees (uint16 _fees) onlyOwner external {
+    require(_fees&lt;1e3, &quot;fees too large&quot;);
+    fees = _fees;
+}
+
+function setDevFee (uint16 _devFee) onlyOwner external {
+    require(_devFee&lt;1e3, &quot;devFee too large&quot;);
+    devFee = _devFee;
+}
+
+// update status of a pool. onlyOwner.
+function updatePoolStatus(address _token, PoolStatus _status) public onlyOwner {
+    PoolInfo storage pool = pools[_token];
+    pool.status = _status;
+}
+
+function updatePoolPrice(address _token, uint112 _newPrice) public onlyOwner {
+    require(_newPrice &gt; 0, 'Monoswap: zeroPriceNotAccept');</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Caller must have control of the privileged admin authority (the owner) to pass the onlyOwner check.</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Contract must have been deployed with owner privileges intact and the targeted pool/parameters must be mutable via the exposed admin functions.</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">For fee/price/status changes to cause harm, the system must have users/liquidity and rely on these parameters for fee routing and trading behavior.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The finding describes missing role-based access control and reliance on Ownership as the primary authorization mechanism.</step>
+      <step index="2">Multiple sensitive functions (fee recipient, fee rates, dev fee, pool status, pool price) are guarded only by a single `onlyOwner` modifier, concentrating power in one principal.</step>
+      <step index="3">Without granular roles and least-privilege separation, any compromise or misuse of the owner authority can modify critical economic and operational parameters.</step>
+      <step index="4">Changing `feeTo`, `fees`, and `devFee` can redirect protocol revenue or increase extraction from users, while `updatePoolStatus` and `updatePoolPrice` can disrupt or manipulate trading conditions.</step>
+      <step index="5">The recommendation notes the issue was addressed by introducing several new roles, consistent with the root cause being overbroad single-role access control.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>50182</solodit_id>
+      <source_link>https://www.halborn.com/audits/monox/monox-smart-contract-security-assessment</source_link>
+      <quality_score>4</quality_score>
+      <tags>Access Control</tags>
+      <ingested_at>2026-02-18T17:46:44.682735+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="access_control" subcategory="missing_access_control">
+    <pattern>Privileged external actor can transfer or burn user-owned NFTs without owner/operator approval due to missing authorization checks</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Unauthorized transfer or burn of user NFTs (asset theft and/or permanent loss), including potential theft from burn address if burned token state is mishandled</loss>
+      <date>2022-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>sourceTransfer(address to, uint256 tokenId) / sourceBurn(uint256 tokenId)</entry_function>
+      <steps>
+        <step index="1">Attacker controls (or compromises) a privileged external contract/address that is authorized as the 'source' via an onlySource-style gate.</step>
+        <step index="2">Attacker selects a victim-owned tokenId and calls the privileged transfer function to move the NFT from the current owner to an attacker-controlled address without any owner approval.</step>
+        <step index="3">Alternatively, attacker calls the privileged burn function to burn the victim's token without approval, causing permanent loss.</step>
+        <step index="4">If the implementation allows transferring tokens that are marked burned, attacker may also move tokens from the burn address by calling the privileged transfer function on a burned tokenId.</step>
+      </steps>
+      <code_snippet>function sourceBurn(uint256 tokenId) external onlySource {
+  address wallet = _tokenOwner[tokenId];
+  _burn(wallet, tokenId);
+}
+
+function sourceTransfer(address to, uint256 tokenId) external onlySource {
+  address wallet = _tokenOwner[tokenId];
+  _transferFrom(wallet, to, tokenId);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Caller must pass the privileged 'onlySource' authorization check (i.e., be the designated source contract/address).</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">The tokenId must exist and have an owner recorded in internal ownership mapping at call time.</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">For the burn-address theft variant, the tokenId is in a burned state but still has transferable ownership data unless an explicit burned-token guard prevents transfer.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The privileged functions allow transferring or burning a token based solely on internal ownership state, without checking msg.sender against owner/operator approvals.</step>
+      <step index="2">Authorization is limited to a single privileged role ('source'), so compromise or malice of that role enables arbitrary actions over any user's tokens.</step>
+      <step index="3">Directly invoking internal transfer/burn bypasses standard ERC721 user-consent pathways (approve/transferFrom/safeTransferFrom/burn access rules).</step>
+      <step index="4">Adding missing state/authorization checks (e.g., require not burned for transfer, or requiring owner/operator approval) mitigates the ability to steal or destroy user NFTs.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5604</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-10-holograph</source_link>
+      <quality_score>4</quality_score>
+      <tags>Access Control</tags>
+      <ingested_at>2026-02-18T17:47:03.042623+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="access_control" subcategory="missing_access_control">
+    <pattern>Publicly callable order-validation endpoint performs stateful nonce consumption without authorization, enabling third parties to invalidate other users' signed orders (missing access control on order invalidation).</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Griefing/DoS: attacker can invalidate market makers' presigned orders, causing auction transactions to fail and disrupting execution.</loss>
+      <date>2022-11</date>
+      <severity>HIGH</severity>
+      <entry_function>checkOrder()</entry_function>
+      <steps>
+        <step index="1">Monitor the mempool for transactions calling the auction functions that rely on a presigned order (e.g., withdrawAuction() or depositAuction()).</step>
+        <step index="2">Extract the order data (including trader address and nonce) from the pending transaction calldata.</step>
+        <step index="3">Front-run by calling checkOrder() with the same order so that _useNonce() marks the nonce as used.</step>
+        <step index="4">Let the victim's auction transaction execute; it now fails because the nonce has already been consumed/invalidated.</step>
+      </steps>
+      <code_snippet>https://github.com/sherlock-audit/2022-11-opyn/blob/main/crab-netting/src/CrabNetting.sol#L447-L476
+https://github.com/sherlock-audit/2022-11-opyn/blob/main/crab-netting/src/CrabNetting.sol#L756-L759</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">The order-checking function is externally callable by any address and lacks authorization checks before consuming the order nonce.</precondition>
+      <precondition type="timing" level="REQUIRED">Attacker must observe the victim's pending transaction and front-run it so the nonce is consumed first.</precondition>
+      <precondition type="state" level="REQUIRED">Orders use a single-use nonce scheme where a consumed nonce permanently invalidates further use of the associated order.</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Attacker can afford the gas/premium to front-run; no direct fund theft is required for impact.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Order validation calls a nonce-consumption routine that writes to contract state to mark the nonce as used.</step>
+      <step index="2">The same nonce is required by auction entrypoints, so consuming it elsewhere makes the auction call revert/fail.</step>
+      <step index="3">Because the nonce-consuming validation is callable by anyone, an attacker can trigger the state change for someone else's order.</step>
+      <step index="4">Mempool monitoring plus front-running lets the attacker invalidate the exact order the victim is about to use, creating a reliable griefing/DoS vector.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5649</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>Access Control</tags>
+      <ingested_at>2026-02-18T17:47:16.267808+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="access_control" subcategory="missing_access_control">
+    <pattern>Missing access control on cross-instance asset withdrawal: a caller can burn/withdraw a receipt/token from a different vault/adapter instance because the receipt is not bound to the originating instance, enabling reward/redemption to be redirected</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Reward theft: attacker redirects/appropriates staking rewards that should accrue to another user's depositor instance by withdrawing with an NFT via a different depositor contract, leaving victim's staking position without accruing rewards</loss>
+      <date>2022-11</date>
+      <severity>HIGH</severity>
+      <entry_function>Depositor.withdrawFromGauge(uint256 _NFTId, address[] _tokens)</entry_function>
+      <steps>
+        <step index="1">Victim and attacker each deploy their own depositor instance that references the same deposit receipt NFT contract and stake tokens into the gauge via their respective depositor</step>
+        <step index="2">Attacker mints/obtains a valid deposit receipt NFT id for their own deposit (same deposit receipt contract as victim uses)</step>
+        <step index="3">Attacker calls victim's depositor `withdrawFromGauge(_NFTId, _tokens)` using the attacker-owned NFT id</step>
+        <step index="4">Victim depositor burns the NFT and withdraws gauge principal to the attacker, while gauge rewards are claimed by/for the depositor context that still holds stake (attacker's depositor), causing rewards that should have gone to the victim to be effectively captured by the attacker going forward</step>
+      </steps>
+      <code_snippet>function withdrawFromGauge(uint256 _NFTId, address[] memory _tokens)  public  {
+    uint256 amount = depositReceipt.pooledTokens(_NFTId);
+    depositReceipt.burn(_NFTId);
+    gauge.getReward(address(this), _tokens);
+    gauge.withdraw(amount);
+    AMMToken.transfer(msg.sender, amount);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">The withdraw path allows any caller to invoke `withdrawFromGauge` on any depositor instance, and the receipt burn does not enforce that the calling depositor is the original minter/related depositor for that NFT id</precondition>
+      <precondition type="state" level="REQUIRED">Multiple depositor instances share/reference the same deposit receipt NFT contract such that an NFT id minted via one instance is accepted by another instance's `withdrawFromGauge` flow</precondition>
+      <precondition type="economic" level="REQUIRED">Rewards accrue to the depositor instance that maintains the staked balance in the gauge, and claiming transfers rewards based on that depositor context rather than strictly per end-user</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">`withdrawFromGauge` is publicly callable and does not check that the provided `_NFTId` was minted/associated with the calling depositor contract instance</step>
+      <step index="2">Because the deposit receipt is shared, an attacker-owned NFT id can be presented to a different user's depositor, which will proceed to burn and withdraw using that id</step>
+      <step index="3">Rewards are attributed to the depositor that keeps stake in the gauge; by moving effective staking exposure into the attacker's depositor context, future rewards flow to the attacker rather than the victim</step>
+      <step index="4">Enforcing that the NFT id can only be burned/withdrawn by its originating depositor (binding receipt -&gt; depositor) prevents cross-instance withdrawals and stops the reward redirection</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5690</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>Access Control, Business Logic</tags>
+      <ingested_at>2026-02-18T17:47:29.779805+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="access_control" subcategory="missing_access_control">
+    <pattern>Missing access control on downstream time-lock parameters allows a privileged caller to lock shared funds beyond the intended control window</pattern>
+    <exploit>
+      <protocol>Pashov Audit Group</protocol>
+      <loss>Administrative recovery rights are bypassed because assets can be locked in an external staking contract for a far-future duration, preventing retrieval even after the intended lock expiry</loss>
+      <date/>
+      <severity>MEDIUM</severity>
+      <entry_function>TemporaryHoldings.execute(address to, bytes data, uint256 requiredApprove)</entry_function>
+      <steps>
+        <step index="1">Become (or already be) the designated beneficiary allowed to call execute() before lockedUntil</step>
+        <step index="2">Call execute() targeting a whitelisted staking/registry contract with calldata that stakes/extends using a very large duration parameter</step>
+        <step index="3">Tokens from TemporaryHolding are approved and staked/locked in the target until a far-future lock end</step>
+        <step index="4">After lockedUntil passes, admin regains execute permission but cannot unstake/recover because the downstream lock has not expired</step>
+      </steps>
+      <code_snippet>function execute(address to, bytes calldata data, uint256 requiredApprove) public returns (bytes memory) {
+  require(_canExecute(msg.sender), &quot;Not allowed to execute&quot;);
+  require(router.networkController().isAllowedVestedTarget(to), &quot;Target is not allowed&quot;);
+  if (requiredApprove &gt; 0) {
+    tSQD.approve(to, requiredApprove);
+  }
+  return to.functionCall(data);
+}
+
+function _canExecute(address executor) internal view override returns (bool) {
+  if (block.timestamp &lt; lockedUntil) {
+    return executor == beneficiary;
+  }
+  return executor == admin;
+}
+
+// downstream target behavior
+uint128 lockStart = router.networkController().nextEpoch();
+uint128 lockEnd = lockStart + durationBlocks;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Caller must be the beneficiary while block.timestamp &lt; lockedUntil to pass _canExecute()</precondition>
+      <precondition type="access" level="REQUIRED">The downstream target contract (e.g., staking/registry) must be whitelisted as an allowed vested target</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">TemporaryHolding must have sufficient token balance and be able to approve the target for the desired amount</precondition>
+      <precondition type="timing" level="REQUIRED" inferred="true">Downstream staking/locking logic must accept an arbitrarily large duration and enforce it independently of TemporaryHolding.lockedUntil</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The contract enforces who can call execute() based on time (beneficiary before lockedUntil, admin after).</step>
+      <step index="2">execute() provides a generic call primitive to any whitelisted target and can also set token approvals for that target.</step>
+      <step index="3">No validation is performed on the calldata parameters for sensitive downstream operations like stake/extend durations.</step>
+      <step index="4">A beneficiary can choose a very large duration in the whitelisted staking target, causing tokens to be locked past lockedUntil, so admin control after lockedUntil cannot practically recover them.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>58251</solodit_id>
+      <source_link>https://github.com/pashov/audits/blob/master/team/md/Subsquid-security-review.md</source_link>
+      <quality_score>4</quality_score>
+      <tags>Missing Check</tags>
+      <ingested_at>2026-02-18T17:47:45.215811+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="access_control" subcategory="missing_access_control">
+    <pattern>Banning or access revocation is only possible through a state-dependent administrative workflow that requires a resource/relationship to already exist, leaving a gap where malicious actors cannot be preemptively blocked from initial registration/entry.</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>A known-malicious node runner can register and operate until detected because they cannot be banned prior to initial smart-wallet creation; this increases monitoring burden and enables interim protocol damage.</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>registerBLSPublicKeys</entry_function>
+      <steps>
+        <step index="1">Attacker-controlled EOA is known to be malicious before interacting but has no associated wallet yet (smartWalletOfNodeRunner[attacker] == address(0)).</step>
+        <step index="2">DAO attempts to ban the attacker via the only available path (rotation/ban workflow), but calling the rotation function reverts because the wallet does not exist yet.</step>
+        <step index="3">Attacker calls the registration function for the first time; the ban check consults a mapping that remains false, so the require passes.</step>
+        <step index="4">Attacker proceeds to interact with the system as an unbanned participant until DAO later reacts and can ban them after wallet creation.</step>
+      </steps>
+      <code_snippet>require(isNodeRunnerBanned(msg.sender) == false, &quot;Node runner is banned from LSD network&quot;);
+
+address smartWallet = smartWalletOfNodeRunner[msg.sender];
+
+if(smartWallet == address(0)) {
+    smartWallet = smartWalletFactory.createWallet(address(this));
+    smartWalletOfNodeRunner[msg.sender] = smartWallet;
+    nodeRunnerOfSmartWallet[smartWallet] = msg.sender;
+}
+
+// Only bans via rotation when called by DAO and marked malicious:
+if (msg.sender == dao &amp;&amp; _wasPreviousNodeRunnerMalicious) {
+    bannedNodeRunners[_current] = true;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Banning a participant is only achievable via an admin rotation function that requires the participant's wallet to already exist; otherwise it reverts (e.g., &quot;Wallet does not exist&quot;).</precondition>
+      <precondition type="access" level="REQUIRED">Only the DAO (admin role) can set the banned flag in the existing workflow (msg.sender == dao and malicious flag set).</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">The attacker must call the registration function before the DAO can successfully ban them (i.e., before wallet creation), exploiting the pre-ban window.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The registration entrypoint performs a ban check against a mapping that defaults to false for addresses not explicitly banned.</step>
+      <step index="2">The only code path that sets the banned mapping is inside an admin-only rotation workflow.</step>
+      <step index="3">That rotation workflow depends on prior existence of a wallet association; if no wallet exists yet, the attempt to rotate/ban reverts, preventing preemptive banning.</step>
+      <step index="4">Therefore a known-malicious actor can pass the first-time registration ban check, create their wallet, and participate until post-facto detection and banning, creating an access-control gap.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5932</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-11-stakehouse</source_link>
+      <quality_score>4</quality_score>
+      <tags>Access Control</tags>
+      <ingested_at>2026-02-18T17:48:00.075197+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="access_control" subcategory="missing_access_control">
+    <pattern>Missing state validation on proportional accounting allows zero-effect updates due to integer rounding, enabling repeated partial repayments that desynchronize related state variables and later cause arithmetic underflow/reverts in dependent flows.</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Denial of service: `roll` can be made to revert due to underflow in `newCollateral`, preventing loan rolling/extension.</loss>
+      <date>2023-01</date>
+      <severity>MEDIUM</severity>
+      <entry_function>repay(uint256 loanID, uint256 repaid)</entry_function>
+      <steps>
+        <step index="1">Select a loan where collateral and debt token decimals (or magnitudes) make `loan.collateral * repaid / loan.amount` round down to 0 for small `repaid` values.</step>
+        <step index="2">Call `repay(loanID, repaid)` with a very small `repaid` such that `decollateralized == 0`, decreasing `loan.amount` while leaving `loan.collateral` unchanged.</step>
+        <step index="3">Repeat small repayments to further reduce `loan.amount` without reducing `loan.collateral`.</step>
+        <step index="4">Attempt to call `roll(loanID)`; the computation `collateralFor(loan.amount, req.loanToCollateral) - loan.collateral` underflows (because required collateral decreases with `loan.amount`), causing a revert and blocking rolling.</step>
+      </steps>
+      <code_snippet>uint256 decollateralized = loan.collateral * repaid / loan.amount;
+...
+loan.amount -= repaid;
+loan.collateral -= decollateralized;
+...
+uint256 newCollateral = collateralFor(loan.amount, req.loanToCollateral) - loan.collateral;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Repayment amount must be small enough that `loan.collateral * repaid / loan.amount == 0` due to integer division rounding.</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">`repaid` must be less than `loan.amount` (otherwise the loan is deleted and the desynchronization cannot accumulate).</precondition>
+      <precondition type="timing" level="REQUIRED">Loan must not be expired at the time of each `repay`/`roll` call (`block.timestamp &lt;= loan.expiry`).</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">Loan must be rollable (`loan.rollable == true`) for the revert in `roll` to be reachable after passing preliminary checks.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">`repay` computes returned collateral via proportional multiplication and integer division, which truncates toward zero.</step>
+      <step index="2">If truncation yields `decollateralized == 0`, `loan.amount` is reduced but `loan.collateral` is effectively unchanged, breaking the intended proportional relationship between debt and collateral.</step>
+      <step index="3">After repeated small repayments, the required collateral for the reduced `loan.amount` becomes less than the stored `loan.collateral`.</step>
+      <step index="4">In `roll`, `newCollateral` is computed as `requiredCollateral - loan.collateral`; when stored collateral exceeds required collateral, subtraction underflows and the function reverts, creating a denial-of-service for rolling.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6284</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>Missing Check, Overflow/Underflow</tags>
+      <ingested_at>2026-02-18T17:48:16.015680+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="access_control" subcategory="missing_access_control">
+    <pattern>Public function executes a token transfer based on stored approval without restricting the caller to the token owner or approved spender</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Loss of control over timing of LP token movement; LP tokens can be transferred to an already-approved recipient earlier than intended, disrupting position management strategy.</loss>
+      <date>2023-01</date>
+      <severity>MEDIUM</severity>
+      <entry_function>Pool.transferLPs</entry_function>
+      <steps>
+        <step index="1">A lender (token owner) sets an approval for an LP token transfer to a specific recipient address, expecting the approved party to trigger the transfer when appropriate.</step>
+        <step index="2">An arbitrary external caller observes that the approval exists (or simply calls the function assuming approval is set).</step>
+        <step index="3">The arbitrary caller invokes the public LP transfer function, causing the contract to transfer the owner's LP tokens to the pre-approved recipient immediately, without the owner's intended timing.</step>
+      </steps>
+      <code_snippet>Pool.sol#L238 (Pool.transferLPs is callable by any address; transfer execution is not restricted to owner or newOwner_ as recommended in the finding).</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">A valid prior approval for transferring the LP tokens from the owner to the designated recipient must exist in contract state.</precondition>
+      <precondition type="access" level="REQUIRED">The LP transfer function must be callable by any external address (no caller check tying msg.sender to owner/approved spender).</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">The owner's strategy relies on choosing when the transfer occurs; premature transfer changes intended timing rather than necessarily changing the recipient.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The function that performs the LP token transfer is publicly callable, so any address can trigger it.</step>
+      <step index="2">The transfer operation is gated only by a prior approval, not by a check that the caller is the owner or the approved party.</step>
+      <step index="3">Therefore, once approval is set, an unrelated third party can execute the transfer earlier than the owner intends.</step>
+      <step index="4">The recipient is constrained to the approved address, but the unauthorized caller controls timing, which can negatively impact position management.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6300</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>Access Control</tags>
+      <ingested_at>2026-02-18T17:48:30.143818+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="access_control" subcategory="missing_access_control">
+    <pattern>Missing access control on state-reset or reinitialization path allows a privileged actor to bypass an admin-only parameter by clearing stored configuration and recreating it with default values</pattern>
+    <exploit>
+      <protocol>Spearbit</protocol>
+      <loss>Fee bypass: token-gated drop feeBps can be reset to 0, reducing or eliminating protocol/marketplace fees for a drop</loss>
+      <date>unknown</date>
+      <severity>MEDIUM</severity>
+      <entry_function>updateTokenGatedDrop(address seaDropImpl, address allowedNftToken, TokenGatedDropStage calldata dropStage)</entry_function>
+      <steps>
+        <step index="1">Admin sets a non-zero fee via updateTokenGatedDropFee for a given allowedNftToken token-gated drop stage.</step>
+        <step index="2">Owner calls updateTokenGatedDrop with dropStage.maxTotalMintableByWallet = 0 for the same allowedNftToken, causing the stage struct to be wiped/removed from storage on the drop implementation side.</step>
+        <step index="3">Owner calls updateTokenGatedDrop again for the same allowedNftToken with desired stage parameters (non-removal), which recreates the stage using defaulted/cleared values, resulting in feeBps = 0.</step>
+        <step index="4">Subsequent mints against the token-gated drop execute with the reset feeBps, bypassing the admin-intended fee.</step>
+      </steps>
+      <code_snippet>Admin-only: updateTokenGatedDropFee(..., feeBps)
+Owner-callable: updateTokenGatedDrop(seaDropImpl, allowedNftToken, dropStage)
+Exploit reset:
+1) dropStage.maxTotalMintableByWallet = 0  // remove/wipe stage storage
+2) updateTokenGatedDrop(...) again with same allowedNftToken to recreate stage; feeBps defaults to 0</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Attacker must have owner/partner privileges to call updateTokenGatedDrop on the ERC721 drop contract.</precondition>
+      <precondition type="access" level="REQUIRED">Admin must have previously set a non-zero feeBps via updateTokenGatedDropFee for the target allowedNftToken stage, making the reset meaningful.</precondition>
+      <precondition type="state" level="REQUIRED">Setting dropStage.maxTotalMintableByWallet to 0 must cause the stage struct to be removed/wiped (i.e., not stored) so that a subsequent update recreates it with default values including feeBps = 0.</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">The subsequent updateTokenGatedDrop call for the same allowedNftToken must not restore/preserve the previously admin-set feeBps, instead reading from the wiped/defaulted stage data.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The system splits responsibilities: an admin-only function sets feeBps, while an owner-callable function updates the broader token-gated drop stage configuration.</step>
+      <step index="2">The owner-callable update path includes a removal behavior (maxTotalMintableByWallet == 0) that clears the stored stage data for a given allowedNftToken.</step>
+      <step index="3">After clearing, calling the same update path again can recreate the stage without reapplying the admin-only fee setting, causing feeBps to revert to the default value (0).</step>
+      <step index="4">Because feeBps influences fees charged during minting, resetting it via an owner-accessible state-reset path constitutes an access-control bypass of an admin-only parameter.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6845</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Seadrop-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Access Control, Admin</tags>
+      <ingested_at>2026-02-18T17:48:50.997126+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="access_control" subcategory="missing_access_control">
+    <pattern>Missing access control on user-supplied external call targets and calldata, enabling arbitrary contract calls (including token transferFrom) from privileged protocol context</pattern>
+    <exploit>
+      <protocol>Spearbit</protocol>
+      <loss>Theft of ERC20 tokens from users who granted large allowances to the protocol by invoking token.transferFrom via arbitrary external call</loss>
+      <date>unknown</date>
+      <severity>HIGH</severity>
+      <entry_function>swapAndStartBridgeTokensGeneric() (via LibSwap.swap()) and internal _startBridge()</entry_function>
+      <steps>
+        <step index="1">Attacker identifies users who have approved (given allowance to) the protocol/diamond to spend their ERC20 tokens.</step>
+        <step index="2">Attacker crafts input where callTo points to the ERC20 token contract and callData encodes transferFrom(victim, attacker, amount).</step>
+        <step index="3">Attacker calls swapAndStartBridgeTokensGeneric() (or triggers _startBridge()) which performs a low-level call to the attacker-chosen target with attacker-chosen calldata.</step>
+        <step index="4">The ERC20 token contract executes transferFrom using the victim's allowance to the protocol address, moving tokens to the attacker.</step>
+      </steps>
+      <code_snippet>contract GenericBridgeFacet is ILiFi, ReentrancyGuard {
+    function swapAndStartBridgeTokensGeneric(
+        ...
+        LibSwap.swap(_lifiData.transactionId, _swapData[i]);
+        ...
+    )
+    
+    function _startBridge(BridgeData memory _bridgeData) internal {
+        ...
+        (bool success, bytes memory res) = _bridgeData.callTo.call{ value: value }(_bridgeData.callData);
+        ...
+    }
+}
+
+library LibSwap {
+    function swap(bytes32 transactionId, SwapData calldata _swapData) internal {
+        ...
+        (bool success, bytes memory res) = _swapData.callTo.call{ value: nativeValue }(_swapData.callData);
+        ...
+    }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">External call destination (callTo) and calldata (callData) are user-controlled and not restricted by a whitelist of allowed addresses/function selectors</precondition>
+      <precondition type="access" level="REQUIRED">Victim has granted a sufficient ERC20 allowance to the protocol/diamond (spender) for the targeted token</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Protocol/diamond context is the caller of the low-level call, so token.transferFrom treats it as msg.sender (the spender) when checking allowance</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">swapAndStartBridgeTokensGeneric() routes through LibSwap.swap(), which performs a low-level call to _swapData.callTo with user-provided _swapData.callData.</step>
+      <step index="2">_startBridge() similarly performs a low-level call to _bridgeData.callTo with user-provided _bridgeData.callData.</step>
+      <step index="3">Because there is no access control/whitelisting on these external call targets or function signatures, an attacker can choose an ERC20 token contract as the target and encode transferFrom as calldata.</step>
+      <step index="4">If a victim previously approved the protocol/diamond as spender for that token, the arbitrary call executes transferFrom in the protocol context and transfers the victim's tokens to the attacker.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7040</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/LIFI-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Access Control, External Call, Reentrancy</tags>
+      <ingested_at>2026-02-18T17:49:07.658955+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="access_control" subcategory="missing_access_control">
+    <pattern>Missing one-time access control on privileged configuration setter allows repeated reconfiguration after initial setup</pattern>
+    <exploit>
+      <protocol>Spearbit</protocol>
+      <loss>Attacker can redirect router withdrawal/recipient address to self and drain funds held/withdrawable by the router</loss>
+      <date/>
+      <severity>MEDIUM</severity>
+      <entry_function>setRouterRecipient(address router, address recipient)</entry_function>
+      <steps>
+        <step index="1">During normal setup, the router recipient is set to an intended safe address (non-zero).</step>
+        <step index="2">An attacker compromises the router owner/signer key that is authorized by the onlyRouterOwner(router) modifier.</step>
+        <step index="3">The attacker calls setRouterRecipient(router, attackerEOA) with a recipient different from the current recipient.</step>
+        <step index="4">Because the function only rejects setting the exact same recipient, the update succeeds and the recipient becomes attacker-controlled.</step>
+        <step index="5">The attacker withdraws or routes future funds to the attacker-controlled recipient, draining available liquidity.</step>
+      </steps>
+      <code_snippet>function setRouterRecipient(address router, address recipient) external onlyRouterOwner(router) {
+   // Check recipient is changing
+   address _prevRecipient = s.routerPermissionInfo.routerRecipients[router];
+   if (_prevRecipient == recipient) revert RoutersFacet__setRouterRecipient_notNewRecipient();
+
+   // Set new recipient
+   s.routerPermissionInfo.routerRecipients[router] = recipient;
+}
+
+modifier onlyRouterOwner(address _router) {
+    address owner = s.routerPermissionInfo.routerOwners[_router];
+    if (!((owner == address(0) &amp;&amp; msg.sender == _router) || owner == msg.sender))
+        revert RoutersFacet__onlyRouterOwner_notRouterOwner();
+    _;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Caller must pass onlyRouterOwner(router), i.e., be the router owner address or (if owner unset) the router itself</precondition>
+      <precondition type="state" level="REQUIRED">Recipient must already be set (non-zero) and attacker supplies a different recipient than the current one; the function only reverts on equality</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">There must be funds/liquidity that can be withdrawn/sent to the configured recipient for redirection to produce loss</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The function is documented as 'should only be able to set this once' but the implementation lacks a one-time guard.</step>
+      <step index="2">The only functional check is `_prevRecipient == recipient` which prevents no-op updates but still allows changing to any other address.</step>
+      <step index="3">With a compromised router owner key, the attacker satisfies the access modifier and can call the setter to point the recipient to themselves.</step>
+      <step index="4">Once recipient is attacker-controlled, any withdrawals or routed funds that depend on this recipient can be redirected, enabling draining of available liquidity.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7148</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/ConnextNxtp-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Access Control</tags>
+      <ingested_at>2026-02-18T17:49:22.938613+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="access_control" subcategory="missing_access_control">
+    <pattern>Overly strict access control on a public value-settling function causes funds to become unavailable if the sole authorized caller is unable or unwilling to execute it, leading to permanent fee/asset lockup</pattern>
+    <exploit>
+      <protocol>Clober (Spearbit audit)</protocol>
+      <loss>DAO and host fee balances can become permanently locked (unclaimable) if the only authorized caller (host) loses access or is misconfigured</loss>
+      <date>unknown</date>
+      <severity>MEDIUM</severity>
+      <entry_function>collectFees()</entry_function>
+      <steps>
+        <step index="1">Fees accrue in the contract, increasing internal fee balances (e.g., _baseFeeBalance and _quoteFeeBalance) above the 1-unit sentinel.</step>
+        <step index="2">A non-host user attempts to call collectFees() to distribute accumulated fees to the fixed recipients, but the call reverts due to require(msg.sender == _host()).</step>
+        <step index="3">The host account becomes unavailable (lost key), incorrectly transferred, or refuses to call collectFees(), preventing any successful execution.</step>
+        <step index="4">As a result, both DAO and host fee portions remain stuck in the contract indefinitely because no alternative authorized pathway exists to trigger distribution.</step>
+      </steps>
+      <code_snippet>function collectFees() external nonReentrant {
+    require(msg.sender == _host(), Errors.ACCESS); // @audit only host authorized
+    if (_baseFeeBalance &gt; 1) {
+        _collectFees(_baseToken, _baseFeeBalance - 1);
+        _baseFeeBalance = 1;
+    }
+    if (_quoteFeeBalance &gt; 1) {
+        _collectFees(_quoteToken, _quoteFeeBalance - 1);
+        _quoteFeeBalance = 1;
+    }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Caller must equal the market host address (_host()) to invoke collectFees(); all other callers revert</precondition>
+      <precondition type="state" level="REQUIRED">Fee balances must be greater than the 1-unit sentinel (e.g., _baseFeeBalance &gt; 1 and/or _quoteFeeBalance &gt; 1) for any distribution to occur</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">If the host loses keys, is misconfigured, or never calls collectFees(), distribution cannot be triggered at any later time by anyone else</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The function that releases accrued fees is the sole mechanism to move fee balances out to recipients, so availability of this function directly affects fund accessibility.</step>
+      <step index="2">An inline require restricts collectFees() to only the host, creating a single point of failure for fee distribution.</step>
+      <step index="3">Because the recipients are fixed addresses (host and treasury/DAO), restricting who can trigger the transfer is unnecessary for security and instead introduces liveness risk.</step>
+      <step index="4">If the authorized host cannot call the function (lost access or incorrect transfer), accumulated fees cannot be released, causing indefinite lockup of both host and DAO portions.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7264</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Clober-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Access Control</tags>
+      <ingested_at>2026-02-18T17:49:35.849075+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="access_control" subcategory="missing_access_control">
+    <pattern>Missing authorization check allows any caller to initiate a sensitive state change on behalf of a resource owner by supplying the owner address as a parameter, relying on parameter equality (e.g., receiver == owner) instead of authenticating msg.sender as owner/operator/approved</pattern>
+    <exploit>
+      <protocol>Spearbit</protocol>
+      <loss>Unwanted debt can be forced onto a collateral holder; results in fees/interest paid by holder or collateral liquidation if unnoticed/unrepaid</loss>
+      <date>unknown</date>
+      <severity>HIGH</severity>
+      <entry_function>commitToLien (via _validateCommitment)</entry_function>
+      <steps>
+        <step index="1">Attacker selects a victim collateralId and queries/knows the current collateral holder address</step>
+        <step index="2">Attacker calls commitToLien using the victim collateralId and sets receiver equal to the collateral holder address (or another address that passes the receiver-based check)</step>
+        <step index="3">The validation passes because it checks receiver against holder rather than authenticating msg.sender as holder/operator/approved</step>
+        <step index="4">A lien/loan is created against the victim collateral, imposing repayment obligations and potential liquidation risk</step>
+      </steps>
+      <code_snippet>In _validateCommitment(), authorization is inferred from a receiver==holder style check rather than requiring msg.sender to be holder/operator/approved; this lets any external caller commit a lien against a victim collateralId by setting receiver to the holder.</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Attacker must be able to call the public/external lien commitment entry point (e.g., commitToLien) without being restricted to holder/operator/approved</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">A victim collateralId must exist and have a holder address such that receiver can be set to that holder to satisfy the receiver-based validation</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">The protocol allows a lien/loan commitment to be created without an explicit opt-in signature/consent from the collateral holder, so the forced lien results in fees/interest/liquidation exposure borne by the holder</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The function intends to ensure only an authorized party can request a lien against a specific collateralId.</step>
+      <step index="2">The implemented validation relies on comparing an input parameter (receiver) to the collateral holder (receiver == holder) to approve the action.</step>
+      <step index="3">Parameter equality does not authenticate the caller; any msg.sender can set receiver to the holder address and pass the check.</step>
+      <step index="4">Therefore an attacker can force unwanted loans/liens onto collateral holders, causing direct costs (fees/interest) and potentially liquidation if the holder does not promptly repay.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7301</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Astaria-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Access Control</tags>
+      <ingested_at>2026-02-18T17:49:49.236410+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="access_control" subcategory="missing_access_control">
+    <pattern>Unprotected, repeatable privileged withdrawal function allows anyone to drain funds after a time-based condition, due to missing access control and missing one-time withdrawal state.</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Excess ERC20 tokens withdrawn beyond intended protocol fee, potentially draining all quest-held funds (fees + rewards/unclaimed balances).</loss>
+      <date/>
+      <severity>HIGH</severity>
+      <entry_function>withdrawFee()</entry_function>
+      <steps>
+        <step index="1">Wait until the quest has ended (block.timestamp &gt;= endTime) so the time-gate modifier no longer reverts.</step>
+        <step index="2">Call withdrawFee() from any address because the modifier does not enforce admin/role checks.</step>
+        <step index="3">Repeat calling withdrawFee() multiple times since there is no 'feesWithdrawn' state, transferring protocolFee() each time until the contract balance is depleted.</step>
+      </steps>
+      <code_snippet>function withdrawFee() public onlyAdminWithdrawAfterEnd {
+    IERC20(rewardToken).safeTransfer(protocolFeeRecipient, protocolFee());
+}
+
+modifier onlyAdminWithdrawAfterEnd() {
+    if (block.timestamp &lt; endTime) revert NoWithdrawDuringClaim();
+    _;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">block.timestamp must be &gt;= endTime (quest ended) for withdrawFee to be callable due to onlyAdminWithdrawAfterEnd.</precondition>
+      <precondition type="access" level="REQUIRED">No caller authorization is required; any EOA/contract can call withdrawFee once the quest has ended.</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Contract must retain a positive ERC20 balance after the quest ends (e.g., unclaimed rewards, leftover funds, or fee funding) to be drained by repeated withdrawals.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The withdrawal entry point transfers protocolFee() each call and does not update any state to mark fees as withdrawn.</step>
+      <step index="2">The guarding modifier only checks endTime and does not verify an admin/owner/recipient role, so the function is publicly callable after endTime.</step>
+      <step index="3">Because the transfer amount is constant per call, an attacker can loop calls until the contract's token balance is exhausted, extracting more than the intended single protocol fee amount.</step>
+      <step index="4">Drained funds can include amounts earmarked for users or refundable leftovers, creating a direct loss of funds held by the contract once the time condition is satisfied.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>8851</solodit_id>
+      <source_link>https://code4rena.com/reports/2023-01-rabbithole</source_link>
+      <quality_score>5</quality_score>
+      <tags>Access Control</tags>
+      <ingested_at>2026-02-18T17:50:04.133381+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

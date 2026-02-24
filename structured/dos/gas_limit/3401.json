@@ -1,0 +1,59 @@
+{
+  "entry_id": "dos/gas_limit#3401",
+  "category": "dos",
+  "subcategory": "gas_limit",
+  "vulnerability_pattern": "Unbounded dependency on external module availability causes whole-system deposit/withdraw denial when a single module reverts or is paused (sequential routing to first/last module).",
+  "exploit_instance": {
+    "protocol": "Sherlock (Mycelium Vault)",
+    "loss": "Denial of service: users cannot deposit or withdraw; admin cannot remove/rebalance the broken module, leading to stuck operations.",
+    "date": "2022-10",
+    "severity": "MEDIUM",
+    "entry_function": "Vault.deposit() / Vault.withdraw()",
+    "steps": [
+      "A single integrated strategy/module becomes unavailable (e.g., external dependency enters a paused state and core calls revert).",
+      "A user calls `deposit()`; the Vault routes the deposit to the first module, which reverts, causing the entire deposit transaction to revert.",
+      "A user calls `withdraw()`; the Vault attempts to withdraw from the last module first, which reverts, causing the entire withdrawal transaction to revert.",
+      "The owner attempts to remove or rebalance away from the broken module, but those operations also require withdrawing from it, so they revert as well."
+    ],
+    "code_snippet": "https://github.com/sherlock-audit/2022-10-mycelium/blob/main/mylink-contracts/src/Vault.sol#L456-L473\nhttps://github.com/sherlock-audit/2022-10-mycelium/blob/main/mylink-contracts/src/Vault.sol#L492-L519"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "At least one integrated module's external dependency is paused/unavailable such that deposit/withdraw calls revert (e.g., guarded by a `whenNotPaused` modifier).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Vault routing logic always targets a specific module order (deposit to first; withdraw from last first) without a skip/fallback mechanism for failing modules.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "No privileged emergency action exists (or is callable) to mark a module inactive at the Vault level without first withdrawing funds from it.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The system composes multiple plugins/modules and delegates core asset movements to them.",
+    "External dependencies used by a module can enter states that cause reverts (e.g., a global pause), making that module unable to process deposits/withdrawals.",
+    "Because the Vault deterministically routes `deposit()` to the first module and `withdraw()` starting from the last module, a single failing module can cause the entire user operation to revert.",
+    "Administrative recovery actions (remove/rebalance) also depend on withdrawing from the failing module, so they revert too, extending the denial of service to both users and admins."
+  ],
+  "metadata": {
+    "solodit_id": "3401",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "DOS",
+      "Denial-Of-Service",
+      "External Contract"
+    ],
+    "ingested_at": "2026-02-18T19:05:57.072162+00:00",
+    "title": "M-1: When one of the plugins is broken or paused, `deposit()` or `withdraw()` of the whole Vault contract can malfunction",
+    "impact": "MEDIUM"
+  }
+}

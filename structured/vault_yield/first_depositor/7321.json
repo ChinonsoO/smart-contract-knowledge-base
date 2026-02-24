@@ -1,0 +1,59 @@
+{
+  "entry_id": "vault_yield/first_depositor#7321",
+  "category": "vault_yield",
+  "subcategory": "first_depositor",
+  "vulnerability_pattern": "First Depositor Share Price Manipulation",
+  "exploit_instance": {
+    "protocol": "Astaria",
+    "loss": "Rounding-induced loss of deposit assets for subsequent depositors",
+    "date": "",
+    "severity": "Medium",
+    "entry_function": "deposit",
+    "steps": [
+      "Attacker monitors vault contract to detect totalSupply == 0 (uninitialized state)",
+      "Attacker calls deposit() with 1 wei of assets to establish an extreme share-to-asset ratio (1:1e18)",
+      "Attacker may directly transfer additional assets to the vault to further inflate the share price",
+      "Victim deposits assets where the amount is less than the manipulated price per share",
+      "Vault calculates shares using assets * totalSupply / totalAssets, which rounds down to zero, resulting in loss of victim's deposit"
+    ],
+    "code_snippet": "function mint(\n    uint256 shares,\n    address receiver\n) public virtual returns (uint256 assets) {\n    // assets is 10e18, or 10 WETH, whenever totalSupply() == 0\n    assets = previewMint(shares); // No need to check for rounding error, previewMint rounds up.\n    // Need to transfer before minting or ERC777s could reenter.\n    // minter transfers 10 WETH to the vault\n    ERC20(asset()).safeTransferFrom(msg.sender, address(this), assets);\n    // shares received are based on user input\n    _mint(receiver, shares);\n    emit Deposit(msg.sender, receiver, assets, shares);\n    afterDeposit(assets, shares);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Vault totalSupply must be zero (uninitialized state)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must execute deposit or mint before any legitimate user",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must possess minimum asset amount to establish initial position (e.g., 1 wei or 10 WETH depending on function)",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "ERC4626 vaults calculate share price dynamically based on the ratio of totalAssets to totalSupply",
+    "When totalSupply is zero, the first deposit/mint establishes the baseline conversion ratio without reference to existing liquidity",
+    "An attacker can exploit this by depositing minimal assets (1 wei) to receive disproportionate shares, creating an extreme ratio",
+    "Subsequent depositors calling deposit() with amounts smaller than the manipulated price-per-share will have their share calculation round down to zero",
+    "This results in the vault retaining the victim's deposited assets while minting zero shares, constituting a direct loss of funds"
+  ],
+  "metadata": {
+    "solodit_id": "7321",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Astaria-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "First Depositor Issue"
+    ],
+    "ingested_at": "2026-02-19T05:05:52.631612+00:00",
+    "title": "First vault deposit can cause excessive rounding",
+    "impact": "MEDIUM"
+  }
+}

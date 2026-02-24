@@ -1,0 +1,61 @@
+{
+  "entry_id": "token_integration/weird_erc20_general#5595",
+  "category": "token_integration",
+  "subcategory": "weird_erc20_general",
+  "vulnerability_pattern": "Strict ERC20 Return Value Expectation on Non-Compliant Tokens",
+  "exploit_instance": {
+    "protocol": "Holograph",
+    "loss": "Payout functionality permanently blocked, tokens stuck in contract",
+    "date": "2022-10",
+    "severity": "MEDIUM",
+    "entry_function": "_payoutToken() and _payoutTokens()",
+    "steps": [
+      "Identify that the contract holds non-standard ERC20 tokens (e.g., USDT, BNB) that return void instead of boolean on transfers",
+      "Trigger the payout function to distribute tokens to designated recipients",
+      "Contract executes transfer() inside a require statement expecting a boolean return value to evaluate success",
+      "EVM reverts transaction when attempting to decode empty returndata as boolean, despite underlying token transfer succeeding",
+      "Payout mechanism becomes permanently unusable for these tokens, locking them in the contract"
+    ],
+    "code_snippet": "require(erc20Token.transfer(recipient, amount), \"Transfer failed\");"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Target token contract implements transfer() without returning a boolean (void return)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Contract imports and uses standard IERC20 interface expecting bool return type from transfer",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Transfer call is executed within a require statement or conditional check that evaluates the return value",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "ERC20 standard specification defines transfer functions to return a boolean indicating success status",
+    "Early token implementations including USDT, BNB, and OMG predate this standard and return void/nothing on transfers",
+    "Solidity's ABI decoder performs strict type checking and reverts when attempting to decode empty returndata into a boolean type",
+    "Wrapping transfer calls in require() statements forces the decoder to expect boolean return data, causing revert for non-compliant tokens even when the actual token state update succeeds",
+    "SafeERC20 library mitigates this by checking returndata length before attempting to decode, providing compatibility with both standard and non-standard token implementations"
+  ],
+  "metadata": {
+    "solodit_id": "5595",
+    "source_link": "https://code4rena.com/reports/2022-10-holograph",
+    "quality_score": 4,
+    "tags": [
+      "SafeTransfer",
+      "Weird ERC20",
+      "transferFrom vs safeTransferFrom"
+    ],
+    "ingested_at": "2026-02-19T04:52:26.762255+00:00",
+    "title": "[M-02] `_payoutToken[s]()` is not compatible with tokens with missing return value",
+    "impact": "MEDIUM"
+  }
+}

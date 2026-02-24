@@ -1,0 +1,93 @@
+{
+  "assignment": {
+    "category": "dos",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "dos.gas_limit"
+    ],
+    "subcategory": "gas_limit"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2022-11-isomorph-judging/issues/70 \n\n## Found by \nclems4ever, 0x52\n\n## Summary\n\nThe oracles used have a built in safeguard to revert the transaction if the queried asset is outside of a defined price range. The issue with this is that every vault interaction requires the underlying collateral to be valued. If one of the assets in the pair goes outside it's immutable range then the entire vault will be frozen and all collateral will be permanently stuck.\n\n## Vulnerability Detail\n\n    function getOraclePrice(IAggregatorV3 _priceFeed, int192 _maxPrice, int192 _minPrice) public view returns (uint256 ) {\n        (\n            /*uint80 roundID*/,\n            int signedPrice,\n            /*uint startedAt*/,\n            uint timeStamp,\n            /*uint80 answeredInRound*/\n        ) = _priceFeed.latestRoundData();\n        //check for Chainlink oracle deviancies, force a revert if any are present. Helps prevent a LUNA like issue\n        require(signedPrice > 0, \"Negative Oracle Price\");\n        require(timeStamp >= block.timestamp - HEARTBEAT_TIME , \"Stale pricefeed\");\n\n        //@audit revert if price is outside of immutable bounds\n        require(signedPrice < _maxPrice, \"Upper price bound breached\");\n        require(signedPrice > _minPrice, \"Lower price bound breached\");\n        uint256 price = uint256(signedPrice);\n        return price;\n    }\n\nThe lines above are called each time and asset is priced. If the oracle returns outside of the predefined range then the transaction will revert.\n\n        uint256 outstandingisoUSD = isoUSDdebt - _USDToVault;\n        //@audit contract prices withdraw collateral\n        uint256 colInUSD = _calculateProposedReturnedCapital(_collateralAddress, _loanNFTs, _partialPercentage);\n        if(outstandingisoUSD >= TENTH_OF_CENT){ //ignore debts less than $0.001\n            uint256 collateralLeft = totalCollateralValue(_collateralAddress, msg.sender) - colInUSD;\n            uint256 borrowMargin = (outstandingisoUSD * minOpeningMargin) / LOAN_SCALE;\n            require(collateralLeft > borrowMargin , \"Remaining debt fails to meet minimum margin!\");\n        }\n\nWhen closing a loan the vault attempts to price the users collateral. Since this is the only way for a user to remove collateral is to call closeLoan, if the price of either asset in the LP goes outside of its bounds then all user deposits will be lost. \n\n## Impact\n\nEntire vault will be frozen and all collateral will be permanently stuck\n\n## Code Snippet\n\nhttps://github.com/sherlock-audit/2022-11-isomorph/blob/main/contracts/Isomorph/contracts/Vault_Velo.sol#L527-L587\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nIf a user is closing their entire loan then there is no need to check the value of the withdraw collateral because there is no longer any debt to collateralize. Move the check inside the inequality to allow the closeLoan to always function:\n\n        uint256 outstandingisoUSD = isoUSDdebt - _USDToVault;\n    -   uint256 colInUSD = _calculateProposedReturnedCapital(_collateralAddress, _loanNFTs, _partialPercentage);\n    +   uint256 colInUSD;\n        if(outstandingisoUSD >= TENTH_OF_CENT){ //ignore debts less than $0.001\n    +       uint256 colInUSD = _calculateProposedReturnedCapital(_collateralAddress, _loanNFTs, _partialPercentage);\n            uint256 collateralLeft = totalCollateralValue(_collateralAddress, msg.sender) - colInUSD;\n            uint256 borrowMargin = (outstandingisoUSD * minOpeningMargin) / LOAN_SCALE;\n            require(collateralLeft > borrowMargin , \"Remaining debt fails to meet minimum margin!\");\n        }\n\n## Discussion\n\n**kree-dotcom**\n\nSponsor confirmed, will fix. \n\nAlso by fixing issue #145 and refreshing the minPrice and maxPrice on each call we will reduce the likelihood of a price getting stuck outside of the aggregator price range.\n\n\n\n\n**kree-dotcom**\n\nProposed solution no longer works as the solution to issue #161 changed line 553 in `Vault_Velo.sol` to `if((outstandingisoUSD > 0) && (colInUSD > 0)){ ` meaning that the calculation of colInUSD must occur before entering the if clause. \n\nHowever with issue #145 fixed this problem is less terminal as now we update the minPrice and maxPrice with each call. \nWe then have two situations in which the minPrice or maxPrice protection is triggered:\n\n1.  Slow approach, i.e. like ETH reaching $1,000,000 over the span of a year. It is likely that Chainlink would update the aggregator maxPrice before it was reached and so this situation does not pose a problem.\n2.  Flash crash, a collateral is hacked or manipulated so that it drops below the minPrice faster than Chainlink can react and so the collateral is now stuck for our system. While this situation is not solved the assets backing the loan are now likely worthless anyway. This does not address the situation when the price rises suddenly. In that case the collateral will become inaccessible for a short while, it is assumed that if the price persists Chainlink would then alter the maxPrice and so collateral would become accessible again.\n\nTherefore this has become a \"won't fix\" issue",
+    "contest_id": "22",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/22",
+    "contest_prize_txt": "50000 USDC",
+    "finders_count": 2,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 2,
+    "github_link": "https://github.com/sherlock-audit/2022-11-isomorph-judging/issues/70",
+    "id": "5705",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "clems4ever"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0x52"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "DOS"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "81",
+    "protocol_name": "Isomorph",
+    "protocols_protocol": {
+      "name": "Isomorph",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Synthetics"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Privacy"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "m-13-all-collateral-in-velodrome-vault-will-be-permantly-locked-if-either-asset-in-liquidity-pair-stays-outside-of-minmax-price-sherlock-isomorph-isomorph-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Isomorph",
+    "summary": "\nThis bug report is about an issue found in the Isomorph project, which is a DeFi protocol. The issue is that the oracles used have a built in safeguard to revert the transaction if the queried asset is outside of a defined price range. However, if one of the assets in the pair goes outside it's immutable range then the entire vault will be frozen and all collateral will be permanently stuck. This is because when closing a loan, the vault attempts to price the users collateral and since this is the only way for a user to remove collateral is to call closeLoan, if the price of either asset in the LP goes outside of its bounds then all user deposits will be lost. \n\nThe code snippet provided in the report is from the Vault_Velo.sol file, which is related to the issue. The tool used to find the issue was manual review. The recommendation provided is to move the check inside the inequality to allow the closeLoan to always function. It was also discussed that with issue #145 fixed, the problem is less terminal as now the minPrice and maxPrice are updated with each call. Therefore, this issue has been marked as a \"won't fix\".",
+    "title": "M-13: All collateral in Velodrome vault will be permantly locked if either asset in liquidity pair stays outside of min/max price"
+  }
+}

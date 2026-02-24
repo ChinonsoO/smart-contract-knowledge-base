@@ -1,0 +1,60 @@
+{
+  "entry_id": "business_logic/incorrect_state_transition#6950",
+  "category": "business_logic",
+  "subcategory": "incorrect_state_transition",
+  "vulnerability_pattern": "Incorrect state transition in share pricing where deposits use a pre-loss exchange rate while redemptions use a post-loss (loss-adjusted) exchange rate, causing new depositors to inherit pending/unrealized losses; can be exacerbated by front-running around the state change that marks losses as unrealized before they are realized in total assets.",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Depositors mint fewer shares than they should relative to the loss-adjusted state, and their position is diluted/loses value once unrealized losses are realized; can be intensified if a deposit is front-run by a loss-marking action.",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "Pool.deposit(uint256 assets_, address receiver_)",
+    "steps": [
+      "A loan becomes impaired or a default process is initiated, increasing unrealized losses without immediately reducing total assets used for deposit pricing.",
+      "A user submits a deposit that mints shares at the higher, unadjusted exchange rate based on totalAssets()/totalSupply.",
+      "Redemptions (and future deposits after realization) effectively price shares using a loss-adjusted view, so the new depositor has implicitly absorbed pending losses and will see reduced value.",
+      "An attacker or incidental transaction can front-run the deposit with an impairment/default-trigger action to ensure the deposit occurs during the unfavorable pricing window."
+    ],
+    "code_snippet": "Deposit pricing uses totalAssets()/totalSupply, while redemption pricing uses (totalAssets() - unrealizedLosses())/totalSupply; unrealizedLosses increases on impairment/default trigger and only later reduces totalAssets when the loss is realized."
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "There exists a window where unrealized losses are increased (loss-marking) but totalAssets is not yet reduced (loss not realized), creating two effective exchange rates for deposit vs redemption.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "A deposit must be mined after the loss-marking event (impairment/default trigger) and before the loss realization event that reduces totalAssets.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "The unrealized loss amount is material enough that the difference between deposit and redemption pricing causes meaningful value transfer/dilution for the depositor.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Deposit share minting is based on an exchange rate derived from totalAssets/totalSupply that does not account for unrealized losses.",
+    "Redemption valuation uses an exchange rate that subtracts unrealized losses, implying the system already acknowledges losses for exits but not for entries.",
+    "Unrealized losses can be increased by specific state transitions (impairment/default trigger) and only later realized into totalAssets, creating a temporal mismatch.",
+    "During this mismatch window, a depositor receives shares priced as if losses do not exist, but those shares will be worth less once losses are realized, effectively transferring loss burden to the depositor.",
+    "Because the loss-marking action can occur just before a deposit (including via front-running), the issue is not purely accidental and has adversarial timing risk."
+  ],
+  "metadata": {
+    "solodit_id": "6950",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/MapleV2.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic",
+      "Front-Running",
+      "Vault"
+    ],
+    "ingested_at": "2026-02-18T18:32:58.298786+00:00",
+    "title": "Users depositing to a pool with unrealized losses will take on the losses",
+    "impact": "MEDIUM"
+  }
+}

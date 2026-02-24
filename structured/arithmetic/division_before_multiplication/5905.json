@@ -1,0 +1,57 @@
+{
+  "entry_id": "arithmetic/division_before_multiplication#5905",
+  "category": "arithmetic",
+  "subcategory": "division_before_multiplication",
+  "vulnerability_pattern": "Division-before-multiplication reward-per-share accounting that includes newly deposited principal in the numerator, allowing rounding/ordering effects to misclassify deposits as distributable rewards and over-credit existing shares",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "New stakers' ETH deposits can be redistributed to earlier LP holders (e.g., an old staker with 4 ETH worth of shares can steal the full amount of a later depositor's ETH).",
+    "date": "2022-11",
+    "severity": "HIGH",
+    "entry_function": "depositETHForStaking",
+    "steps": [
+      "Attacker deposits a small amount early to obtain LP shares for a given staking key, then waits until the validator is registered and derivatives/LP shares are minted.",
+      "A new user deposits ETH for staking (potentially for a different key) into the same vault contract, increasing the vault's ETH balance.",
+      "During the deposit flow, the contract updates accumulated reward-per-share using the current contract balance (which already includes the fresh deposit), so the deposit is treated as unprocessed 'rewards'.",
+      "Attacker calls the rewards claim function and receives ETH equal to the mis-accounted amount, effectively withdrawing the new user's deposit."
+    ],
+    "code_snippet": "uint256 received = totalRewardsReceived();\nuint256 unprocessed = received - totalETHSeen;\n...\naccumulatedETHPerLPShare += (unprocessed * PRECISION) / _numOfShares;\n...\nuint256 due = ((accumulatedETHPerLPShare * balance) / PRECISION) - claimed[_user][_token];"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Reward-per-share update reads an aggregate 'received' value derived from the vault's ETH balance, and that balance includes newly deposited principal at the time of updating.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "The accounting update is executed before the depositor's LP balance/shares are reflected (or before excluding the deposit amount), so the new deposit affects 'unprocessed' while shares remain based on the old supply.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker can call the public reward-claiming function for their LP position and choose a recipient address to receive the payout.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The system uses a cumulative reward-per-share accumulator updated by adding (unprocessed * PRECISION) / shares, then pays users due = (accumulator * userBalance) / PRECISION - claimed.",
+    "The 'unprocessed' amount is computed from a received-total that is based on contract ETH balance, not strictly on external reward inflows.",
+    "When a new deposit arrives, contract balance increases immediately, so the next accumulator update treats that increase as unprocessed rewards and divides it across the existing share supply.",
+    "Because the attacker already holds shares, they can immediately claim the newly credited 'rewards', which are actually the new depositor's principal, resulting in theft of deposits."
+  ],
+  "metadata": {
+    "solodit_id": "5905",
+    "source_link": "https://code4rena.com/reports/2022-11-stakehouse",
+    "quality_score": 4,
+    "tags": [
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T17:57:07.267261+00:00",
+    "title": "[H-18] Old stakers can steal deposits of new stakers in StakingFundsVault",
+    "impact": "HIGH"
+  }
+}

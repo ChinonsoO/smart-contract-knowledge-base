@@ -1,0 +1,58 @@
+{
+  "entry_id": "arithmetic/rounding_error#3563",
+  "category": "arithmetic",
+  "subcategory": "rounding_error",
+  "vulnerability_pattern": "ERC4626 view-method rounding direction mismatch leading to underestimation of required shares in withdraw previews due to rounding-down arithmetic and acceptance conditions that allow exact matches from rounded-down conversions",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "No direct on-chain loss demonstrated; primary impact is integration risk where downstream protocols relying on ERC4626 previewWithdraw semantics may accept insufficient shares or mis-handle accounting due to rounding/preview mismatch",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "previewWithdraw(uint256 assets)",
+    "steps": [
+      "An integrator or user queries previewWithdraw(assets) to compute shares required for a target asset withdrawal under ERC4626 expectations (should round up).",
+      "The implementation iteratively solves for shares using previewRedeem(shares) which rounds down, and computes an error term `answer = previewRedeem(guess) - assets` using truncated arithmetic.",
+      "The stopping condition permits `answer >= 0` (including exact matches produced by rounded-down previewRedeem) and returns `guess + maxError`, resulting in a value that can be lower than the ERC4626-required rounded-up shares in edge cases.",
+      "A downstream integration that trusts previewWithdraw for safety margins or transaction preparation may proceed with insufficient shares assumptions, causing unexpected reverts, mispricing, or inconsistent accounting behavior."
+    ],
+    "code_snippet": "int256 answer = previewRedeem(guess.safeCastToUint()).safeCastToInt() - assets.safeCastToInt();\n\nif (answer >= 0 && answer <= assets.mulWadDown(0.001e18).safeCastToInt() || (prevAnswer == answer)) {\n    break;\n}\n\nint256 nextGuess = guess - (answer * (guess - prevGuess) / (answer - prevAnswer));\n...\nreturn guess.safeCastToUint() + maxError;"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Vault has non-zero totalSupply and totalAssets such that share/asset conversion is subject to rounding (i.e., not in the trivial supply==0 path).",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "There exist conversion ratios where previewRedeem rounds down and the solver stopping condition accepts `answer == 0`, producing a share estimate that is not the ERC4626 round-up value for the same assets.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Any external caller (including integrators) can call previewWithdraw as a view function; no special permissions required.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "ERC4626 security considerations specify opposing rounding directions: previewWithdraw (shares needed for a given assets amount) should round up to favor the vault and avoid undercharging shares.",
+    "The implementation derives shares via an iterative guess that evaluates `answer` using previewRedeem, which itself rounds down, embedding a downward bias into the comparison against the target assets.",
+    "The convergence check uses `answer >= 0`, so an exact match created by the rounded-down previewRedeem can prematurely satisfy the stop condition even when a strict round-up share amount would be higher.",
+    "Because preview methods are used by integrators to plan withdrawals and enforce invariants, returning a non-round-up value can lead to misaligned expectations and downstream integration bugs (reverts, mis-accounting, or unsafe assumptions)."
+  ],
+  "metadata": {
+    "solodit_id": "3563",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 4,
+    "tags": [
+      "ERC4626",
+      "Rounding"
+    ],
+    "ingested_at": "2026-02-18T18:11:25.117260+00:00",
+    "title": "M-5: Math rounding in AutoRoller.sol is not ERC4626-complicant: previewWithdraw should round up.",
+    "impact": "MEDIUM"
+  }
+}

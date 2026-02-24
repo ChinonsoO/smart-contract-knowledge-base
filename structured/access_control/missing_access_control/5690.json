@@ -1,0 +1,58 @@
+{
+  "entry_id": "access_control/missing_access_control#5690",
+  "category": "access_control",
+  "subcategory": "missing_access_control",
+  "vulnerability_pattern": "Missing access control on cross-instance asset withdrawal: a caller can burn/withdraw a receipt/token from a different vault/adapter instance because the receipt is not bound to the originating instance, enabling reward/redemption to be redirected",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Reward theft: attacker redirects/appropriates staking rewards that should accrue to another user's depositor instance by withdrawing with an NFT via a different depositor contract, leaving victim's staking position without accruing rewards",
+    "date": "2022-11",
+    "severity": "HIGH",
+    "entry_function": "Depositor.withdrawFromGauge(uint256 _NFTId, address[] _tokens)",
+    "steps": [
+      "Victim and attacker each deploy their own depositor instance that references the same deposit receipt NFT contract and stake tokens into the gauge via their respective depositor",
+      "Attacker mints/obtains a valid deposit receipt NFT id for their own deposit (same deposit receipt contract as victim uses)",
+      "Attacker calls victim's depositor `withdrawFromGauge(_NFTId, _tokens)` using the attacker-owned NFT id",
+      "Victim depositor burns the NFT and withdraws gauge principal to the attacker, while gauge rewards are claimed by/for the depositor context that still holds stake (attacker's depositor), causing rewards that should have gone to the victim to be effectively captured by the attacker going forward"
+    ],
+    "code_snippet": "function withdrawFromGauge(uint256 _NFTId, address[] memory _tokens)  public  {\n    uint256 amount = depositReceipt.pooledTokens(_NFTId);\n    depositReceipt.burn(_NFTId);\n    gauge.getReward(address(this), _tokens);\n    gauge.withdraw(amount);\n    AMMToken.transfer(msg.sender, amount);\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "The withdraw path allows any caller to invoke `withdrawFromGauge` on any depositor instance, and the receipt burn does not enforce that the calling depositor is the original minter/related depositor for that NFT id",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Multiple depositor instances share/reference the same deposit receipt NFT contract such that an NFT id minted via one instance is accepted by another instance's `withdrawFromGauge` flow",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Rewards accrue to the depositor instance that maintains the staked balance in the gauge, and claiming transfers rewards based on that depositor context rather than strictly per end-user",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "`withdrawFromGauge` is publicly callable and does not check that the provided `_NFTId` was minted/associated with the calling depositor contract instance",
+    "Because the deposit receipt is shared, an attacker-owned NFT id can be presented to a different user's depositor, which will proceed to burn and withdraw using that id",
+    "Rewards are attributed to the depositor that keeps stake in the gauge; by moving effective staking exposure into the attacker's depositor context, future rewards flow to the attacker rather than the victim",
+    "Enforcing that the NFT id can only be burned/withdrawn by its originating depositor (binding receipt -> depositor) prevents cross-instance withdrawals and stops the reward redirection"
+  ],
+  "metadata": {
+    "solodit_id": "5690",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 4,
+    "tags": [
+      "Access Control",
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T17:47:29.779805+00:00",
+    "title": "H-7: User can steal rewards from other users by withdrawing their Velo Deposit NFTs from other users' depositors",
+    "impact": "HIGH"
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "entry_id": "arithmetic/precision_loss#24318",
+  "category": "arithmetic",
+  "subcategory": "precision_loss",
+  "vulnerability_pattern": "Precision/units mismatch in oracle arithmetic where a value already denominated in the target quote currency is additionally scaled/divided by an external price feed, causing an unintended quote conversion (e.g., USD -> ETH) and large mispricing due to decimal/denomination confusion.",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "LP token value is massively undervalued, leading to liquidation of otherwise healthy/over-collateralized positions (user funds lost via wrongful liquidation).",
+    "date": "2023-07",
+    "severity": "HIGH",
+    "entry_function": "CurveTricryptoOracle#getPrice",
+    "steps": [
+      "Oracle computes an LP price intended to be in USD via lpPrice(...) using underlying token prices and virtualPrice.",
+      "Implementation mistakenly divides the computed USD LP price by the ETH/USD price (ethPrice), effectively converting the quote to ETH terms and introducing precision/denomination error.",
+      "Downstream lending/health checks consume the undervalued LP price, reducing reported collateral value and triggering liquidations for positions that are actually healthy."
+    ],
+    "code_snippet": "(lpPrice(\n    virtualPrice,\n    base.getPrice(tokens[1]),\n    ethPrice,\n    base.getPrice(tokens[0])\n) * 1e18) / ethPrice;"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The system must rely on this oracle price output as the source of truth for collateral valuation / health factor checks.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "There exist open positions using the affected LP token as collateral such that an undervalued oracle price pushes them below liquidation thresholds.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Any account capable of triggering liquidation (or any automated liquidator) can act once the oracle returns the undervalued price; no privileged access is needed.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The oracle intends to output LP price in USD, but the arithmetic applies an extra division by ethPrice after lpPrice(...) is already computed in USD.",
+    "Dividing a USD-denominated value by an ETH/USD feed changes the denomination to ETH (and can introduce large scaling differences), a classic units/precision loss error.",
+    "This systematic undervaluation propagates into collateral valuation, reducing users' measured collateral and making healthy positions appear under-collateralized.",
+    "Once the protocol\u2019s liquidation logic uses the faulty price, liquidations become economically rational/possible, causing user losses without any need to manipulate markets."
+  ],
+  "metadata": {
+    "solodit_id": "24318",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Decimals",
+      "Oracle",
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T18:00:37.176364+00:00",
+    "title": "H-3: CurveTricryptoOracle#getPrice contains math error that causes LP to be priced completely wrong",
+    "impact": "HIGH"
+  }
+}

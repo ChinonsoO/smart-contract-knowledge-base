@@ -1,0 +1,57 @@
+{
+  "entry_id": "arithmetic/rounding_error#5820",
+  "category": "arithmetic",
+  "subcategory": "rounding_error",
+  "vulnerability_pattern": "Cumulative rounding-down inconsistency between settlement and refunds causes overpayment to one party and underfunds subsequent withdrawals, potentially locking user funds due to insufficient contract balance.",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Unused bidder quote-token refunds can become unwithdrawable (funds locked / withdrawal revert) because the contract transfers out more quote tokens to the seller than the aggregate bidder debits due to repeated mulDivDown rounding.",
+    "date": "2022-11",
+    "severity": "HIGH",
+    "entry_function": "finalize() -> withdraw()",
+    "steps": [
+      "Multiple bidders place bids denominated in quote tokens for some base amount, resulting in per-bid accounting values stored on-chain.",
+      "Auction is finalized and the seller is paid a quote-token amount computed from filledBase * clearingQuote / clearingBase using mulDivDown (single rounding event).",
+      "Each bidder later withdraws, and their consumed quote amount is recomputed per-withdraw as baseAmount * lowestQuote / lowestBase using mulDivDown (multiple rounding-down events across bidders).",
+      "Because the sum of per-bid rounded-down quoteBought values can be less than the seller's rounded-down filledQuote payment, the contract's remaining quote-token balance becomes insufficient, causing the last bidder's refund transfer to revert."
+    ],
+    "code_snippet": "uint256 filledQuote = FixedPointMathLib.mulDivDown(clearingQuote, data.filledBase, clearingBase);\n\nif (b.quoteAmount != 0) {\n    uint256 quoteBought = FixedPointMathLib.mulDivDown(baseAmount, a.data.lowestQuote, a.data.lowestBase);\n    uint256 refundedQuote = b.quoteAmount - quoteBought;\n    b.quoteAmount = 0;\n\n    SafeTransferLib.safeTransfer(ERC20(a.params.quoteToken), msg.sender, refundedQuote);\n}"
+  },
+  "constraints": [
+    {
+      "type": "ECONOMIC",
+      "condition": "At least two bidders withdraw such that per-bid mulDivDown rounding causes the aggregate quoteBought to be lower than the seller payout computed from filledBase at the same clearing price, leaving the contract short on quote tokens.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Finalization transfers quote tokens to the seller based on filledBase-derived filledQuote, and bidder withdrawals later depend on the contract retaining enough quote-token balance to refund unused amounts.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "The auction must be finalized before bidders attempt to withdraw refunds, so the seller payout can deplete the contract's quote-token balance first.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Settlement pays the seller using a quote amount derived from filledBase and clearing price with a single mulDivDown rounding event.",
+    "Refund logic recomputes bidder consumption using mulDivDown per withdraw/per bidder, introducing multiple independent round-down operations.",
+    "Multiple round-down operations across bidders can make the sum of computed quoteBought smaller than the seller's received filledQuote, even at the same nominal clearing price.",
+    "This creates an accounting mismatch where the contract has transferred out more quote tokens than it can later return as refunds, causing withdrawal transfers to revert due to insufficient balance and locking bidder funds."
+  ],
+  "metadata": {
+    "solodit_id": "5820",
+    "source_link": "https://code4rena.com/reports/2022-11-size",
+    "quality_score": 5,
+    "tags": [
+      "Rounding"
+    ],
+    "ingested_at": "2026-02-18T18:12:48.308007+00:00",
+    "title": "[H-01] Bidders might fail to withdraw their unused funds after the auction was finalized because the contract doesn't have enough balance.",
+    "impact": "HIGH"
+  }
+}

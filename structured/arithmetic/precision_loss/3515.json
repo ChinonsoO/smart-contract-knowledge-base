@@ -1,0 +1,58 @@
+{
+  "entry_id": "arithmetic/precision_loss#3515",
+  "category": "arithmetic",
+  "subcategory": "precision_loss",
+  "vulnerability_pattern": "Precision loss from hardcoded decimal scaling in minimum-output (slippage) calculations for tokens with differing decimals",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Users withdrawing to non-6-decimal tokens can receive far less value than intended because the min-out check is under-scaled, making slippage protection effectively non-binding",
+    "date": "2022-10",
+    "severity": "MEDIUM",
+    "entry_function": "WithdrawPeriphery#_convertToToken",
+    "steps": [
+      "User requests withdrawal/redemption into a token whose decimals are not 6 (e.g., 18-decimal token).",
+      "Contract computes minTokenOut via price ratio math that effectively yields a 6-decimal-scaled amount rather than scaling to the output token's decimals.",
+      "The external redeem call is executed with this too-small minTokenOut, so the transaction does not revert even if the user receives significantly fewer tokens than expected.",
+      "User ends up with materially worse execution without the intended slippage bound."
+    ],
+    "code_snippet": "function _convertToToken(address token, address receiver) internal returns (uint256 amountOut) {\n    uint256 outputGlp = fsGlp.balanceOf(address(this));\n    uint256 glpPrice = _getGlpPrice(false);\n    uint256 tokenPrice = gmxVault.getMaxPrice(token);\n    uint256 minTokenOut = outputGlp.mulDiv(glpPrice * (MAX_BPS - slippageThreshold), tokenPrice * MAX_BPS);\n    amountOut = rewardRouter.unstakeAndRedeemGlp(address(token), outputGlp, minTokenOut, receiver);\n}\n"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The chosen output token uses decimals different from the assumed 6-decimal scaling (e.g., 18 decimals), causing min-out underflow in human units.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker capability is not required; any user can trigger the issue by selecting a non-6-decimal token in a withdrawal path that uses this conversion.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "There exists adverse execution (fees/spread/oracle price movement) such that receiving far less than the user expects is possible while still exceeding the under-scaled minTokenOut.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The function computes a minimum acceptable output amount (minTokenOut) intended to enforce a fixed slippage threshold.",
+    "The computed minTokenOut is effectively in a 6-decimal scale, which aligns with 6-decimal tokens but not with tokens that have higher decimals.",
+    "For higher-decimal tokens, the minTokenOut parameter becomes orders of magnitude too small in token base units, so the min-out check becomes non-binding.",
+    "As a result, the withdrawal can succeed even when the user receives materially less value than intended, defeating the slippage protection mechanism."
+  ],
+  "metadata": {
+    "solodit_id": "3515",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 4,
+    "tags": [
+      "Decimals",
+      "USDC"
+    ],
+    "ingested_at": "2026-02-18T18:02:01.572149+00:00",
+    "title": "M-3: WithdrawPeriphery#_convertToToken slippage control is broken for any token other than USDC",
+    "impact": "MEDIUM"
+  }
+}

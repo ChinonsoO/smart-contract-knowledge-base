@@ -1,0 +1,65 @@
+{
+  "entry_id": "arithmetic/type_casting_truncation#3509",
+  "category": "arithmetic",
+  "subcategory": "type_casting_truncation",
+  "vulnerability_pattern": "Unsafe signed-to-unsigned integer cast of a potentially negative value, causing truncation/wrap to a huge uint and triggering downstream arithmetic overflow/revert",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Denial of service: market rebalancing execution reverts, malfunctioning core market operation",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "_rebalancePoolsAndExecuteBatchedActions()",
+    "steps": [
+      "Drive pool accounting such that combined value change loss and funding fee make the signed pool value (int256) negative at the end of an epoch.",
+      "Call/trigger the epoch rebalance path that computes a price using `uint256(poolValue)` while `poolValue < 0`.",
+      "The cast wraps the negative int256 into a huge uint256 (~2**255), and the fixed-point division routine multiplies by 1e18, overflowing and reverting.",
+      "Because the rebalance function reverts, the batched actions and market maintenance logic cannot complete, causing prolonged market malfunction/DoS."
+    ],
+    "code_snippet": "At L163: `uint256 price = uint256(poolValue).div(tokenSupply);` where `poolValue` is `int256` and may be negative; `MathUintFloat.div()` overflows when multiplying a huge wrapped value by 1e18."
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "poolValue must become negative (poolValue < 0) before casting, due to combined funding and valueChange exceeding 100% loss in an iteration",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Funding rate and epoch length (and/or imbalance) must be high enough that funding fee plus capped valueChange loss can exceed total pool value (e.g., ~1% funding per epoch plus 99% valueChange loss)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "tokenSupply must be non-zero so execution reaches the fixed-point div/mul path (otherwise a different revert would occur earlier)",
+      "required": false,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "The vulnerable computation occurs during epoch rebalance processing (i.e., when the system runs the rebalance/batched-actions routine)",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "poolValue is stored/handled as a signed integer to combine with other signed deltas (valueChange and funding).",
+    "In extreme parameterizations, the pool can lose up to 99% from valueChange and additionally pay funding in the same epoch, making poolValue negative.",
+    "Casting a negative int256 to uint256 does not clamp; it wraps, producing a massive uint close to 2**255.",
+    "The downstream fixed-point division multiplies the wrapped value by 1e18, which overflows for numbers near 2**255 and causes a revert.",
+    "Because the revert happens inside the rebalance-and-execute routine, it can block market maintenance and effectively DoS the market."
+  ],
+  "metadata": {
+    "solodit_id": "3509",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Signed/Unsigned",
+      "Type casting"
+    ],
+    "ingested_at": "2026-02-18T18:16:15.387873+00:00",
+    "title": "M-1: Unsafe type casting of `poolValue` can malfunction the whole market",
+    "impact": "MEDIUM"
+  }
+}

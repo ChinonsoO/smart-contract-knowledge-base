@@ -1,0 +1,58 @@
+{
+  "entry_id": "business_logic/incorrect_accounting#3512",
+  "category": "business_logic",
+  "subcategory": "incorrect_accounting",
+  "vulnerability_pattern": "Incorrect conditional branch selects the zero-amount asset for a single-sided rebalance, preventing accounting state from converging and allowing risk limits to be exceeded",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Vault can fail to rebalance when only one side breaches threshold, potentially leading to liquidation and loss of funds",
+    "date": "unknown",
+    "severity": "HIGH",
+    "entry_function": "DnGmxJuniorVaultManager#_rebalanceBorrow",
+    "steps": [
+      "One asset's price moves rapidly while the other remains relatively constant, causing only one rebalance amount to exceed the configured threshold",
+      "The below-threshold side has its assetAmount set to 0, while the other side remains non-zero",
+      "The function enters the single-sided branch (exactly one of btcAssetAmount or ethAssetAmount is 0) and incorrectly selects the asset corresponding to the zero amount",
+      "A flashloan is requested/constructed with the wrong asset/amount (amount is 0 for the selected asset), so the intended rebalance action does not occur",
+      "Repeated calls continue to miss the required rebalance, leverage/health worsens as prices move, and the vault can become liquidated"
+    ],
+    "code_snippet": "else if (btcAssetAmount == 0 || ethAssetAmount == 0) {\n    // Exactly one would be true since case-1 excluded (both false) | case-2\n    // One token amount = 0 and other token amount > 0\n    // only one entry required for the non-zero amount token\n    assets = new address[](1);\n    amounts = new uint256[](1);\n\n    if (btcAssetAmount == 0) {\n        assets[0] = (repayDebtBtc ? address(state.usdc) : address(state.wbtc));\n        amounts[0] = btcAssetAmount;\n    } else {\n        assets[0] = (repayDebtEth ? address(state.usdc) : address(state.weth));\n        amounts[0] = ethAssetAmount;\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Exactly one of the two computed rebalance asset amounts is set to 0 (below threshold) while the other is non-zero",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Market price divergence is sufficient that one side needs rebalancing (exceeds threshold) and continued non-rebalancing increases liquidation risk",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "Price movement persists across multiple rebalance attempts such that failure to correct exposure compounds until liquidation",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The logic short-circuits only when both rebalance amounts are zero; therefore the `btcAssetAmount == 0 || ethAssetAmount == 0` branch is reached when exactly one side is non-zero.",
+    "Within that branch, the implementation selects the asset address based on the side that is zero (e.g., `btcAssetAmount == 0` selects WBTC/USDC) while also assigning the corresponding zero amount.",
+    "Because the constructed flashloan request uses a zero amount for the selected asset, the operation cannot execute the intended single-sided rebalance and the vault's exposures remain unchanged.",
+    "If one asset's price rises quickly, the vault increasingly requires rebalancing on that side; repeated failures prevent exposure from converging to target, which can breach health constraints and lead to liquidation."
+  ],
+  "metadata": {
+    "solodit_id": "3512",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T18:19:03.157579+00:00",
+    "title": "H-2: DnGmxJuniorVaultManager#_rebalanceBorrow logic is flawed and could result in vault liquidation",
+    "impact": "HIGH"
+  }
+}

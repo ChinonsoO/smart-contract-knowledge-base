@@ -1,0 +1,61 @@
+{
+  "entry_id": "price_manipulation/l2_sequencer_downtime#3545",
+  "category": "price_manipulation",
+  "subcategory": "l2_sequencer_downtime",
+  "vulnerability_pattern": "Missing Sequencer Uptime Validation in L2 Price Oracles",
+  "exploit_instance": {
+    "protocol": "Sentiment",
+    "loss": "Potential bad debt from undercollateralized positions",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "getPrice(address)",
+    "steps": [
+      "L2 sequencer enters downtime, preventing oracle updates while L1\u2192L2 message ingestion continues",
+      "Collateral asset price decreases significantly while oracle retains stale (higher) value",
+      "Attacker submits transaction directly to L1 optimistic rollup contract to force L2 execution",
+      "Oracle returns stale price due to missing sequencer status validation",
+      "Protocol calculates borrowing capacity using inflated collateral value, issuing excessive debt"
+    ],
+    "code_snippet": "function getPrice(address token) external view override returns (uint) {\n    // Missing check: if (!isSequencerActive()) revert Errors.L2SequencerUnavailable();\n    uint stEthPrice = stEthPriceFeed.latestAnswer();\n    return convertToEth(stEthPrice);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "L2 sequencer is inactive or down (answer == 1 or within grace period)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "User can submit transactions via L1 optimistic rollup contract bypassing L2 downtime",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Price deviation between stale oracle value and actual market price exceeds liquidation threshold",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Chainlink price feeds on L2 networks rely on the centralized sequencer to post aggregated price updates",
+    "When the sequencer halts, oracle contracts retain the last posted price indefinitely, creating stale data",
+    "Optimistic rollup architectures permit users to enqueue transactions through L1 contracts that are executed when L2 resumes, or force inclusion via message passing",
+    "Without validating sequencer uptime before consuming oracle data, the protocol treats stale prices as current market rates",
+    "This temporal arbitrage allows borrowers to collateralize at outdated high valuations or liquidators to profit from outdated low valuations, destabilizing the lending pool"
+  ],
+  "metadata": {
+    "solodit_id": "3545",
+    "source_link": "https://github.com/sherlock-audit/2022-11-sentiment-judging/issues/3",
+    "quality_score": 5,
+    "tags": [
+      "Arbitrum",
+      "Chainlink",
+      "L2 Sequencer"
+    ],
+    "ingested_at": "2026-02-19T01:37:37.896944+00:00",
+    "title": "M-4: No check for active Arbitrum Sequencer in WSTETH Oracle",
+    "impact": "MEDIUM"
+  }
+}

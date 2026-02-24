@@ -1,0 +1,109 @@
+{
+  "assignment": {
+    "category": "price_manipulation",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "price_manipulation.twap_manipulation"
+    ],
+    "subcategory": "twap_manipulation"
+  },
+  "finding": {
+    "auditfirm_id": "6",
+    "auditfirms_auditfirm": {
+      "logo_square": "spearbit_square.png",
+      "name": "Spearbit"
+    },
+    "bookmarked": false,
+    "content": "## Severity: High Risk\n## Context\nMarketsManagerForAave.sol#L408-L411\n\n## Description\nThe P2P rate is lazy-updated upon interactions with the Morpho protocol. It takes the mid-rate of the current Aave supply and borrow rate. It\u2019s possible to manipulate these rates before triggering an update on Morpho.\n```solidity\nfunction _updateSPYs(address _marketAddress) internal {\n    DataTypes.ReserveData memory reserveData = lendingPool.getReserveData(\n        IAToken(_marketAddress).UNDERLYING_ASSET_ADDRESS()\n    );\n    uint256 meanSPY = Math.average(\n        reserveData.currentLiquidityRate,\n        reserveData.currentVariableBorrowRate\n    ) / SECONDS_PER_YEAR; // In ray\n}\n```\n\n## Example\nAssume an attacker has a P2P supply position on Morpho and wants to earn a very high APY on it. He does the following actions in a single transaction:\n- Borrow all funds on the desired Aave market. (This can be done by borrowing against flashloaned collateral).\n- The utilisation rate of the market is now 100%. The borrow rate is the max borrow rate, and the supply rate is `(1.0 - reserveFactor) * maxBorrowRate`. The max borrow rate can be higher than 100% APY, see Aave docs.\n- The attacker triggers an update to the P2P rate, for example, by supplying 1 token to the pool `Positions-ManagerForAave.supply(poolTokenAddress, 1, ...)`, triggering `marketsManager.updateSPYs(_poolTokenAddress)`.\n- The new mid-rate is computed, which will be `(2.0 - reserveFactor) * maxBorrowRate / 2 ~ maxBorrowRate`.\n- The attacker repays their Aave debt in the same transaction, not paying any interest on it.\n- All P2P borrowers now pay the max borrow rate to the P2P suppliers until the next time a user interacts with the market on Morpho.\n- This process can be repeated to keep the APY high.\n\n## Recommendation\nConsider using a time-weighted mid-rate instead of trusting the current value. Create an oracle contract that is triggered by the protocol administrators to compute the running TWAR (Time-Weighted-Average-Rate) of Aave. \n\nAlso, ensure that the P2P rate used by the protocol is updated often (`updateSPYs`) to not diverge from the Aave pool rate. This can be detrimental in low-activity markets where a high APY is locked in and no P2P update rate is triggered for a long time period.\n\n## Discussion\n**Morpho:** How can this kind of attack be profitable if there is a bot that updates rates after such tx? I mean, it can only be a griefing attack, right? In the case the user has enough capital to harm Morpho, the user only needs to pay the gas of tx, nothing else, so it would end up in the same situation, no? The drawback of a TWAP would be to unsynch Morpho from the real P2P, which can lead to other major issues.\n\n**Spearbit:** You can\u2019t assume that there isn\u2019t such a bot, and even if there is, you can\u2019t assume that the sync always perfectly ends up in the same block as the attack transaction. Because even if the syncing ends up in the next block, you\u2019d still pay high interest for 1 block. This attack only costs gas fees; they can take 0%-fee flashloans (flashmint DAI, turn it to aDAI supply) and then borrow against it. The borrow also doesn\u2019t come with any interest because it\u2019s repaid in the same block. \n\nIt\u2019s a griefing attack if the attacker does not have their own supply position on Morpho, but as soon as they have a supply position, it\u2019s very likely to be profitable because they only pay gas fees but earn high APR. \n\nMorpho\u2019s P2P rate is already different from the real Aave mid-rate because it isn\u2019t updated every block to reflect changes in Aave\u2019s mid-rate. (That\u2019s what I mean by lazy-updated snapshot and \"Also, ensure that the P2P rate the protocol uses is updated often (`updateSPYs`) to not diverge from the Aave pool rate.\") \n\nIt doesn\u2019t actually have to be time-weighted; it could just be an oracle that also stores the current Aave mid-rate, but these updates couldn\u2019t be manipulated by an attacker as they can only be triggered by admins.\n\n**Morpho:** We are working on a completely new way to manage exchange rates. The idea is to delete Morpho\u2019s midrate and update our exchange rates with a formula that only depends on the pool\u2019s exchange rates (and not the rate, to avoid manipulations).\n\nAssociated fix in #PR 601.\n\n**Spearbit:** Acknowledged.",
+    "contest_id": "",
+    "contest_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Morpho-Spearbit-Security-Review.pdf",
+    "contest_prize_txt": "",
+    "finders_count": 4,
+    "firm_logo_square": "spearbit_square.png",
+    "firm_name": "Spearbit",
+    "general_score": 4,
+    "github_link": "",
+    "id": "6927",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "hack3r-0m"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Jay Jonah"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Christoph Michel"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Emanuele Ricci"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "TWAP"
+        }
+      }
+    ],
+    "kind": "PDF",
+    "pdf_link": "https://solodit-bucket.s3.amazonaws.com/storage/reports/spearbit/Morpho-Spearbit-Security-Review.pdf",
+    "pdf_page_from": 10,
+    "protocol_id": "1",
+    "protocol_name": "Morpho",
+    "protocols_protocol": {
+      "name": "Morpho",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 1.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Derivatives"
+          },
+          "score": 1
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield Aggregator"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "p2p-rate-can-be-manipulated-as-its-a-lazy-updated-snapshot-spearbit-morpho-pdf",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Morpho-Spearbit-Security-Review.pdf",
+    "sponsor_link": "",
+    "sponsor_name": "",
+    "summary": "\nA high-risk bug has been identified in the MarketsManagerForAave.sol code, which allows an attacker to manipulate the P2P rate when interacting with the Morpho protocol. This bug occurs when the attacker borrows all funds from a desired Aave market and triggers an update to the P2P rate by supplying 1 token to the pool. This causes the mid-rate to be calculated as (2.0 - reserveFactor) * maxBorrowRate / 2 ~ maxBorrowRate, which is higher than the APY of the Aave market. The attacker can then repay their Aave debt in the same transaction, earning a high APY.\n\nTo prevent this attack, Morpho is considering using a time-weighted mid-rate instead of trusting the current value, or creating an oracle contract that is triggered by protocol administrators to compute the running TWAR of Aave. Additionally, they suggest ensuring that the P2P rate is updated often to not diverge from the Aave pool rate. Morpho is also working on a new way to manage exchange rates, which will update the exchange rates with a formula that only depends on the pool\u2019s exchange rates, thus avoiding manipulation.",
+    "title": "P2P rate can be manipulated as it\u2019s a lazy-updated snapshot"
+  }
+}

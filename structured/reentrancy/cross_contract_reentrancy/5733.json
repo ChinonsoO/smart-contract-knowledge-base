@@ -1,0 +1,65 @@
+{
+  "entry_id": "reentrancy/cross_contract_reentrancy#5733",
+  "category": "reentrancy",
+  "subcategory": "cross_contract_reentrancy",
+  "vulnerability_pattern": "ERC777 Pre-Transfer Hook Reentrancy with Stale External Balance Reads",
+  "exploit_instance": {
+    "protocol": "Inverse Finance",
+    "loss": "Complete draining of escrow collateral while retaining outstanding loan principal",
+    "date": "2022-10",
+    "severity": "MEDIUM",
+    "entry_function": "withdraw",
+    "steps": [
+      "Attacker deposits ERC777 collateral and takes out a loan against it",
+      "Attacker initiates withdrawal of the maximum allowed collateral amount, triggering the ERC777 tokensToSend hook",
+      "Within the tokensToSend hook, attacker reenters the withdraw function before the escrow balance is updated",
+      "Reentrant withdrawal check queries escrow.balance() which returns the stale (pre-transfer) balance, allowing a second withdrawal",
+      "Both transfers complete successfully, allowing attacker to withdraw 100% of collateral while the loan remains active"
+    ],
+    "code_snippet": "escrow.pay(to, amount) in withdrawInternal triggers ERC777 tokensToSend hook before balance updates; subsequent escrow.balance() reads stale state during reentrancy"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Collateral token must be ERC777 or implement pre-transfer hooks (tokensToSend)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Withdrawal functions lack reentrancy guards (nonReentrant modifier)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Withdrawal limit calculation queries external escrow balance rather than using internal accounting",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Collateral factor permits partial withdrawal leaving residual collateral in escrow",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "ERC777 tokens execute the tokensToSend hook before updating balances during the transfer operation",
+    "The withdrawal function transfers collateral via escrow.pay() which invokes the external token contract",
+    "During hook execution, the escrow contract's token balance remains unchanged (stale state) because the debit hasn't occurred yet",
+    "Reentering the withdrawal function from the hook causes getWithdrawalLimitInternal to read the unmodified escrow balance",
+    "The stale balance calculation permits an additional withdrawal exceeding the intended limit, allowing collateral extraction beyond safe thresholds while loan records persist"
+  ],
+  "metadata": {
+    "solodit_id": "5733",
+    "source_link": "https://code4rena.com/reports/2022-10-inverse",
+    "quality_score": 5,
+    "tags": [
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:28:42.794379+00:00",
+    "title": "[M-04] ERC777 reentrancy when withdrawing can be used to withdraw all collateral",
+    "impact": "MEDIUM"
+  }
+}

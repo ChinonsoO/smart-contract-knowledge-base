@@ -1,0 +1,57 @@
+{
+  "entry_id": "arithmetic/precision_loss#5646",
+  "category": "arithmetic",
+  "subcategory": "precision_loss",
+  "vulnerability_pattern": "Decimal scaling mismatch in arithmetic formula causing precision loss and near-zero computed token amounts",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Deposit auction market-order leg becomes ineffective (sqthToSell computed with wrong decimals), causing auction malfunction (revert or materially wrong WETH/CRAB outputs) and no external liquidity intake",
+    "date": "2022-11",
+    "severity": "HIGH",
+    "entry_function": "depositAuction(DepositAuctionParams)",
+    "steps": [
+      "Call depositAuction with some totalDeposit and buy orders expecting a non-trivial sqthToSell.",
+      "depositAuction computes sqthToSell via _debtToMint(totalDeposit).",
+      "_debtToMint uses feeAdjustment from _calcFeeAdjustment that is scaled to 1e18, but treats it as unscaled in (collateral + debt * feeAdjustment), causing the division result to lose 18 decimals and sqthToSell to become insignificant/near-zero.",
+      "The order-matching loop then transfers ~0 WETH for market buys, and subsequent logic either reverts due to unmet assumptions or completes with materially less WETH/CRAB than intended, effectively voiding the auction's liquidity intake."
+    ],
+    "code_snippet": "function _debtToMint(uint256 _amount) internal view returns (uint256) {\n    uint256 feeAdjustment = _calcFeeAdjustment();\n    (,, uint256 collateral, uint256 debt) = ICrabStrategyV2(crab).getVaultDetails();\n    uint256 wSqueethToMint = (_amount * debt) / (collateral + (debt * feeAdjustment));\n    return wSqueethToMint;\n}\n\nfunction _calcFeeAdjustment() internal view returns (uint256) {\n    uint256 feeRate = IController(sqthController).feeRate();\n    if (feeRate == 0) return 0;\n    uint256 squeethEthPrice = IOracle(oracle).getTwap(ethSqueethPool, sqth, weth, sqthTwapPeriod, true);\n    return (squeethEthPrice * feeRate) / 10000; // 1e18-scaled\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Caller must be authorized (onlyOwner) to execute the auction entrypoint.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "feeRate must be non-zero so that _calcFeeAdjustment returns a non-zero 1e18-scaled value and the denominator scaling bug manifests materially.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Auction relies on meaningful sqthToSell to pull external WETH via market buy orders; if sqthToSell is near-zero, external funding is not brought in and outcomes are materially wrong.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "_calcFeeAdjustment returns (price * feeRate) / 10000 where price is 1e18-scaled, so feeAdjustment is also 1e18-scaled.",
+    "_debtToMint multiplies debt * feeAdjustment without dividing by 1e18, treating feeAdjustment as if it were unscaled, inflating the denominator by 1e18.",
+    "With an over-inflated denominator, integer division truncation drives wSqueethToMint (used as sqthToSell) to lose 18 decimals and become insignificant/zero in practical terms.",
+    "depositAuction uses sqthToSell to transfer WETH from buy orders; if sqthToSell is near-zero, order filling becomes ineffective and the auction either reverts or produces materially less WETH/CRAB than intended, constituting a system malfunction."
+  ],
+  "metadata": {
+    "solodit_id": "5646",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 4,
+    "tags": [
+      "Decimals"
+    ],
+    "ingested_at": "2026-02-18T18:04:30.773261+00:00",
+    "title": "H-1: debtToMint incorrectly treats feeAdjustment decimals",
+    "impact": "HIGH"
+  }
+}

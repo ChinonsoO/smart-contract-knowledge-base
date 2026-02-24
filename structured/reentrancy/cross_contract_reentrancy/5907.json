@@ -1,0 +1,59 @@
+{
+  "entry_id": "reentrancy/cross_contract_reentrancy#5907",
+  "category": "reentrancy",
+  "subcategory": "cross_contract_reentrancy",
+  "vulnerability_pattern": "External ETH transfer via low-level call preceding state update in reward distribution functions",
+  "exploit_instance": {
+    "protocol": "Stakehouse Protocol",
+    "loss": "Theft of accumulated ETH rewards and manipulation of reward accounting state",
+    "date": "2022-11",
+    "severity": "HIGH",
+    "entry_function": "beforeTokenTransfer",
+    "steps": [
+      "Attacker obtains LP tokens and accrues ETH rewards within the protocol",
+      "Attacker triggers a token transfer invoking beforeTokenTransfer hook which calls _distributeETHRewardsToUserForToken",
+      "_distributeETHRewardsToUserForToken calculates due rewards and executes external ETH call to attacker before updating claimed state",
+      "Attacker's receive function reenters protocol functions (e.g., transfer) while claimed mapping remains stale",
+      "Attacker extracts multiple reward payments or manipulates lastInteractedTimestamp before state synchronization completes"
+    ],
+    "code_snippet": "function _distributeETHRewardsToUserForToken(address _recipient, address _token, uint256 _balance) internal {\n    uint256 accumulated = accumulatedETHPerLPShare * _balance / PRECISION;\n    uint256 due = accumulated - claimed[_recipient][_token];\n    if (due > 0) {\n        (bool success, ) = _recipient.call{value: due}(\"\");\n        require(success, \"Failed to transfer\");\n        claimed[_recipient][_token] = accumulated;\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Reward accounting state (claimed amounts) is updated after the external ETH transfer completes",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker controls a contract address capable of receiving ETH and executing reentrant function calls",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker has accrued non-zero ETH rewards to trigger the external transfer",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Identify that _distributeETHRewardsToUserForToken performs external ETH transfer via low-level call to recipient",
+    "Observe that state variables tracking claimed rewards are only updated after the external call succeeds",
+    "Note that ERC20 hook architecture creates additional delay in state synchronization until _afterTokenTransfer executes",
+    "Determine that recipient can reenter protocol functions during external call while accounting state remains inconsistent",
+    "Conclude that this pattern allows multiple reward claims or state manipulation constituting a reentrancy vulnerability"
+  ],
+  "metadata": {
+    "solodit_id": "5907",
+    "source_link": "https://code4rena.com/reports/2022-11-stakehouse",
+    "quality_score": 5,
+    "tags": [
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:30:17.077180+00:00",
+    "title": "[H-20] Possibly reentrancy attacks in _distributeETHRewardsToUserForToken function",
+    "impact": "HIGH"
+  }
+}

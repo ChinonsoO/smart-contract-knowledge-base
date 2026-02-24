@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="randomness" subcategory="predictable_seed">
+  <vulnerability category="randomness" subcategory="predictable_seed">
+    <pattern>Cross-layer timestamp validation assumption</pattern>
+    <exploit>
+      <protocol>Renzo</protocol>
+      <loss>Denial of service on price feed updates</loss>
+      <date>2024-04</date>
+      <severity>MEDIUM</severity>
+      <entry_function>xRenzoBridge::_updatePrice</entry_function>
+      <steps>
+        <step index="1">L1 bridge encodes block.timestamp into cross-chain message payload via sendPrice()</step>
+        <step index="2">Message is relayed to L2 where _updatePrice() receives the L1 timestamp</step>
+        <step index="3">Function validates timestamp against L2 block.timestamp to prevent future dates</step>
+        <step index="4">Due to sequencer clock drift (up to 24h on Arbitrum), L2 timestamp lags behind L1</step>
+        <step index="5">Validation fails with InvalidTimestamp revert, blocking legitimate price updates</step>
+      </steps>
+      <code_snippet>if (_timestamp &gt; block.timestamp) {
+            revert InvalidTimestamp(_timestamp);
+        }</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">L1 and L2 block timestamps are not synchronized and may diverge significantly</precondition>
+      <precondition type="timing" level="REQUIRED" inferred="true">L2 sequencer clock may lag up to 24 hours behind during batch posting delays</precondition>
+      <precondition type="state" level="REQUIRED">Price update message contains encoded L1 block.timestamp</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Cross-chain protocols often use L1 timestamps to ensure freshness of data on L2</step>
+      <step index="2">The _updatePrice function implements a safety check rejecting timestamps greater than block.timestamp to prevent oracle manipulation</step>
+      <step index="3">Arbitrum and similar L2s use sequencer clocks that can drift within configurable bounds (24h past, 1h future) independent of L1 time</step>
+      <step index="4">During sequencer downtime or delayed finality, L2 timestamps may freeze or progress slower than L1</step>
+      <step index="5">Consequently, a recent L1 timestamp appears to be from the future when compared to a stale L2 timestamp</step>
+      <step index="6">This causes the future-timestamp validation to revert, breaking the price update mechanism</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>33501</solodit_id>
+      <source_link>https://code4rena.com/reports/2024-04-renzo</source_link>
+      <quality_score>5</quality_score>
+      <tags>Timing, block.number vs block.timestamp</tags>
+      <ingested_at>2026-02-19T02:12:14.522422+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

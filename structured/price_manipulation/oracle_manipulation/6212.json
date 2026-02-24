@@ -1,0 +1,61 @@
+{
+  "entry_id": "price_manipulation/oracle_manipulation#6212",
+  "category": "price_manipulation",
+  "subcategory": "oracle_manipulation",
+  "vulnerability_pattern": "Zero-price oracle reliance for collateral existence validation",
+  "exploit_instance": {
+    "protocol": "Backed Protocol",
+    "loss": "Debt forgiveness allowing free withdrawal of remaining collateral NFTs",
+    "date": "2022-12",
+    "severity": "MEDIUM",
+    "entry_function": "purchaseLiquidationAuctionNFT",
+    "steps": [
+      "Vault owner collateralizes multiple NFTs and accrues debt against them",
+      "External oracle (Reservoir) returns zero price for the collateral asset",
+      "purchaseLiquidationAuctionNFT is called to liquidate one of the vault's NFTs",
+      "Protocol calculates collateralValueCached as zero due to zero oracle price multiplied by count",
+      "isLastCollateral incorrectly evaluates to true despite remaining NFTs in vault",
+      "Protocol forgives remaining debt via _reduceDebtWithoutBurn believing no collateral remains",
+      "Vault owner withdraws remaining NFTs without obligation to repay forgiven debt"
+    ],
+    "code_snippet": "uint256 collateralValueCached = underwritePriceForCollateral(\n    auction.auctionAssetContract, ReservoirOracleUnderwriter.PriceKind.TWAP, oracleInfo\n) * _vaultInfo[auction.nftOwner][auction.auctionAssetContract].count;\nbool isLastCollateral = collateralValueCached == 0;//@audit not safe"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Oracle returns zero price for the collateral asset",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Vault contains multiple collateralized NFTs (count > 0)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Active liquidation auction exists for one of the vault's NFTs",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The protocol uses collateralValueCached == 0 as the condition to determine if a vault has no remaining collateral",
+    "collateralValueCached is calculated as oraclePrice multiplied by the collateral count",
+    "If the oracle returns zero price, the product becomes zero regardless of the actual collateral count",
+    "This causes isLastCollateral to be incorrectly set to true when multiple NFTs still exist in the vault",
+    "Consequently, the protocol executes debt forgiveness logic while valuable collateral remains, allowing extraction of remaining NFTs without debt repayment"
+  ],
+  "metadata": {
+    "solodit_id": "6212",
+    "source_link": "https://code4rena.com/reports/2022-12-backed",
+    "quality_score": 5,
+    "tags": [
+      "Oracle"
+    ],
+    "ingested_at": "2026-02-19T01:51:12.675489+00:00",
+    "title": "[M-07] Last collateral check is not safe",
+    "impact": "MEDIUM"
+  }
+}

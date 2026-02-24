@@ -1,0 +1,63 @@
+{
+  "entry_id": "business_logic/missing_validation#7056",
+  "category": "business_logic",
+  "subcategory": "missing_validation",
+  "vulnerability_pattern": "Missing validation/allowlist on externally-invoked call targets and calldata within a swap/execution loop, enabling arbitrary contract calls and unintended approvals/state changes",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Potential theft of tokens held by the executor via malicious arbitrary calls (e.g., setting unlimited ERC20 allowances and then transferring tokens out); impact limited if no allowances/tokens are present",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "Executor._executeSwaps(...)",
+    "steps": [
+      "Attacker supplies swap data where call targets (callTo/approveTo) point to attacker-controlled or otherwise unsafe contracts",
+      "During the loop, the executor performs low-level swap calls without checking an allowlist for callTo/approveTo/function selector",
+      "Malicious call causes the executor to approve an unlimited allowance (or otherwise mutate state) for a token the executor holds",
+      "Attacker uses the granted allowance (or other side effects) to transfer leftover tokens from the executor contract to themselves"
+    ],
+    "code_snippet": "function _executeSwaps(... ) ... {\n    for (uint256 i = 0; i < _swapData.length; i++) {\n        if (_swapData[i].callTo == address(erc20Proxy)) revert UnAuthorized();\n        LibSwap.SwapData calldata currentSwapData = _swapData[i];\n        LibSwap.swap(_lifiData.transactionId, currentSwapData);\n    }\n}\n\n// Contrast: allowlist checks in another module\nif (!(allowlist[approveTo] && allowlist[callTo] && sigAllowList[selector])) revert ContractCallNotAllowed();"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Executor contract must hold transferable ERC20 balances or other assets that can be affected by arbitrary external calls",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "STATE",
+      "condition": "Attack requires the ability to induce/leave an ERC20 approval (e.g., unlimited allowance) from the executor to an attacker-controlled spender, or otherwise trigger an external call that moves assets",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker can reach the swap execution path and provide or influence _swapData (directly or via an integrating developer/caller) such that callTo/approveTo/callData are attacker-chosen",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Risk is reduced if users do not grant allowances to the executor and the executor typically does not retain leftover tokens; otherwise theft value increases with retained balances",
+      "required": false,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The executor loop performs swap-related external calls based on user-supplied swap data but only blocks a single address, not a general allowlist.",
+    "Without validating callTo/approveTo/function selector, an attacker can route execution to arbitrary contracts and craft calldata that changes approvals or transfers assets.",
+    "A concrete abuse path is setting an unlimited ERC20 allowance from the executor and then draining any token balances the executor holds.",
+    "A comparable implementation shows the intended mitigation: enforce allowlists for approveTo, callTo, and function signatures before executing each swap."
+  ],
+  "metadata": {
+    "solodit_id": "7056",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/LIFI-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Validation"
+    ],
+    "ingested_at": "2026-02-18T18:46:27.539900+00:00",
+    "title": "_executeSwaps ofExecutor.sol doesn\u2019t have a whitelist",
+    "impact": "MEDIUM"
+  }
+}

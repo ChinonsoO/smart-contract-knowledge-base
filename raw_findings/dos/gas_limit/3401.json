@@ -1,0 +1,124 @@
+{
+  "assignment": {
+    "category": "dos",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "dos.gas_limit"
+    ],
+    "subcategory": "gas_limit"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2022-10-mycelium-judging/tree/main/006-M \n\n## Found by \nctf\\_sec, IllIllI, berndartmueller, ak1, WATCHPUG\n\n## Summary\n\nOne malfunctioning plugin can result in the whole Vault contract malfunctioning.\n\n## Vulnerability Detail\n\nA given plugin can temporally or even permanently becomes malfunctioning (cannot deposit/withdraw) for all sorts of reasons.\n\nEg, Aave V2 Lending Pool can be paused, which will prevent multiple core functions that the Aave v2 plugin depends on from working, including `lendingPool.deposit()` and `lendingPool.withdraw()`.\n\nhttps://github.com/aave/protocol-v2/blob/master/contracts/protocol/lendingpool/LendingPool.sol#L54\n\n```soldity\n  modifier whenNotPaused() {\n    _whenNotPaused();\n    _;\n  }\n```\n\nhttps://github.com/aave/protocol-v2/blob/master/contracts/protocol/lendingpool/LendingPool.sol#L142-L146\n\n```solidity\n  function withdraw(\n    address asset,\n    uint256 amount,\n    address to\n  ) external override whenNotPaused returns (uint256) {\n```\n\nThat's because the deposit will always goes to the first plugin, and withdraw from the last plugin first.\n\n## Impact\n\nWhen Aave V2 Lending Pool is paused, users won't be able to deposit or withdraw from the vault.\n\nNeither can the owner remove the plugin nor rebalanced it to other plugins to resume operation.\n\nBecause withdrawal from the plugin can not be done, and removing a plugin or rebalancing both rely on this.\n\n## Code Snippet\n\nhttps://github.com/sherlock-audit/2022-10-mycelium/blob/main/mylink-contracts/src/Vault.sol#L456-L473\n\nhttps://github.com/sherlock-audit/2022-10-mycelium/blob/main/mylink-contracts/src/Vault.sol#L492-L519\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\n1. Consider introducing a new method to pause one plugin from the Vault contract level;\n\n2. Aave V2's Lending Pool contract has a view function [`paused()`](https://github.com/aave/protocol-v2/blob/master/contracts/protocol/lendingpool/LendingPool.sol#L685), consider returning `0` for `availableForDeposit()` and ``availableForWithdrawal() when pool paused in AaveV2Plugin:\n\n```solidity\nfunction availableForDeposit() public view override returns (uint256) {\n    if (lendingPool.paused()) return 0;\n    return type(uint256).max - balance();\n}\n```\n\n```solidity\nfunction availableForWithdrawal() public view override returns (uint256) {\n    if (lendingPool.paused()) return 0;\n    return balance();\n}\n```",
+    "contest_id": "7",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/7",
+    "contest_prize_txt": "10000 USDC",
+    "finders_count": 5,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 5,
+    "github_link": "https://github.com/sherlock-audit/2022-10-mycelium-judging/tree/main/006-M",
+    "id": "3401",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "IllIllI"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "WATCHPUG"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "berndartmueller"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ak1"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ctf\\_sec"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "External Contract"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "DOS"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Denial-Of-Service"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "138",
+    "protocol_name": "Mycelium",
+    "protocols_protocol": {
+      "name": "Mycelium",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Synthetics"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Oracle"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-1-when-one-of-the-plugins-is-broken-or-paused-deposit-or-withdraw-of-the-whole-vault-contract-can-malfunction-sherlock-mycelium-mycelium-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Mycelium",
+    "summary": "\nThis bug report is about an issue found in the Vault contract, where a malfunctioning plugin can cause the whole contract to malfunction. The malfunctioning plugin can be paused or broken, and this prevents users from depositing or withdrawing funds from the Vault. The issue was found by ctf\\_sec, IllIllI, berndartmueller, ak1, and WATCHPUG.\n\nThe bug is caused by the fact that the deposit will always go to the first plugin, and withdrawal from the last plugin first. This means that when a plugin is malfunctioning, the Vault contract cannot be used as normal. Neither can the owner remove the plugin or rebalance it to other plugins to resume operation. This is because withdrawal from the plugin can not be done and removing a plugin or rebalancing both rely on this.\n\nThe code snippets in the report demonstrate this issue and the tools used to find it were manual review. Two recommendations are given to fix this issue. The first is to consider introducing a new method to pause one plugin from the Vault contract level. The second is to consider returning 0 for availableForDeposit() and availableForWithdrawal() when the pool is paused in AaveV2Plugin.",
+    "title": "M-1: When one of the plugins is broken or paused, `deposit()` or `withdraw()` of the whole Vault contract can malfunction"
+  }
+}

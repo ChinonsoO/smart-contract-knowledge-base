@@ -1,0 +1,59 @@
+{
+  "entry_id": "flash_loan/flash_loan_price_manipulation#18493",
+  "category": "flash_loan",
+  "subcategory": "flash_loan_price_manipulation",
+  "vulnerability_pattern": "read-only reentrancy manipulation of price oracles via flash loans",
+  "exploit_instance": {
+    "protocol": "Blueberry",
+    "loss": "Premature liquidation of user collateral positions",
+    "date": "2023-04",
+    "severity": "HIGH",
+    "entry_function": "flashLoan",
+    "steps": [
+      "Attacker obtains flash loan to acquire sufficient capital for large pool joins",
+      "Attacker calls vault joinPool with reentrancy callback, causing totalSupply to update while token balances remain stale",
+      "During reentrancy, oracle queries stale balances but updated supply, calculating artificially deflated price",
+      "Attacker liquidates victim positions at the manipulated low price before state synchronization completes"
+    ],
+    "code_snippet": "price = f(balances) / pool.totalSupply() // balances queried during reentrancy are stale, supply is already updated"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "External vault reentrancy guard is not checked by the oracle view function",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Flash loan capacity must exceed threshold to significantly alter pool supply ratio",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Liquidation must execute within the reentrancy window before state synchronization completes",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Balancer Vault updates BPT totalSupply before finalizing token balance updates during join operations",
+    "External view functions like getPoolTokens return cached state that becomes inconsistent during reentrant execution",
+    "Price calculation divides a function of balances by totalSupply, creating an inverse mathematical relationship where inflated supply artificially deflates price",
+    "Flash loan provides temporary capital to create state desynchronization sufficient to trigger profitable liquidations at false prices"
+  ],
+  "metadata": {
+    "solodit_id": "18493",
+    "source_link": "https://github.com/sherlock-audit/2023-04-blueberry-judging/issues/141",
+    "quality_score": 5,
+    "tags": [
+      "Flash Loan",
+      "Oracle",
+      "Read-only Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T00:10:18.222099+00:00",
+    "title": "H-13: `BalancerPairOracle` can be manipulated using read-only reentrancy",
+    "impact": "HIGH"
+  }
+}

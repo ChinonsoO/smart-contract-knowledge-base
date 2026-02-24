@@ -1,0 +1,62 @@
+{
+  "entry_id": "token_integration/nonstandard_approve#27401",
+  "category": "token_integration",
+  "subcategory": "nonstandard_approve",
+  "vulnerability_pattern": "Unconditional token transfer to arbitrary recipient addresses without handling recipient blacklist restrictions, causing atomic transaction failure in batch processing flows",
+  "exploit_instance": {
+    "protocol": "Real Wagmi",
+    "loss": "Forced loan default, inability to repay without emergency closure intervention",
+    "date": "2023-10",
+    "severity": "MEDIUM",
+    "entry_function": "repay",
+    "steps": [
+      "Borrower initiates repayment transaction to restore liquidity and pay accumulated fees to creditors",
+      "Protocol iterates through loans and calculates liquidityOwnerReward for each creditor",
+      "Protocol attempts to transfer holdToken (e.g., USDC/USDT) directly from vault to creditor address using transferToken",
+      "Creditor address is blacklisted by the holdToken contract, causing the transfer to revert",
+      "Revert propagates through the repayment function, failing the entire transaction and preventing loan closure",
+      "Borrower is forced into default state as they cannot complete repayment while the creditor remains blacklisted"
+    ],
+    "code_snippet": "Vault(VAULT_ADDRESS).transferToken(cache.holdToken, creditor, liquidityOwnerReward);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "holdToken implements a blacklist mechanism (e.g., USDC, USDT)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "creditor address is blacklisted by the holdToken contract",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "liquidityOwnerReward is greater than 0 (fees are owed to the creditor)",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Certain ERC20 tokens like USDC and USDT maintain a blacklist of addresses that are prohibited from sending or receiving tokens",
+    "The repayment logic performs direct transfers of fee tokens to creditor addresses within an atomic transaction without checking blacklist status or using defensive patterns like try-catch",
+    "If any creditor in the repayment batch is blacklisted, the token transfer reverts, causing the entire atomic repayment transaction to fail due to lack of isolation between creditor payments",
+    "This creates a permanent denial of service for the borrower, who cannot repay their loan or avoid default while the blacklisted creditor remains in the payment path",
+    "The root cause is the assumption that all token transfers to arbitrary addresses will succeed, failing to account for non-standard token behaviors like centralized blacklists"
+  ],
+  "metadata": {
+    "solodit_id": "27401",
+    "source_link": "https://github.com/sherlock-audit/2023-10-real-wagmi-judging/issues/83",
+    "quality_score": 4,
+    "tags": [
+      "Blacklisted",
+      "USDC",
+      "USDT"
+    ],
+    "ingested_at": "2026-02-19T03:38:29.636583+00:00",
+    "title": "M-4: Blacklisted creditor can block all repayment besides emergency closure",
+    "impact": "MEDIUM"
+  }
+}

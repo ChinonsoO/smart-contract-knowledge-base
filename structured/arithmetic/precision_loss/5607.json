@@ -1,0 +1,51 @@
+{
+  "entry_id": "arithmetic/precision_loss#5607",
+  "category": "arithmetic",
+  "subcategory": "precision_loss",
+  "vulnerability_pattern": "Precision loss from returning unscaled arithmetic values (e.g., basis points) where fixed-point decimal percentages are required, causing downstream validation failures or miscomputed payouts",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Incorrect royalty/bid share calculations due to creator share being returned in raw basis points instead of 18-decimal fixed-point percentage; can lead to invalid bidShares and wrong royalty distribution/integration failures.",
+    "date": "2022-10",
+    "severity": "MEDIUM",
+    "entry_function": "PA1D#bidSharesForToken(uint256)",
+    "steps": [
+      "Owner configures a royalty value in basis points via the contract's configuration (default or per-token).",
+      "A marketplace/integrator queries bid shares through bidSharesForToken(tokenId) and receives bidShares.creator.value as the raw basis point integer.",
+      "The integrator expects 18-decimal fixed-point percentages summing to 100 * 1e18, so the returned creator value is off by orders of magnitude and either fails validation or results in incorrect royalty math/payouts."
+    ],
+    "code_snippet": "function bidSharesForToken(uint256 tokenId) public view returns (ZoraBidShares memory bidShares) {\n    bidShares.prevOwner.value = 0;\n    bidShares.owner.value = 0;\n    if (_getReceiver(tokenId) == address(0)) {\n        bidShares.creator.value = _getDefaultBp(); // should be scaled to 18 decimals\n    } else {\n        bidShares.creator.value = _getBp(tokenId); // should be scaled to 18 decimals\n    }\n    return bidShares;\n}\n\n// Expected by integrator:\n// bidShares.creator.value + bidShares.owner.value + bidShares.prevOwner.value == 100 * 1e18"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Royalty configuration is stored/expressed in basis points (1e2 scale) and returned without conversion to the fixed-point scale expected by consumers (1e18).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Downstream consumers compute payouts or validity checks assuming 18-decimal fixed-point percentages (e.g., total equals 100 * 1e18), so incorrect scaling directly impacts royalty distribution or bid acceptance.",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The function returns bidShares.creator.value directly from basis-point getters, preserving a 1e2-style unit instead of converting to the 1e18 fixed-point unit expected by common bid share interfaces.",
+    "An external validator checks that creator+owner+prevOwner equals 100 * Decimal.BASE (where Decimal.BASE is 1e18), implying each share must be expressed as an 18-decimal percentage.",
+    "Because the returned value is smaller by ~1e16, sum/invariants and downstream payout computations become incorrect, leading to invalid bidShares or wrong royalties.",
+    "Scaling basis points by 10^(18-2) (i.e., multiplying by 1e16) converts the unit to 18-decimal fixed-point percentages and restores expected arithmetic behavior."
+  ],
+  "metadata": {
+    "solodit_id": "5607",
+    "source_link": "https://code4rena.com/reports/2022-10-holograph",
+    "quality_score": 4,
+    "tags": [
+      "Decimals",
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T18:04:13.024332+00:00",
+    "title": "[M-14] PA1D#bidSharesForToken returns incorrect `bidShares.creator.value`",
+    "impact": "MEDIUM"
+  }
+}

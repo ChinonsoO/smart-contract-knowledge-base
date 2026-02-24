@@ -1,0 +1,104 @@
+{
+  "assignment": {
+    "category": "delegation_proxy",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "delegation_proxy.storage_collision"
+    ],
+    "subcategory": "storage_collision"
+  },
+  "finding": {
+    "auditfirm_id": "6",
+    "auditfirms_auditfirm": {
+      "logo_square": "spearbit_square.png",
+      "name": "Spearbit"
+    },
+    "bookmarked": false,
+    "content": "## Severity: Critical Risk\n\n**Context:**  \nManagedPool.sol#L75-L77, ManagedPool.sol#L84-L86, LegacyBasePool.sol, WordCodec.sol\n\n**Description:**  \nBalancer\u2019s ManagedPool uses 32-bit values for `startTime` and `endTime`, but it does not verify if those values exist within that range. Values are stored in a 32-byte `_miscData` slot in BasePool via the `insertUint32()` function. Nevertheless, this function does not strip any excess bits, resulting in other fields stored in `_miscData` being overwritten. In the version that Aera Vault uses, only the \"restrict LP\" field can be overwritten, and by carefully crafting the value of `endTime`, the \"restrict LP\" boolean can be switched off, allowing anyone to use `joinPool`. \n\nThe Manager could cause this behavior via the `updateWeightsGradually()` function, while the Owner could do it via `enableTradingWithWeights()`.  \n**Note:** This issue has been reported to Balancer by the Spearbit team.\n\n```solidity\ncontract ManagedPool is BaseWeightedPool, ReentrancyGuard { // f14de92ac443d6daf1f3a42025b1ecdb8918f22e\n    // [ 64 bits | 119 bits | 1 bit | 32 bits | 32 bits | 7 bits | 1 bit ]\n    // [ reserved | unused | restrict LP | end time | start time | total tokens | swap flag ]\n    // |MSB\n    function _startGradualWeightChange(uint256 startTime, uint256 endTime, ... ) ... {\n        ...\n        _setMiscData(\n            _getMiscData().insertUint32(startTime, _START_TIME_OFFSET).insertUint32(endTime,\n            _END_TIME_OFFSET), !\n        ); // this converts the values to 32 bits\n        ...\n    }\n}\n```\n\nIn the latest version of ManagedPool, many more fields can be overwritten, including:\n\n- LP flag\n- Fee end/Fee start\n- Swap flag\n\n```solidity\ncontract ManagedPool is BaseWeightedPool, AumProtocolFeeCache, ReentrancyGuard { // current version\n    // [ 64 bits | 1 bit | 31 bits | 1 bit | 31 bits | 64 bits | 32 bits | 32 bits ]\n    // [ swap fee | LP flag | fee end | swap flag | fee start | end swap | end wgt | start wgt ]\n    // |MSB LSB|\n}\n```\n\nThe following POC shows how fields can be manipulated.\n\n```solidity\n// SPDX-License-Identifier: MIT\npragma solidity ^0.8.13;\nimport \"hardhat/console.sol\";\n\ncontract checkbalancer {\n    uint256 private constant _MASK_1 = 2**(1) - 1;\n    uint256 private constant _MASK_31 = 2**(31) - 1;\n    uint256 private constant _MASK_32 = 2**(32) - 1;\n    uint256 private constant _MASK_64 = 2**(64) - 1;\n    uint256 private constant _MASK_192 = 2**(192) - 1;\n    \n    // [ 64 bits | 1 bit | 31 bits | 1 bit | 31 bits | 64 bits | 32 bits | 32 bits ]\n    // [ swap fee | LP flag | fee end | swap flag | fee start | end swap | end wgt | start wgt ]\n    // |MSB LSB|\n    uint256 private constant _WEIGHT_START_TIME_OFFSET = 0;\n    uint256 private constant _WEIGHT_END_TIME_OFFSET = 32;\n    uint256 private constant _END_SWAP_FEE_PERCENTAGE_OFFSET = 64;\n    uint256 private constant _FEE_START_TIME_OFFSET = 128;\n    uint256 private constant _SWAP_ENABLED_OFFSET = 159;\n    uint256 private constant _FEE_END_TIME_OFFSET = 160;\n    uint256 private constant _MUST_ALLOWLIST_LPS_OFFSET = 191;\n    uint256 private constant _SWAP_FEE_PERCENTAGE_OFFSET = 192;\n\n    function insertUint32(bytes32 word,uint256 value,uint256 offset) internal pure returns (bytes32) {\n        bytes32 clearedWord = bytes32(uint256(word) & ~(_MASK_32 << offset));\n        return clearedWord | bytes32(value << offset);\n    }\n\n    function decodeUint31(bytes32 word, uint256 offset) internal pure returns (uint256) {\n        return uint256(word >> offset) & _MASK_31;\n    }\n\n    function decodeUint32(bytes32 word, uint256 offset) internal pure returns (uint256) {\n        return uint256(word >> offset) & _MASK_32;\n    }\n\n    function decodeUint64(bytes32 word, uint256 offset) internal pure returns (uint256) {\n        return uint256(word >> offset) & _MASK_64;\n    }\n\n    function decodeBool(bytes32 word, uint256 offset) internal pure returns (bool) {\n        return (uint256(word >> offset) & _MASK_1) == 1;\n    }\n\n    function insertBits192(bytes32 word,bytes32 value,uint256 offset) internal pure returns (bytes32) {\n        bytes32 clearedWord = bytes32(uint256(word) & ~(_MASK_192 << offset));\n        return clearedWord | bytes32((uint256(value) & _MASK_192) << offset);\n    }\n\n    constructor() {\n        bytes32 poolState;\n        bytes32 miscData;\n        uint startTime = 1 + 2*2**32;\n        uint endTime = 3 + 4*2**32 + 5*2**(32+64) + 2**(32+64+31) + 6*2**(32+64+31+1) +\n                       2**(32+64+31+1+31) + 7*2**(32+64+31+1+31+1);\n        \n        poolState = insertUint32(poolState,startTime, _WEIGHT_START_TIME_OFFSET);\n        poolState = insertUint32(poolState,endTime, _WEIGHT_END_TIME_OFFSET);\n        miscData = insertBits192(miscData,poolState,0);\n        \n        console.log(\"startTime\", decodeUint32(miscData, _WEIGHT_START_TIME_OFFSET)); // 1\n        console.log(\"endTime\", decodeUint32(miscData, _WEIGHT_END_TIME_OFFSET)); // 3\n        console.log(\"endSwapFeePercentage\", decodeUint64(miscData, _END_SWAP_FEE_PERCENTAGE_OFFSET)); // 4\n        console.log(\"Fee startTime\", decodeUint31(miscData, _FEE_START_TIME_OFFSET)); // 5\n        console.log(\"Swap enabled\", decodeBool(miscData, _SWAP_ENABLED_OFFSET)); // true\n        console.log(\"Fee endTime\", decodeUint31(miscData, _FEE_END_TIME_OFFSET)); // 6\n        console.log(\"AllowlistLP\", decodeBool(miscData, _MUST_ALLOWLIST_LPS_OFFSET)); // true\n        console.log(\"Swap fee percentage\", decodeUint64(poolState, _SWAP_FEE_PERCENTAGE_OFFSET)); // 7\n        console.log(\"Swap fee percentage\", decodeUint64(miscData, _SWAP_FEE_PERCENTAGE_OFFSET)); // 0 due to miscData conversion\n    }\n}\n```\n\n**Recommendation:**  \nMake use of a ManagedPool.sol version which resolves this issue. In the meantime, before any call is made to `pool.updateWeightsGradually()`, verify that:\n\n- `startTime <= type(uint32).max`\n- `endTime <= type(uint32).max`\n\n**Gauntlet:** Recommendation implemented in PR #145  \n**Spearbit:** Acknowledged. Recommendation has been implemented.",
+    "contest_id": "",
+    "contest_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Gauntlet-Spearbit-Security-Review.pdf",
+    "contest_prize_txt": "",
+    "finders_count": 3,
+    "firm_logo_square": "spearbit_square.png",
+    "firm_name": "Spearbit",
+    "general_score": 4,
+    "github_link": "",
+    "id": "7085",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Emanuele Ricci"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Eric Wang"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Gerard Persoon"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Storage Collision"
+        }
+      }
+    ],
+    "kind": "PDF",
+    "pdf_link": "https://solodit-bucket.s3.amazonaws.com/storage/reports/spearbit/Gauntlet-Spearbit-Security-Review.pdf",
+    "pdf_page_from": 6,
+    "protocol_id": "133",
+    "protocol_name": "Gauntlet",
+    "protocols_protocol": {
+      "name": "Gauntlet",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Insurance"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Staking Pool"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "important-balancer-fields-can-be-overwritten-by-endtime-spearbit-gauntlet-pdf",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Gauntlet-Spearbit-Security-Review.pdf",
+    "sponsor_link": "",
+    "sponsor_name": "",
+    "summary": "\nThis bug report is about Balancer's ManagedPool which uses 32 bit values for startTime and endTime, but does not verify if those values exist within that range. This can lead to other fields stored in _miscData to be overwritten. In the version that Aera Vault uses, only the \"restrict LP\" field can be overwritten. However, in the latest version of ManagedPool, many more fields can be overwritten, including the LP flag, Fee end/Fee start, and Swap flag.\n\nThe bug can be exploited by carefully crafting the value of endTime, which allows anyone to use joinPool. It can be caused by the Manager via the updateWeightsGradually() function, or by the Owner via enableTradingWithWeights().\n\nTo solve the issue, a recommendation has been implemented in PR #145. It suggests that before any call is made to pool.updateWeightsGradually() the values of startTime and endTime should be verified to be within the range of type(uint32).max. \n\nThe Spearbit team has acknowledged the recommendation and it has been implemented.",
+    "title": "Important Balancer fields can be overwritten by EndTime"
+  }
+}

@@ -1,0 +1,60 @@
+{
+  "entry_id": "timing/deadline_expiry#33501",
+  "category": "timing",
+  "subcategory": "deadline_expiry",
+  "vulnerability_pattern": "Cross-chain timestamp comparison without clock synchronization",
+  "exploit_instance": {
+    "protocol": "Renzo",
+    "loss": "Denial of service on price updates; stale oracle data preventing accurate valuation",
+    "date": "2024-04",
+    "severity": "MEDIUM",
+    "entry_function": "_updatePrice",
+    "steps": [
+      "L1 bridge encodes price data with current L1 block.timestamp via abi.encode",
+      "Cross-chain messaging protocol transmits data from L1 to L2 destination bridge",
+      "L2 bridge receives message and invokes _updatePrice with L1-derived timestamp",
+      "Contract validates timestamp by comparing against L2 block.timestamp",
+      "Transaction reverts with InvalidTimestamp when L1 timestamp exceeds L2 timestamp due to sequencer drift"
+    ],
+    "code_snippet": "if (_timestamp > block.timestamp) {\n    revert InvalidTimestamp(_timestamp);\n}"
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "L1 block.timestamp is greater than L2 block.timestamp at execution time",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Cross-chain message containing L1 timestamp is pending execution on L2",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Message sender is authorized bridge contract on L2",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Smart contracts on different chains often assume temporal consistency between block.timestamps across networks",
+    "L2 sequencers (Arbitrum, Optimism) maintain independent clocks that may drift up to 24 hours behind or 1 hour ahead of L1 time",
+    "The validation logic treats the source chain timestamp as a deadline that must not exceed the destination chain's current time",
+    "When sequencer downtime or clock skew causes L2 time to lag behind L1, the future-timestamp check incorrectly rejects valid updates",
+    "This creates a liveness failure where legitimate price updates cannot be processed until L2 clock catches up, breaking price feed functionality"
+  ],
+  "metadata": {
+    "solodit_id": "33501",
+    "source_link": "https://code4rena.com/reports/2024-04-renzo",
+    "quality_score": 5,
+    "tags": [
+      "Timing",
+      "block.number vs block.timestamp"
+    ],
+    "ingested_at": "2026-02-19T03:26:09.247216+00:00",
+    "title": "[M-06] `L1::xRenzoBridge` and `L2::xRenzoBridge` uses the `block.timestamp` as dependency, which can cause issues",
+    "impact": "MEDIUM"
+  }
+}

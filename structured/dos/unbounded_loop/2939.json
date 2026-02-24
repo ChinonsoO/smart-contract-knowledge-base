@@ -1,0 +1,61 @@
+{
+  "entry_id": "dos/unbounded_loop#2939",
+  "category": "dos",
+  "subcategory": "unbounded_loop",
+  "vulnerability_pattern": "Push Pattern Payment",
+  "exploit_instance": {
+    "protocol": "Putty",
+    "loss": "User funds locked (DoS)",
+    "date": "2022-06",
+    "severity": "Medium",
+    "entry_function": "withdraw",
+    "steps": [
+      "User calls withdraw() to retrieve escrowed strike amount",
+      "Contract calculates fee and attempts to transfer fee to owner() address using safeTransfer",
+      "Owner address is either zero address (for ERC20 reverting on zero) or malicious contract (ERC777 tokensReceived hook revert)",
+      "Fee transfer reverts, causing entire withdraw transaction to revert due to atomicity",
+      "User cannot withdraw strike amount; funds remain locked in contract"
+    ],
+    "code_snippet": "if (fee > 0) {\n    feeAmount = (order.strike * fee) / 1000;\n    ERC20(order.baseAsset).safeTransfer(owner(), feeAmount);\n}\nERC20(order.baseAsset).safeTransfer(msg.sender, order.strike - feeAmount);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "fee > 0",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "owner() is zero address or malicious contract",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "baseAsset is ERC777 or ERC20 reverting on zero address",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The withdraw function couples user fund retrieval with an external token transfer to the owner for fee collection",
+    "External calls to untrusted addresses introduce a reversion risk if the recipient implements reverting behavior",
+    "If the owner is set to zero or a contract with reverting receive hooks, the fee transfer fails and reverts the transaction",
+    "This propagation blocks all user withdrawals, constituting a denial of service on the withdrawal function"
+  ],
+  "metadata": {
+    "solodit_id": "2939",
+    "source_link": "https://code4rena.com/reports/2022-06-putty",
+    "quality_score": 4,
+    "tags": [
+      "DOS",
+      "ERC20",
+      "ERC777",
+      "Withdraw Pattern"
+    ],
+    "ingested_at": "2026-02-18T23:56:24.342869+00:00",
+    "title": "[M-06] [Denial-of-Service] Contract Owner Could Block Users From Withdrawing Their Strike",
+    "impact": "MEDIUM"
+  }
+}

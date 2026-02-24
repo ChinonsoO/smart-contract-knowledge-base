@@ -1,0 +1,64 @@
+{
+  "entry_id": "arithmetic/division_before_multiplication#6205",
+  "category": "arithmetic",
+  "subcategory": "division_before_multiplication",
+  "vulnerability_pattern": "Division-after-multiplication rounding causes identical borrow and liquidation thresholds, leaving no safety buffer; taking the maximum allowed debt can immediately satisfy the liquidation condition due to equality edge cases and price-kind overlap.",
+  "exploit_instance": {
+    "protocol": "Papr (Backed) - Code4rena audit finding [H-04]",
+    "loss": "User can be liquidated immediately after borrowing the maximum, incurring liquidation penalties and potential collateral loss; protocol may accrue uncovered/bad debt due to forced liquidations at the boundary.",
+    "date": "2022-12",
+    "severity": "HIGH",
+    "entry_function": "startLiquidationAuction",
+    "steps": [
+      "User deposits collateral and computes maximum borrowable debt from collateral value and target price.",
+      "User borrows exactly up to the maximum allowed debt (passes the borrow-side check).",
+      "In the same block, an actor initiates liquidation using an oracle price kind that can match the borrow-side price, making the liquidation threshold equal to the borrowed amount.",
+      "Because liquidation uses a strict inequality (`<`) instead of `<=`, the position is considered liquidatable at exact equality and collateral can be seized/auctioned."
+    ],
+    "code_snippet": "function _maxDebt(uint256 totalCollateraValue, uint256 cachedTarget) internal view returns (uint256) {\n    uint256 maxLoanUnderlying = totalCollateraValue * maxLTV;\n    return maxLoanUnderlying / cachedTarget;\n}\n\n// borrowing allows equality\nif (newDebt > max) revert IPaprController.ExceedsMaxDebt(newDebt, max);\n\n// liquidation triggers at equality due to strict '<'\nif (info.debt < _maxDebt(oraclePrice * info.count, cachedTarget)) {\n    revert IPaprController.NotLiquidatable();\n}\n"
+  },
+  "constraints": [
+    {
+      "type": "ECONOMIC",
+      "condition": "Borrow-side maximum LTV and liquidation threshold are derived from the same `_maxDebt` formula, so there is no intentional buffer between 'max borrow' and 'liquidatable'.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Liquidation can be executed in the same block after borrowing, allowing immediate boundary liquidation before the user can react (add collateral/repay).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Oracle price used for liquidation (e.g., TWAP) can equal the price used for borrowing (e.g., LOWER is min(SPOT,TWAP)), so the computed max debt can match across both paths.",
+      "required": false,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "An external liquidator/MEV actor is able to call the liquidation entry point when the liquidation condition is satisfied.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Both borrowing and liquidation compute the threshold debt using the same multiply-then-divide math: `totalCollateralValue * maxLTV / target`, which can produce identical boundary values.",
+    "Borrowing permits `newDebt == max` because it only reverts on `newDebt > max`.",
+    "Liquidation considers a position liquidatable when `info.debt >= maxDebt` because it only blocks liquidation when `info.debt < maxDebt`; equality passes the check.",
+    "Since the liquidation oracle price kind can match the borrow-side price (LOWER can equal TWAP), a user who borrows the maximum can immediately satisfy liquidation conditions, enabling same-block liquidation and associated losses."
+  ],
+  "metadata": {
+    "solodit_id": "6205",
+    "source_link": "https://code4rena.com/reports/2022-12-backed",
+    "quality_score": 4,
+    "tags": [
+      "Liquidation",
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T17:57:26.071497+00:00",
+    "title": "[H-04] Users may be liquidated right after taking maximal debt",
+    "impact": "HIGH"
+  }
+}

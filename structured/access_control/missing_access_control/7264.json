@@ -1,0 +1,57 @@
+{
+  "entry_id": "access_control/missing_access_control#7264",
+  "category": "access_control",
+  "subcategory": "missing_access_control",
+  "vulnerability_pattern": "Overly strict access control on a public value-settling function causes funds to become unavailable if the sole authorized caller is unable or unwilling to execute it, leading to permanent fee/asset lockup",
+  "exploit_instance": {
+    "protocol": "Clober (Spearbit audit)",
+    "loss": "DAO and host fee balances can become permanently locked (unclaimable) if the only authorized caller (host) loses access or is misconfigured",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "collectFees()",
+    "steps": [
+      "Fees accrue in the contract, increasing internal fee balances (e.g., _baseFeeBalance and _quoteFeeBalance) above the 1-unit sentinel.",
+      "A non-host user attempts to call collectFees() to distribute accumulated fees to the fixed recipients, but the call reverts due to require(msg.sender == _host()).",
+      "The host account becomes unavailable (lost key), incorrectly transferred, or refuses to call collectFees(), preventing any successful execution.",
+      "As a result, both DAO and host fee portions remain stuck in the contract indefinitely because no alternative authorized pathway exists to trigger distribution."
+    ],
+    "code_snippet": "function collectFees() external nonReentrant {\n    require(msg.sender == _host(), Errors.ACCESS); // @audit only host authorized\n    if (_baseFeeBalance > 1) {\n        _collectFees(_baseToken, _baseFeeBalance - 1);\n        _baseFeeBalance = 1;\n    }\n    if (_quoteFeeBalance > 1) {\n        _collectFees(_quoteToken, _quoteFeeBalance - 1);\n        _quoteFeeBalance = 1;\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Caller must equal the market host address (_host()) to invoke collectFees(); all other callers revert",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Fee balances must be greater than the 1-unit sentinel (e.g., _baseFeeBalance > 1 and/or _quoteFeeBalance > 1) for any distribution to occur",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "If the host loses keys, is misconfigured, or never calls collectFees(), distribution cannot be triggered at any later time by anyone else",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The function that releases accrued fees is the sole mechanism to move fee balances out to recipients, so availability of this function directly affects fund accessibility.",
+    "An inline require restricts collectFees() to only the host, creating a single point of failure for fee distribution.",
+    "Because the recipients are fixed addresses (host and treasury/DAO), restricting who can trigger the transfer is unnecessary for security and instead introduces liveness risk.",
+    "If the authorized host cannot call the function (lost access or incorrect transfer), accumulated fees cannot be released, causing indefinite lockup of both host and DAO portions."
+  ],
+  "metadata": {
+    "solodit_id": "7264",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Clober-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Access Control"
+    ],
+    "ingested_at": "2026-02-18T17:49:35.849075+00:00",
+    "title": "DAO fees potentially unavailable due to overly strict access control",
+    "impact": "MEDIUM"
+  }
+}

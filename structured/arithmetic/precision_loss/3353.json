@@ -1,0 +1,57 @@
+{
+  "entry_id": "arithmetic/precision_loss#3353",
+  "category": "arithmetic",
+  "subcategory": "precision_loss",
+  "vulnerability_pattern": "Incorrect fixed-point arithmetic due to missing token-decimal normalization in price/reserve computations, causing precision loss and mis-scaled results when assets do not use 18 decimals",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Incorrect LP token price output (orders-of-magnitude under/overpricing) leading to misvaluation-dependent downstream losses (e.g., bad collateral valuation or mispriced trades)",
+    "date": "2022-08",
+    "severity": "HIGH",
+    "entry_function": "getPrice(address pair)",
+    "steps": [
+      "Use an LP pair whose underlying tokens have decimals != 18 (e.g., USDC with 6 decimals paired with WETH).",
+      "Call the LP-pricing function that multiplies reserves with 18-decimal WAD math (e.g., mulWadDown) without first scaling reserves to a common 1e18 basis.",
+      "The intermediate products are divided by 1e18 assuming 18-decimal inputs, causing precision loss/mis-scaling and returning a materially wrong LP price.",
+      "Any consumer of this oracle value (valuation, collateral checks, position sizing) operates on the incorrect price, enabling faulty accounting or economic exploitation."
+    ],
+    "code_snippet": "function getPrice(address pair) external view returns (uint) {\n    (uint r0, uint r1,) = IUniswapV2Pair(pair).getReserves();\n\n    // 2 * sqrt(r0 * r1 * p0 * p1) / totalSupply\n    return FixedPointMathLib.sqrt(\n        r0\n        .mulWadDown(r1)\n        .mulWadDown(oracle.getPrice(IUniswapV2Pair(pair).token0()))\n        .mulWadDown(oracle.getPrice(IUniswapV2Pair(pair).token1()))\n    )\n    .mulDivDown(2e27, IUniswapV2Pair(pair).totalSupply());\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "At least one underlying token in the LP pair uses decimals different from 18, so reserves returned by getReserves() are not 18-decimal scaled.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The pricing logic uses 18-decimal fixed-point helpers (e.g., mulWadDown with WAD=1e18) directly on raw reserve values without normalizing by token decimals.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "An actor (or integrated contract) can invoke the oracle price function or otherwise cause it to be used for LP valuation.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Uniswap V2 reserves are stored in each token's native decimals, so reserve0/reserve1 scales differ when token decimals differ.",
+    "The implementation applies WAD-based multiplication (division by 1e18) assuming both reserve inputs are already 18-decimal fixed-point numbers.",
+    "When a reserve is, for example, 6 decimals, treating it as 18 decimals introduces an implicit 1e12 scaling error, which propagates through the sqrt and final division.",
+    "This produces a materially incorrect LP token price (demonstrated with USDC/WETH yielding ~0.1027 instead of ~102728 after 1e18 scaling), which can break any downstream logic relying on accurate oracle prices."
+  ],
+  "metadata": {
+    "solodit_id": "3353",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 4,
+    "tags": [
+      "Decimals"
+    ],
+    "ingested_at": "2026-02-18T18:01:38.133906+00:00",
+    "title": "H-5: `UniV2LPOracle` will malfunction if token0 or token1's `decimals != 18`",
+    "impact": "HIGH"
+  }
+}

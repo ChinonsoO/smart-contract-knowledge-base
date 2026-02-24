@@ -1,0 +1,60 @@
+{
+  "entry_id": "frontrunning_mev/slippage_protection_failure#6658",
+  "category": "frontrunning_mev",
+  "subcategory": "slippage_protection_failure",
+  "vulnerability_pattern": "Missing Slippage Protection in DEX Swaps",
+  "exploit_instance": {
+    "protocol": "Blueberry",
+    "loss": "Majority of user withdrawal funds stolen via sandwich attack",
+    "date": "2023-02",
+    "severity": "MEDIUM",
+    "entry_function": "closePosition",
+    "steps": [
+      "User initiates position withdrawal via closePosition or closePositionFarm, triggering a Uniswap V3 swap to convert collateral to debt tokens",
+      "Contract executes swap with sqrtPriceLimitX96 set to boundary values (MAX_SQRT_RATIO-1 or MIN_SQRT_RATIO+1), accepting any execution price",
+      "MEV bot observes transaction in mempool and executes front-running trade to push pool price to extreme values",
+      "Victim's swap executes at manipulated unfavorable rate, receiving minimal tokens",
+      "MEV bot back-runs to restore price and captures the profit from the price differential"
+    ],
+    "code_snippet": "swapPool.swap(\n    address(this),\n    !isTokenA,\n    int256(amountToSwap),\n    isTokenA\n        ? UniV3WrappedLibMockup.MAX_SQRT_RATIO - 1 \n        : UniV3WrappedLibMockup.MIN_SQRT_RATIO + 1, \n    abi.encode(address(this))\n);"
+  },
+  "constraints": [
+    {
+      "type": "ECONOMIC",
+      "condition": "Low liquidity in the DEX pool to allow meaningful price manipulation by attacker",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Transaction visible in public mempool before execution enabling sandwich attack",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "User has an active leveraged position requiring token swap during withdrawal",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "User withdrawal from leveraged position requires swapping returned collateral for debt token on Uniswap V3 to repay loans",
+    "The swap function parameter sqrtPriceLimitX96 is hardcoded to boundary values instead of a user-defined slippage tolerance",
+    "This configuration accepts any execution price, effectively removing slippage protection normally enforced by Uniswap V3",
+    "MEV searchers can sandwich the transaction by pushing the pool price to extremes before the swap and reversing after execution",
+    "The price manipulation causes the user to receive near-zero tokens from the swap while the attacker captures the value difference as profit"
+  ],
+  "metadata": {
+    "solodit_id": "6658",
+    "source_link": "https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/130",
+    "quality_score": 5,
+    "tags": [
+      "Front-Running",
+      "Slippage"
+    ],
+    "ingested_at": "2026-02-19T00:22:07.045572+00:00",
+    "title": "M-11: Withdrawals from IchiVaultSpell have no slippage protection so can be frontrun, stealing all user funds",
+    "impact": "MEDIUM"
+  }
+}

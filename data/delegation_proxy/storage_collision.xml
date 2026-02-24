@@ -1,0 +1,166 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="delegation_proxy" subcategory="storage_collision">
+  <vulnerability category="delegation_proxy" subcategory="storage_collision">
+    <pattern>storage_collision_via_missing_inheritance_gap</pattern>
+    <exploit>
+      <protocol>Rubicon</protocol>
+      <loss>State variable corruption and unintended contract behavior</loss>
+      <date>2022-05</date>
+      <severity>MEDIUM</severity>
+      <entry_function>upgradeTo</entry_function>
+      <steps>
+        <step index="1">Deploy upgradeable contract inheritance chain without storage gap declarations in parent contracts</step>
+        <step index="2">Upgrade base contract implementation to append new state variables at the end of its storage layout</step>
+        <step index="3">New base variables occupy storage slots previously allocated to child contract variables</step>
+        <step index="4">Child contract state variables are overwritten causing logic corruption or fund locking</step>
+      </steps>
+      <code_snippet>uint256[50] private __gap;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Contract uses upgradeable proxy pattern with multi-level inheritance</precondition>
+      <precondition type="state" level="REQUIRED">Base contracts lack reserved storage gap arrays</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Privilege to execute contract upgrade mechanism</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Upgradeable proxy architectures store all state in the proxy contract following the implementation's layout</step>
+      <step index="2">Solidity sequentially allocates storage slots starting from base contracts through inheritance chain</step>
+      <step index="3">Absence of explicit storage gaps creates tightly packed layouts with no room for base contract expansion</step>
+      <step index="4">Appending variables to base contracts during upgrades shifts subsequent storage slot assignments</step>
+      <step index="5">Storage pointer collision causes new base variables to overlap with existing inherited contract state</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>2504</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-05-rubicon</source_link>
+      <quality_score>4</quality_score>
+      <tags>Storage Gap, Upgradable</tags>
+      <ingested_at>2026-02-18T23:16:15.135582+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="delegation_proxy" subcategory="storage_collision">
+    <pattern>Unbounded growth of on-chain storage in a fixed-size state account (delegate/proxy-style state container), enabling storage exhaustion and permanent denial-of-service.</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Permanent denial-of-service of new deposits once the fixed-size state account storage is exhausted (no further deposits possible).</loss>
+      <date>2023-12</date>
+      <severity>HIGH</severity>
+      <entry_function>deposit()</entry_function>
+      <steps>
+        <step index="1">Identify that each call to deposit() appends new entries to multiple storage collections without any cap or reclamation.</step>
+        <step index="2">Call deposit() repeatedly using the minimum possible position size to minimize cost while maximizing the number of stored entries.</step>
+        <step index="3">Continue until the fixed-size data account reaches its maximum allocated size, causing subsequent deposit() calls to fail due to insufficient storage.</step>
+        <step index="4">After exhaustion, observe that no user can successfully deposit anymore, creating a permanent DoS until state is migrated or resized (if possible).</step>
+      </steps>
+      <code_snippet>function deposit(...) external {
+    // ...
+    positionAccounts.push(positionAccount);
+    mapPositionAccountPdaAta[positionAccount] = pdaAta;
+    mapPositionAccountLiquidity[positionAccount] = liquidity;
+    // ...
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Contract state is stored in a fixed-size on-chain data account with a hard size limit (e.g., ~10 KiB) that cannot be resized by the deployed program/compiler toolchain.</precondition>
+      <precondition type="state" level="REQUIRED">deposit() grows multiple persistent storage structures (array + mappings) per call and does not prune/clear entries on withdrawal or otherwise reclaim space.</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Minimum deposit/position size is sufficiently small (or not enforced), allowing an attacker to perform many deposits at low cost to accelerate state growth.</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">deposit() is publicly callable without privileged access controls that would limit an attacker from spamming deposits.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The program stores its state in a single fixed-size data account with a maximum allocation, so total writable storage is bounded.</step>
+      <step index="2">Each deposit() call adds new persistent entries to multiple storage variables, monotonically increasing total state size.</step>
+      <step index="3">Because there is no cap on the number of deposits (and no effective storage reclamation), an attacker can force the state to reach the allocation limit by repeating deposits.</step>
+      <step index="4">Once the allocation limit is hit, subsequent writes revert/fail due to insufficient space, preventing any further deposits and producing a permanent denial-of-service for normal users.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>30022</solodit_id>
+      <source_link>https://code4rena.com/reports/2023-12-autonolas</source_link>
+      <quality_score>4</quality_score>
+      <tags>DOS, Denial-Of-Service, Storage Collision</tags>
+      <ingested_at>2026-02-18T18:58:40.376084+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="delegation_proxy" subcategory="storage_collision">
+    <pattern>Upgradeable proxy storage layout collision from missing storage gaps in multi-level inheritance</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Vault storage corruption after upgrade leading to broken vault behavior and potentially stuck assets</loss>
+      <date>2022-09</date>
+      <severity>MEDIUM</severity>
+      <entry_function>upgradeTo/upgradeToAndCall (UUPS upgrade path)</entry_function>
+      <steps>
+        <step index="1">Deploy an upgradeable vault implementation that inherits multiple parent contracts, some of which define storage variables but do not reserve storage gaps.</step>
+        <step index="2">Later, create a new implementation version that adds one or more new state variables to a non-gap parent contract in the inheritance chain.</step>
+        <step index="3">Upgrade the proxy to the new implementation via the UUPS upgrade function, causing the proxy to interpret storage slots using the new layout.</step>
+        <step index="4">Previously stored state is read/written at incorrect slots, corrupting vault configuration/accounting and potentially breaking withdrawals or other core actions.</step>
+      </steps>
+      <code_snippet>abstract contract BaseStrategyVault is Initializable, IStrategyVault {
+    // Storage gap for future potential upgrades
+    uint256[45] private __gap;
+}
+
+abstract contract BalancerStrategyBase is BaseStrategyVault, UUPSUpgradeable {
+    // Storage gap for future potential upgrades
+    uint256[100] private __gap;
+}
+</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED" inferred="true">An authorized upgrader (or compromised upgrade authority) can execute the UUPS upgrade on the proxy to a new implementation</precondition>
+      <precondition type="state" level="REQUIRED">At least one parent contract in the upgradeable inheritance chain lacks a storage gap and a later version introduces new state variables in that parent (or changes storage ordering)</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">The proxy already holds meaningful persisted state (deposits/config/accounting) such that layout corruption causes observable malfunction or asset lock</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">In upgradeable proxies, the proxy storage is reused across implementation versions, so storage layout must remain compatible.</step>
+      <step index="2">Multi-level inheritance increases risk: adding variables in an upstream parent can shift the storage offsets for downstream contracts.</step>
+      <step index="3">Only some bases reserve space via __gap; several intermediate mixins do not, so future variable additions there can collide with existing slots.</step>
+      <step index="4">Upgrading to an implementation with an altered parent layout can corrupt vault state, breaking core logic and potentially trapping assets.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3341</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Storage Gap, Upgradable</tags>
+      <ingested_at>2026-02-18T18:58:54.938670+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="delegation_proxy" subcategory="storage_collision">
+    <pattern>Unchecked bit-width truncation when packing values into a shared storage word, allowing out-of-range inputs to overwrite adjacent fields (storage-slot bitfield collision).</pattern>
+    <exploit>
+      <protocol>Spearbit</protocol>
+      <loss>Access control bypass: overwrite adjacent packed flag(s) in a shared slot (e.g., disable LP allowlist / restrictions), enabling unauthorized pool joins and other state manipulation; direct fund loss not specified.</loss>
+      <date>unknown</date>
+      <severity>HIGH</severity>
+      <entry_function>updateWeightsGradually() / enableTradingWithWeights() -&gt; _startGradualWeightChange(startTime,endTime,...)</entry_function>
+      <steps>
+        <step index="1">Identify that multiple critical fields are bit-packed into a single 32-byte word and set via an insert function that clears only the target bit range but does not mask the input value to that bit width.</step>
+        <step index="2">Craft an out-of-range value for a field intended to be 32-bit (e.g., endTime) such that higher bits spill into neighboring offsets in the packed word.</step>
+        <step index="3">Call a privileged configuration function that writes the crafted value into the packed storage word (e.g., updateWeightsGradually or enableTradingWithWeights), causing adjacent flags/timestamps/fee parameters to be overwritten.</step>
+        <step index="4">Leverage the overwritten adjacent field (e.g., flip the LP restriction/allowlist boolean off) to perform actions that were previously disallowed (e.g., anyone can call joinPool).</step>
+      </steps>
+      <code_snippet>function insertUint32(bytes32 word,uint256 value,uint256 offset) internal pure returns (bytes32) {
+    bytes32 clearedWord = bytes32(uint256(word) &amp; ~((2**32 - 1) &lt;&lt; offset));
+    return clearedWord | bytes32(value &lt;&lt; offset);
+}
+
+// If `value` exceeds 32 bits, higher bits are not stripped and can overwrite adjacent packed fields.</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Attacker must control a caller role capable of setting the packed fields (e.g., Manager via updateWeightsGradually or Owner via enableTradingWithWeights), or otherwise influence those parameters.</precondition>
+      <precondition type="state" level="REQUIRED">Contract uses a shared packed storage word for multiple fields, and the write helper clears only the target range without masking the input to the intended bit-width (e.g., uint32).</precondition>
+      <precondition type="state" level="REQUIRED">The provided startTime/endTime values are not validated to be &lt;= type(uint32).max before packing, allowing out-of-range values with high bits set.</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">There exists a meaningful restricted action gated by an adjacent packed flag (e.g., LP allowlist / restrict LP gating joinPool) such that flipping it yields exploitable value or policy bypass.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Multiple variables are bit-packed into a single 32-byte slot; correctness depends on each inserted value being constrained to its allotted bit width.</step>
+      <step index="2">The insertion helper clears exactly the destination 32-bit window but then ORs in `value &lt;&lt; offset` without first masking `value` to 32 bits.</step>
+      <step index="3">If `value` contains bits above the lowest 32, those bits land in higher positions and overlap adjacent packed fields, effectively enabling storage collision within the same slot.</step>
+      <step index="4">By supplying an out-of-range endTime/startTime through a privileged setter, an attacker can deterministically flip neighboring booleans/timestamps/fee fields, causing access-control or configuration invariants (e.g., LP restriction) to be violated.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7085</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Gauntlet-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Storage Collision</tags>
+      <ingested_at>2026-02-18T18:59:06.775858+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

@@ -1,0 +1,59 @@
+{
+  "entry_id": "staking_rewards/reward_rate_manipulation#6638",
+  "category": "staking_rewards",
+  "subcategory": "reward_rate_manipulation",
+  "vulnerability_pattern": "Mismatched decimal precision between reward accumulator and token decimals causing reward underpayment",
+  "exploit_instance": {
+    "protocol": "Blueberry",
+    "loss": "Users receive approximately 10^9 times fewer reward tokens than entitled (substantial reward loss due to precision truncation)",
+    "date": "2023-02",
+    "severity": "HIGH",
+    "entry_function": "burn(uint256 id, uint256 amount)",
+    "steps": [
+      "User closes farming position by calling burn() on wrapped ICHI farm contract to withdraw LP tokens and claim rewards",
+      "Contract harvests pending ICHI v1 rewards (9 decimals) from farm, converts them to ICHI v2 (18 decimals), and retrieves pool info with 9-decimal accumulators",
+      "Contract calculates reward share by multiplying 9-decimal accumulator by 18-decimal LP amount and incorrectly dividing by 1e18, yielding 9-decimal precision result",
+      "Contract transfers the truncated 9-decimal value to user as an 18-decimal token, resulting in massive underpayment of farming rewards"
+    ],
+    "code_snippet": "uint256 stIchi = (stIchiPerShare * amount).divCeil(1e18);\nuint256 enIchi = (enIchiPerShare * amount) / 1e18;"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Contract must have accumulated rewards where enIchiPerShare > stIchiPerShare",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Caller must hold WIchiFarm ERC-1155 tokens representing the farming position being closed",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Non-zero reward difference must exist between current and initial share values to trigger transfer",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "ICHI v1 reward token uses 9 decimals while ICHI v2 uses 18 decimals, requiring conversion and careful scaling",
+    "The ICHI farm's accIchiPerShare accumulator maintains 9-decimal precision consistent with legacy ICHI v1 token",
+    "The burn function assumes 18-decimal precision for accumulators and divides by 1e18, but since inputs are 9-decimal, the result loses 9 digits of precision",
+    "Transferring this truncated value to the 18-decimal ICHI v2 token effectively divides the intended reward amount by 10^9, causing users to receive substantially fewer tokens than entitled"
+  ],
+  "metadata": {
+    "solodit_id": "6638",
+    "source_link": "https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/319",
+    "quality_score": 5,
+    "tags": [
+      "Configuration",
+      "Decimals",
+      "Deposit/Reward tokens"
+    ],
+    "ingested_at": "2026-02-19T03:21:12.601642+00:00",
+    "title": "H-1: Too few `ICHI` v2 farming reward tokens transferred to the user due to incorrect decimal precision",
+    "impact": "HIGH"
+  }
+}

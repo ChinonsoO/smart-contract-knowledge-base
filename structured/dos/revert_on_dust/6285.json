@@ -1,0 +1,60 @@
+{
+  "entry_id": "dos/revert_on_dust#6285",
+  "category": "dos",
+  "subcategory": "revert_on_dust",
+  "vulnerability_pattern": "Revert on Dust via Exact Amount Underflow",
+  "exploit_instance": {
+    "protocol": "Cooler",
+    "loss": "Total collateral forfeiture due to forced default",
+    "date": "2023-01",
+    "severity": "MEDIUM",
+    "entry_function": "repay",
+    "steps": [
+      "Attacker monitors mempool for borrower attempting full repayment of loan near expiry",
+      "Attacker front-runs with a dust payment (1 wei) to reduce the remaining loan principal",
+      "Borrower's repayment transaction attempts to subtract original amount from reduced principal, causing integer underflow",
+      "Transaction reverts, borrower misses expiry deadline, and collateral is liquidated"
+    ],
+    "code_snippet": "function repay (uint256 loanID, uint256 repaid) external {\n    Loan storage loan = loans[loanID];\n    if (block.timestamp > loan.expiry) revert Default();\n    uint256 decollateralized = loan.collateral * repaid / loan.amount;\n    if (repaid == loan.amount) delete loans[loanID];\n    else {\n        loan.amount -= repaid; // Underflows if dust payment reduced loan.amount below repaid\n        loan.collateral -= decollateralized;\n    }\n    debt.transferFrom(msg.sender, loan.lender, repaid);\n    collateral.transfer(owner, decollateralized);\n}"
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "Attacker must be able to front-run borrower's repayment transaction in the same block before expiry",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Loan must be active with outstanding principal and block.timestamp must be within expiry threshold",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must possess and spend dust amount (>=1 wei) of the debt token to trigger partial repayment",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Identify that the repayment function enforces strict accounting where any overpayment causes subtraction underflow due to lack of minimum bound checks",
+    "Recognize that partial repayments modify the state variable loan.amount, creating a discrepancy with the borrower's anticipated full repayment amount",
+    "Determine that front-running a dust payment creates an arithmetic condition where repaid > loan.amount, triggering revert on underflow instead of closing the loan",
+    "Conclude that the revert prevents timely repayment, allowing expiry to pass and forcing collateral seizure via default logic"
+  ],
+  "metadata": {
+    "solodit_id": "6285",
+    "source_link": "https://github.com/sherlock-audit/2023-01-cooler-judging/issues/218",
+    "quality_score": 4,
+    "tags": [
+      "Business Logic",
+      "Dust",
+      "Front-Running",
+      "Revert By Sending Dust"
+    ],
+    "ingested_at": "2026-02-18T23:50:39.721472+00:00",
+    "title": "M-4: Dust amounts can cause payments to fail, leading to default",
+    "impact": "MEDIUM"
+  }
+}

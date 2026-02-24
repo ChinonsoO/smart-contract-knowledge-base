@@ -1,0 +1,64 @@
+{
+  "entry_id": "arithmetic/division_before_multiplication#15982",
+  "category": "arithmetic",
+  "subcategory": "division_before_multiplication",
+  "vulnerability_pattern": "Integer division performed before applying a scaling/multiplication factor causes truncation to zero (or significant precision loss), leading to downstream arithmetic using an incorrect ratio/price and misvaluation of assets",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Collateral mispricing of Uniswap V3 LP NFT can undervalue a position and trigger unjust liquidations, causing loss of the NFT collateral or funds via liquidation",
+    "date": "2022-11",
+    "severity": "HIGH",
+    "entry_function": "UniswapV3OracleWrapper.getTokenPrice(uint256)",
+    "steps": [
+      "User deposits a Uniswap V3 LP NFT as collateral; protocol later calls getTokenPrice(tokenId) during health checks.",
+      "Oracle data computation derives sqrtPriceX96 using an expression that divides before applying sufficient scaling, so when token1Price > token0Price * 1e18 the ratio truncates to 0.",
+      "sqrtPriceX96 becomes 0 and is passed into LiquidityAmounts.getAmountsForLiquidity, which treats the position as entirely in token0 (amount1 ignored).",
+      "The LP NFT value is significantly undervalued (token0 is the lower-value asset), pushing the account health factor below threshold and enabling liquidation."
+    ],
+    "code_snippet": "if (oracleData.token1Decimal == oracleData.token0Decimal) {\n    oracleData.sqrtPriceX96 = uint160(\n        (SqrtLib.sqrt(\n            ((oracleData.token0Price * (10**18)) /\n                (oracleData.token1Price))\n        ) * 2**96) / 1E9\n    );\n}\n\n// When the inner division truncates to 0, sqrtPriceX96 becomes 0 and:\nif (sqrtRatioX96 <= sqrtRatioAX96) {\n    amount0 = getAmount0ForLiquidity(sqrtRatioAX96, sqrtRatioBX96, liquidity);\n}"
+  },
+  "constraints": [
+    {
+      "type": "ECONOMIC",
+      "condition": "Price ratio must be large enough that (token0Price * 1e18) / token1Price truncates to 0 (i.e., token1Price > token0Price * 1e18 under integer math).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "A Uniswap V3 LP NFT position is used as collateral and its valuation depends on sqrtPriceX96 passed into liquidity amount computation.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "A health check / account data calculation is performed after the price ratio moves into the truncation regime, before the user adjusts collateral or repays.",
+      "required": false,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "A liquidator (or any actor allowed by the protocol liquidation rules) can call liquidation once the health factor appears below threshold due to undervaluation.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The sqrtPriceX96 derivation computes a ratio using integer division before applying the large fixed-point scaling (2**96), so the intermediate can truncate to 0.",
+    "When the intermediate ratio is 0, sqrt(0) is 0, making sqrtPriceX96 equal to 0 despite a nonzero real price relationship.",
+    "LiquidityAmounts.getAmountsForLiquidity branches on sqrtRatioX96; if it is 0 it deterministically falls into the lowest-price branch and attributes all liquidity to amount0.",
+    "Misattributing liquidity composition undervalues the LP position (especially when token0 is lower value), reducing computed collateral value and enabling improper liquidation."
+  ],
+  "metadata": {
+    "solodit_id": "15982",
+    "source_link": "https://code4rena.com/reports/2022-11-paraspace",
+    "quality_score": 5,
+    "tags": [
+      "Precision Loss",
+      "Uniswap"
+    ],
+    "ingested_at": "2026-02-18T17:50:52.483286+00:00",
+    "title": "[H-09] UniswapV3 tokens of certain pairs will be wrongly valued, leading to liquidations",
+    "impact": "HIGH"
+  }
+}

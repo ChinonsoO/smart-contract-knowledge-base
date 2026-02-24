@@ -1,0 +1,99 @@
+{
+  "assignment": {
+    "category": "arithmetic",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "arithmetic.division_before_multiplication"
+    ],
+    "subcategory": "division_before_multiplication"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\nRedemption weight is a concept used in Juicebox to determine investor's eligible percentage of the non-locked funds. In redeemParams, JB721Delegate calculates user's share using:\n\n    uint256 _redemptionWeight = _redemptionWeightOf(_decodedTokenIds);\n    uint256 _total = _totalRedemptionWeight();\n    uint256 _base = PRBMath.mulDiv(_data.overflow, _redemptionWeight, _total);\n\n\\_totalRedemptionWeight eventually is implemented in DelegateStore:\n\n    for (uint256 _i; _i < _maxTierId; ) {\n      // Keep a reference to the stored tier.\n      _storedTier = _storedTierOf[_nft][_i + 1];\n      // Add the tier's contribution floor multiplied by the quantity minted.\n      weight +=\n        (_storedTier.contributionFloor *\n          (_storedTier.initialQuantity - _storedTier.remainingQuantity)) +\n        _numberOfReservedTokensOutstandingFor(_nft, _i, _storedTier);\n      unchecked {\n        ++_i;\n      }\n    }\n\nIf we pay attention to \\_numberOfReservedTokensOutstandingFor() call, we can see it is called with tierId = i, yet storedTier of i+1. It is definitely not the intention as for example, recordMintReservesFor() uses the function correctly:\n\n    function recordMintReservesFor(uint256 _tierId, uint256 _count)\n      external\n      override\n      returns (uint256[] memory tokenIds)\n    {\n      // Get a reference to the tier.\n      JBStored721Tier storage _storedTier = _storedTierOf[msg.sender][_tierId];\n      // Get a reference to the number of reserved tokens mintable for the tier.\n      uint256 _numberOfReservedTokensOutstanding = _numberOfReservedTokensOutstandingFor(\n        msg.sender,\n        _tierId,\n        _storedTier\n      );\n      ...\n\nThe impact of this bug is incorrect calculation of the weight of user's contributions. The `initialQuantity` and `remainingQuantity` values are taken from the correct tier, but `_reserveTokensMinted` minted is taken from previous tier. In the case where `_reserveTokensMinted` is smaller than correct value, for example tierID=0 which is empty, the outstanding value returned is larger, meaning weight is larger and redemptions are worth less. In the opposite case, where lower tierID has higher `_reserveTokensMinted`, the redemptions will receive *more* payout than they should.\n\n### Impact\n\nUsers of projects can receive less or more funds than they are eligible for when redeeming NFT rewards.\n\n### Proof of Concept\n\n1\\. Suppose we have a project with 2 tiers, reserve ratio = 50%, redemption ratio = 100%:\n\n|        |              |                  |                    |                 |                      |\n| ------ | ------------ | ---------------- | ------------------ | --------------- | -------------------- |\n| Tier   | Contribution | Initial quantity | Remaining quantity | Reserves minted | Reserves outstanding |\n| Tier 1 | 50           | 10               | 3                  | 1               | 2                    |\n| Tier 2 | 100          | 30               | 2                  | 8               | 2                    |\n\nWhen calculating totalRedemptionWeight(), the correct result is\n\n50 &ast; (10 - 3) + 2 + 100 &ast; (30-2) + 2 = 3154\n\nThe wrong result will be:\n\n50 &ast; (10 -3) + **4** + 100 &ast; (30-2) + **13**  = 3167\n\nTherefore, when users redeem NFT rewards, they will get less value than they are eligible for. Note that totalRedemptionWeight() has an *additional* bug where the reserve amount is not multiplied by the contribution, which is discussed in another submission. If it would be calculated correctly, the correct weight would be 3450.\n\n### Recommended Mitigation Steps\n\nChange the calculation to:\n\n    _numberOfReservedTokensOutstandingFor(_nft, _i+1, _storedTier);\n\n### Additional discussion\n\nLikelihood of impact is very high, because the conditions will arise naturally (different tiers, different reserve minted count for each tier, user calls redeem). \nSeverity of impact is high because users receive less or more tokens than they are eligible for.\n\nInitially I thought this bug could allow attacker to steal entire unlocked project funds, using a mint/burn loop. However, this would not be profitable because their calculated share of the funds would always be at most what they put in, because reserve tokens are printed out of thin air.\n\n**[mejango (Juicebox DAO) confirmed](https://github.com/code-423n4/2022-10-juicebox-findings/issues/193)** \n\n\n***\n \n",
+    "contest_id": "172",
+    "contest_link": "https://code4rena.com/contests/2022-10-juicebox-contest",
+    "contest_prize_txt": "$50,000 USDC",
+    "finders_count": 2,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 2,
+    "github_link": "https://github.com/code-423n4/2022-10-juicebox-findings/issues/193",
+    "id": "5807",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Aymen0909  0x52"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Trust"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Wrong Math"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "189",
+    "protocol_name": "Juicebox",
+    "protocols_protocol": {
+      "name": "Juicebox",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Bridge"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "h-05-redemption-weight-of-tiered-nfts-miscalculates-making-users-redeem-incorrect-amounts-bug-1-code4rena-juicebox-juicebox-contest-git",
+    "source_link": "https://code4rena.com/reports/2022-10-juicebox",
+    "sponsor_link": "https://twitter.com/juiceboxETH",
+    "sponsor_name": "Juicebox",
+    "summary": "\nThis bug report concerns the calculation of the redemption weight in the JB721Delegate contract of the Juicebox Protocol. The redemption weight is used to determine the eligible percentage of the non-locked funds for investors. The bug occurs in the calculation of the total redemption weight, which is implemented in the DelegateStore. When calculating the total redemption weight, the wrong reference is used for the number of reserved tokens mintable for the tier, which can lead to users receiving less or more funds than they are eligible for when redeeming NFT rewards.\n\nThe impact of this bug is high, as users can receive more or less funds than they are eligible for. A proof of concept was provided to illustrate the bug. The recommended mitigation step is to change the calculation to use the correct reference for the number of reserved tokens mintable for the tier. Additionally, the bug does not allow attackers to steal funds from the project, as the calculated share of the funds would always be at most what they put in.",
+    "title": "[H-05] Redemption weight of tiered NFTs miscalculates, making users redeem incorrect amounts - Bug #1"
+  }
+}

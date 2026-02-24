@@ -1,0 +1,316 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="collateral" subcategory="factor_manipulation">
+  <vulnerability category="collateral" subcategory="factor_manipulation">
+    <pattern>reserve-payout based on manipulable spot reserves enabling engineered loss compensation</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Drain of insurance/reserve funds via artificially inflated impermanent-loss compensation; attacker profits after repaying flash loan minus fees/slippage</loss>
+      <date>2021-12</date>
+      <severity>HIGH</severity>
+      <entry_function>VaderPoolV2.burn</entry_function>
+      <steps>
+        <step index="1">Maintain an LP position long enough for loss protection to become substantial (scales up to 100% over time).</step>
+        <step index="2">Take a flash loan of a large amount of one pool asset.</step>
+        <step index="3">Swap against the pool with the flash-loaned funds to heavily skew spot reserves and the implied price.</step>
+        <step index="4">Call burn/remove liquidity so the loss-compensation formula (based on current reserves) computes an artificially large impermanent loss.</step>
+        <step index="5">Receive reserve payout in the reserve/insurance token, then optionally re-add liquidity and swap back to restore pool balance, repaying the flash loan and keeping excess payout as profit.</step>
+      </steps>
+      <code_snippet>function burn(...) external returns (...) {
+    // burn computes impermanent loss using current pool reserves
+    // and routes a compensation payout from a reserve to the LP
+    (uint256 reserve0, uint256 reserve1,) = getReserves();
+    uint256 il = VaderMath.calculateImpermanentLoss(reserve0, reserve1, ...);
+    // router then pays il in reserve token to LP
+    // reserve.pay(lp, il);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Attacker must be a liquidity provider with a position eligible for impermanent-loss protection payout.</precondition>
+      <precondition type="timing" level="REQUIRED">Protection must have accrued (e.g., linear vesting up to full coverage over ~1 year) to make the payout large enough to exceed fees/slippage.</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker must be able to access sufficient short-term capital (flash loan) to materially skew reserves and the spot price used in the payout calculation.</precondition>
+      <precondition type="state" level="REQUIRED">Impermanent-loss payout is computed from instantaneous reserves/spot price without manipulation-resistant pricing (e.g., TWAP/oracle), and a reserve holds enough funds to pay out.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The protocol refunds impermanent loss to LPs from a reserve when liquidity is burned/removed.</step>
+      <step index="2">The impermanent-loss amount is computed using the pool's current reserves, which reflect the current spot price and can be changed by trades.</step>
+      <step index="3">A flash loan enables an attacker to temporarily perform large swaps that skew reserves within a single transaction/block, inflating the computed impermanent loss for their LP position.</step>
+      <step index="4">By burning liquidity during this manipulated state, the attacker triggers an oversized reserve payout while their underlying LP value can be restored by reversing trades, leaving net profit after fees.</step>
+      <step index="5">Using a manipulation-resistant price source (TWAP/oracle) would decouple payout computation from transient reserve manipulation and prevent this factor-manipulation drain.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>1239</solodit_id>
+      <source_link>https://code4rena.com/reports/2021-12-vader</source_link>
+      <quality_score>4</quality_score>
+      <tags>Flash Loan, Lending Pool</tags>
+      <ingested_at>2026-02-18T18:52:14.182020+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="collateral" subcategory="factor_manipulation">
+    <pattern>Split-Order Price Manipulation via Flash Loan</pattern>
+    <exploit>
+      <protocol>WooFi</protocol>
+      <loss>Full pool drainage (~100K WOO)</loss>
+      <date>2024-03</date>
+      <severity>HIGH</severity>
+      <entry_function>swap</entry_function>
+      <steps>
+        <step index="1">Flash loan large amount of target token to obtain sufficient capital without collateral requirements</step>
+        <step index="2">Split single large swap into multiple smaller iterations to bypass per-transaction limits (maxNotionalSwap/maxGamma)</step>
+        <step index="3">Manipulate internal AMM price significantly away from market price due to absence of external oracle bounds</step>
+        <step index="4">Execute reverse swap using minimal output token to extract inflated amount of input token at manipulated price</step>
+        <step index="5">Repay flash loan principal and retain surplus as profit, effectively draining liquidity from the pool</step>
+      </steps>
+      <code_snippet>function swap(address fromToken, address toToken, uint256 fromAmount, uint256 minToAmount, address payable to, address rebateTo) external payable returns (uint256 realToAmount)</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">Target token lacks active Chainlink price feed or external oracle validation in the AMM</precondition>
+      <precondition type="state" level="REQUIRED">Pool maintains sufficient liquidity reserves of both swap tokens to support large trade volumes</precondition>
+      <precondition type="access" level="REQUIRED">Flash loan provider available to supply capital exceeding pool safety thresholds</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The AMM pricing mechanism uses safety bounds (maxGamma/maxNotionalSwap) and external oracle prices to prevent market manipulation</step>
+      <step index="2">When external oracle data is unavailable for specific tokens, the internal price calculation becomes susceptible to manipulation through large order flow</step>
+      <step index="3">Per-transaction safety limits can be circumvented by atomically executing multiple smaller swaps that cumulatively exceed the safety threshold</step>
+      <step index="4">Flash loans enable attackers to amplify position size without capital constraints, allowing sufficient volume to move internal prices significantly</step>
+      <step index="5">Price manipulation creates arbitrage opportunity where the attacker extracts more value from the pool than deposited, resulting in liquidity drainage</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>31886</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>Flash Loan, Lending Pool</tags>
+      <ingested_at>2026-02-18T23:15:44.112341+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="collateral" subcategory="factor_manipulation">
+    <pattern>Reserve/fee buffer excluded from accounting but still included in borrowable liquidity, allowing borrowers to drain the protected buffer via normal lending flows</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Protocol reserve (liquidity backstop/compensation buffer) can be lent out and effectively removed from its intended protected role, increasing insolvency/illiquidity risk</loss>
+      <date>2022-08</date>
+      <severity>MEDIUM</severity>
+      <entry_function>lendTo(address account, uint amt)</entry_function>
+      <steps>
+        <step index="1">A vault maintains a reserve/buffer that is excluded from totalAssets() so LP redemptions cannot withdraw it.</step>
+        <step index="2">A borrower with sufficient collateral/healthy account requests a borrow via the lending entry point.</step>
+        <step index="3">The lending function transfers underlying to the borrower without ensuring post-transfer on-hand liquidity remains above the reserve amount.</step>
+        <step index="4">In the worst case, repeated borrowing drains all on-hand underlying, including the reserve/buffer intended to remain preserved.</step>
+      </steps>
+      <code_snippet>function lendTo(address account, uint amt)
+    external
+    whenNotPaused
+    accountManagerOnly
+    returns (bool isFirstBorrow)
+{
+    updateState();
+    isFirstBorrow = (borrowsOf[account] == 0);
+
+    uint borrowShares;
+    require((borrowShares = convertAssetToBorrowShares(amt)) != 0, &quot;ZERO_BORROW_SHARES&quot;);
+    totalBorrowShares += borrowShares;
+    borrowsOf[account] += borrowShares;
+
+    borrows += amt;
+    asset.safeTransfer(account, amt);
+    return isFirstBorrow;
+}
+
+function totalAssets() public view override returns (uint) {
+    return asset.balanceOf(address(this)) + getBorrows() - getReserves();
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Borrow must be executed through an authorized caller (accountManagerOnly) on behalf of the borrower</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Borrower must maintain sufficient collateral/health to be allowed to borrow up to the available on-hand assets</precondition>
+      <precondition type="state" level="REQUIRED">Contract must not be paused (whenNotPaused) and must hold underlying liquidity including the reserve at the time of borrowing</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The system intentionally excludes the reserve from totalAssets() so LP withdrawals cannot extract the buffer.</step>
+      <step index="2">The borrowing flow increases borrows and immediately transfers underlying from the vault without any check that reserves remain untouched.</step>
+      <step index="3">Because the transfer draws from the same on-hand balance that contains the reserve, allowed borrowers can consume the reserve as part of normal borrowing.</step>
+      <step index="4">Draining the reserve removes the intended liquidity backstop/compensation pool and can leave the protocol illiquid when reserves are needed.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3365</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Lending Pool, Protocol Reserve</tags>
+      <ingested_at>2026-02-18T18:53:42.193604+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="collateral" subcategory="factor_manipulation">
+    <pattern>Borrow eligibility check ignores immediate post-borrow state changes (e.g., fees), allowing a position to pass pre-checks but become unhealthy/liquidatable right after execution</pattern>
+    <exploit>
+      <protocol>Sherlock (Sentiment)</protocol>
+      <loss>Borrower can become liquidatable immediately after borrowing due to fee not accounted in risk check; may also create unrecoverable shortfall where assets &lt; debt preventing liquidation recovery</loss>
+      <date>2022-08</date>
+      <severity>MEDIUM</severity>
+      <entry_function>AccountManager.borrow(address account, address token, uint amt)</entry_function>
+      <steps>
+        <step index="1">Admin sets a high origination fee for a borrowable asset via updateOriginationFee(uint _originationFee).</step>
+        <step index="2">Borrower calls borrow(account, token, amt); the system checks isBorrowAllowed(account, token, amt) which assumes full amt is both received as collateral and added as debt value.</step>
+        <step index="3">The lending token contract applies origination fee during lendTo, so borrower receives (amt - fee) while debt effectively reflects amt, making the account unhealthy immediately.</step>
+        <step index="4">Account becomes liquidatable right after the borrow; in extreme cases total assets are below total debt, so liquidation cannot fully resolve the position.</step>
+      </steps>
+      <code_snippet>function isBorrowAllowed(address account, address token, uint amt) external view returns (bool) {
+    uint borrowValue = _valueInWei(token, amt);
+    return _isAccountHealthy(
+        _getBalance(account) + borrowValue,
+        _getBorrows(account) + borrowValue
+    );
+}
+
+function borrow(address account, address token, uint amt) external whenNotPaused onlyOwner(account) {
+    if (registry.LTokenFor(token) == address(0)) revert Errors.LTokenUnavailable();
+    if (!riskEngine.isBorrowAllowed(account, token, amt)) revert Errors.RiskThresholdBreached();
+    if (IAccount(account).hasAsset(token) == false) IAccount(account).addAsset(token);
+    if (ILToken(registry.LTokenFor(token)).lendTo(account, amt)) IAccount(account).addBorrow(token);
+    emit Borrow(account, msg.sender, token, amt);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Caller must be the account owner (onlyOwner(account)) to initiate the borrow.</precondition>
+      <precondition type="state" level="REQUIRED">The asset must have a configured lending token (registry.LTokenFor(token) != address(0)) and borrowing must not be paused.</precondition>
+      <precondition type="economic" level="REQUIRED">Origination fee must be non-zero and large enough that (amt - fee) received causes post-borrow health to fall below liquidation threshold even though pre-check passes.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The borrow gate uses a view function that estimates the effect of borrowing by adding the same borrowValue to both balance and borrows.</step>
+      <step index="2">Origination fees reduce the amount of tokens actually credited to the borrower, so the post-borrow balance increase is smaller than the modeled increase.</step>
+      <step index="3">Because the fee is ignored in isBorrowAllowed, an account can pass the pre-borrow health check but end the transaction unhealthy/liquidatable.</step>
+      <step index="4">If the fee is sufficiently high, the account's assets can be worth less than its debt, creating a position that is immediately undercollateralized and potentially not fully liquidatable.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3372</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Lending Pool, Liquidation</tags>
+      <ingested_at>2026-02-18T18:53:55.018497+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="collateral" subcategory="factor_manipulation">
+    <pattern>Unverified asset redemption allows withdrawing attacker-supplied worthless tokens by burning valuable pool shares (asset substitution via unvalidated collateral factor)</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Victim burns valuable pool-share tokens redeemable 1:1 for underlying value and receives worthless attacker-minted LP tokens; results in direct loss of funds and can also create stuck/unrecoverable tokens due to broken accounting ratio.</loss>
+      <date>unknown</date>
+      <severity>MEDIUM</severity>
+      <entry_function>GiantPoolBase.withdrawLPTokens</entry_function>
+      <steps>
+        <step index="1">Attacker deploys a malicious/valueless LP token contract and mints a large supply.</step>
+        <step index="2">Attacker transfers these attacker-minted LP tokens into the pool contract so they appear as withdrawable inventory and can satisfy balance-based checks.</step>
+        <step index="3">Attacker tricks a victim into calling the withdrawal function selecting the attacker LP token address as the token to withdraw.</step>
+        <step index="4">Protocol burns the victim's pool-share (GiantLP) tokens and transfers the attacker LP tokens to the victim, leaving the victim with worthless tokens.</step>
+      </steps>
+      <code_snippet>function withdrawLPTokens(address _lpToken, uint256 _amount) external {
+    _assertUserHasEnoughGiantLPToClaimVaultLP(_amount);
+    giantLPToken.burn(msg.sender, _amount);
+    IERC20(_lpToken).transfer(msg.sender, _amount);
+}
+// Missing: verify _lpToken is an authorized/earned LP token received via staking ETH, not arbitrary attacker-supplied inventory.</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Pool contract holds a balance of the attacker-chosen LP token address (attacker can pre-seed by transferring tokens to the pool).</precondition>
+      <precondition type="access" level="REQUIRED">Victim can call the withdrawal function and is allowed to specify the LP token address to withdraw (or can be influenced to do so).</precondition>
+      <precondition type="economic" level="REQUIRED">Victim holds sufficient pool-share tokens that will be burned during withdrawal, and those shares represent real underlying value (e.g., mapped 1:1 to ETH).</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">There is no allowlist/accounting linkage that restricts withdrawals to LP tokens actually obtained via staking deposits (i.e., the contract treats any ERC20 balance as redeemable inventory).</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The withdrawal path burns valuable pool shares and transfers an arbitrary ERC20 chosen by the caller, with no validation that the ERC20 represents legitimate, value-bearing LP tokens earned by the pool.</step>
+      <step index="2">Because ERC20 balances can be increased by anyone via direct transfer, an attacker can seed the pool with attacker-minted tokens so they appear withdrawable.</step>
+      <step index="3">A victim withdrawing the attacker token burns shares that correspond to real underlying value, but receives worthless tokens instead, producing an asset-substitution loss.</step>
+      <step index="4">This same missing linkage between deposited/earned assets and redeemable inventory can also break invariant accounting (pool may hold tokens not backed by corresponding shares), leaving some tokens effectively stuck.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5914</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-11-stakehouse</source_link>
+      <quality_score>4</quality_score>
+      <tags>Lending Pool, Validation</tags>
+      <ingested_at>2026-02-18T18:54:10.353328+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="collateral" subcategory="factor_manipulation">
+    <pattern>Spot-price oracle derived from manipulable on-chain balances enables collateral/factor manipulation via direct token transfers</pattern>
+    <exploit>
+      <protocol>Caviar (Code4rena 2022-12)</protocol>
+      <loss>Attacker can induce an incorrect spot price and exploit third-party integrations that treat it as an oracle, potentially stealing funds via mispriced collateral/quotes (exact amount integration-dependent).</loss>
+      <date>2022-12</date>
+      <severity>MEDIUM</severity>
+      <entry_function>Pair.price (reads reserves via baseTokenReserves()/fractionalTokenReserves() -&gt; balance-based)</entry_function>
+      <steps>
+        <step index="1">Identify an integration that uses the pair's exposed spot `price` as an oracle input for lending/valuation/quoting decisions.</step>
+        <step index="2">Directly transfer base token (or fractional token) to the Pair contract address without using the normal swap/mint/burn flows.</step>
+        <step index="3">Call (or cause the integration to call) `Pair.price`, which now reflects manipulated reserves derived from current balances rather than tracked reserves/invariant-updated reserves.</step>
+        <step index="4">Use the distorted price to borrow/withdraw/execute a trade in the integration at favorable terms, extracting value; optionally unwind by reversing transfers/trades if profitable.</step>
+      </steps>
+      <code_snippet>function baseTokenReserves() public view returns (uint256) {
+    return _baseTokenReserves();
+}
+
+function _baseTokenReserves() internal view returns (uint256) {
+    return baseToken == address(0)
+        ? address(this).balance - msg.value // subtract the msg.value if the base token is ETH
+        : ERC20(baseToken).balanceOf(address(this));
+}
+
+function fractionalTokenReserves() public view returns (uint256) {
+    return balanceOf[address(this)];
+}
+</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Attacker must be able to transfer the base or fractional token to the pair contract (permissionless ERC20 transfer / send ETH if baseToken is ETH).</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Attacker must supply enough tokens via direct transfer to move the computed spot price sufficiently to make the downstream manipulation profitable after costs (capital + fees/slippage).</precondition>
+      <precondition type="state" level="REQUIRED">A third-party system must be using the exposed spot `price` (or reserve-derived value) as a trusted oracle factor for collateralization/valuation decisions.</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">Manipulated balance must persist at the moment the integration reads `price` (single-transaction read possible if attacker can sequence actions or trigger the read immediately after transfer).</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The contract's price inputs are derived from `balanceOf(address(this))`/ETH balance rather than internally tracked reserves updated only during swaps/liquidity events.</step>
+      <step index="2">ERC20 transfers (and ETH sends) can change contract balances without invoking swap/mint logic, bypassing any invariant or reserve-update checks tied to normal pool actions.</step>
+      <step index="3">Because `Pair.price` is publicly exposed, an external integration may treat it as an oracle; the manipulated balances then directly translate into a manipulated spot price factor.</step>
+      <step index="4">A manipulated oracle factor can be used to misprice collateral/borrowing power or quotes in dependent systems, enabling extraction of funds from those systems rather than from the pool invariant itself.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6103</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-12-caviar</source_link>
+      <quality_score>5</quality_score>
+      <tags>Lending Pool</tags>
+      <ingested_at>2026-02-18T18:54:26.791679+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="collateral" subcategory="factor_manipulation">
+    <pattern>Auction price decay can be manipulated to undercut the system's minimum viable price, enabling third parties to buy collateral below the level needed to repay outstanding debt and leaving the pool undercollateralized/insolvent</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Lenders absorb losses because auctioned collateral can be purchased below the pool's effective floor price, so sale proceeds fail to cover borrower debt plus interest, leading to insolvency and reduced withdrawals</loss>
+      <date>2023-01-24</date>
+      <severity>MEDIUM</severity>
+      <entry_function>kick()</entry_function>
+      <steps>
+        <step index="1">Liquidity providers deposit quote token into a pool at a given price index (forming an implicit floor/valuation for loans).</step>
+        <step index="2">A borrower draws debt against collateral and later becomes unable/unwilling to repay, making the position eligible for liquidation.</step>
+        <step index="3">A liquidator starts the auction via kick(), after which the auction price decays over time via the auction pricing function.</step>
+        <step index="4">An opportunistic taker waits until the decayed auction price falls below the pool's floor/loan price level, then calls take() repeatedly to buy collateral very cheaply.</step>
+        <step index="5">The borrower is settled, but because the collateral was sold too cheaply, the pool cannot cover the outstanding debt; lenders later withdraw and receive less than deposited.</step>
+      </steps>
+      <code_snippet>https://github.com/sherlock-audit/2023-01-ajna/blob/main/contracts/src/libraries/external/Auctions.sol#L1391-L1410</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">A borrower position is undercollateralized or otherwise eligible for liquidation so an auction can be initiated</precondition>
+      <precondition type="timing" level="REQUIRED">Sufficient time must pass after kick() for the auction price to decay below the pool's effective floor/loan price</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">There is an incentive/ability for a taker to purchase collateral when price is below fair value (e.g., via large temporary liquidity such as a flashloan) and profit from the discount</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The auction pricing mechanism decreases price over time and does not enforce a minimum bound tied to the pool's pricing/floor level.</step>
+      <step index="2">If the auction price drops below the level at which the debt was extended, collateral can be sold for proceeds insufficient to repay the debt plus accrued interest.</step>
+      <step index="3">A rational taker will wait for the cheapest price and can amplify extraction by purchasing repeatedly while the price is below the floor.</step>
+      <step index="4">When settlement occurs, the shortfall is realized as pool insolvency, which manifests as lenders being unable to withdraw their full deposits.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6313</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>Auction, Business Logic, Lending Pool</tags>
+      <ingested_at>2026-02-18T18:54:44.457863+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

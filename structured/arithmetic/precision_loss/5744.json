@@ -1,0 +1,58 @@
+{
+  "entry_id": "arithmetic/precision_loss#5744",
+  "category": "arithmetic",
+  "subcategory": "precision_loss",
+  "vulnerability_pattern": "Unsafe decimal normalization that assumes bounded decimal ranges, causing underflow/overflow and revert or incorrect scaling when combined decimals exceed an expected threshold",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Denial of service: oracle price queries revert for assets/feeds whose decimals sum exceeds the assumed limit, potentially blocking dependent functionality",
+    "date": "2022-10",
+    "severity": "MEDIUM",
+    "entry_function": "Oracle.viewPrices / Oracle.getPrices",
+    "steps": [
+      "Configure or query an oracle price path where tokenDecimals + feedDecimals > 36 (e.g., unusual ERC20 decimals and/or nonstandard feed decimals).",
+      "Call Oracle.viewPrices() or Oracle.getPrices() which computes a scaling exponent as 36 - feedDecimals - tokenDecimals.",
+      "The subtraction becomes negative, triggering Solidity 0.8 checked-math underflow and reverting the entire call.",
+      "Any downstream protocol component relying on these oracle reads fails due to the revert, effectively disabling price-dependent operations for that asset."
+    ],
+    "code_snippet": "uint8 decimals = 36 - feedDecimals - tokenDecimals; // reverts if feedDecimals + tokenDecimals > 36\nnormalizedPrice = price * (10 ** decimals);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The queried token and price feed have decimals such that tokenDecimals + feedDecimals > 36.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "An actor (or integrated contract) can invoke viewPrices/getPrices for the affected token/feed pair.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "There is reliance on oracle outputs for enabling operations (e.g., pricing, collateral checks), so a revert results in functional disruption.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The oracle attempts to normalize values by scaling with a power of ten derived from feedDecimals and tokenDecimals.",
+    "The exponent is computed as 36 - feedDecimals - tokenDecimals, which implicitly assumes feedDecimals + tokenDecimals <= 36.",
+    "When the sum exceeds 36, the exponent computation underflows in Solidity 0.8 and causes an immediate revert (DoS for price reads).",
+    "A robust normalization must handle both directions: multiply when the exponent is positive and divide when the exponent would be negative to avoid underflow and preserve precision bounds."
+  ],
+  "metadata": {
+    "solodit_id": "5744",
+    "source_link": "https://code4rena.com/reports/2022-10-inverse",
+    "quality_score": 4,
+    "tags": [
+      "Decimals",
+      "Oracle"
+    ],
+    "ingested_at": "2026-02-18T18:05:11.690793+00:00",
+    "title": "[M-15] Oracle assumes token and feed decimals will be limited to 18 decimals",
+    "impact": "MEDIUM"
+  }
+}

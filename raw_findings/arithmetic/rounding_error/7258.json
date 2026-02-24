@@ -1,0 +1,114 @@
+{
+  "assignment": {
+    "category": "arithmetic",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "arithmetic.rounding_error"
+    ],
+    "subcategory": "rounding_error"
+  },
+  "finding": {
+    "auditfirm_id": "6",
+    "auditfirms_auditfirm": {
+      "logo_square": "spearbit_square.png",
+      "name": "Spearbit"
+    },
+    "bookmarked": false,
+    "content": "## Severity: High Risk\n\n## Context\n- OrderBook.sol#L463 \n- OrderBook.sol#L478-L482 \n- OrderBook.sol#L604 \n\n## Description\nIf multiple orders are taken, the taker fee calculated is rounded up once, but that of each taken maker order could be rounded up as well, leading to more fees accounted for than actually taken.\n\n### Example:\n- takerFee = 100011 (10.0011%)\n- 2 maker orders of amounts 400000 and 377000\n- total amount = 400000 + 377000 = 777000\n- Taker fee taken = 777000 * 100011 / 1000000 = 77708.547 \u2248 77709 \n\nMaker fees would be:\n- 377000 * 100011 / 1000000 = 37704.147 \u2248 37705\n- 400000 * 100011 / 1000000 = 40004.4 \u2248 40005\n\nThis results in 1 wei more than actually taken.\n\nBelow is a foundry test to reproduce the problem, which can be inserted into `Claim.t.sol`:\n\n```solidity\nfunction testClaimFeesFailFromRounding() public {\n    _createOrderBook(0, 100011); // 10.0011% taker fee\n    // create 2 orders\n    uint256 orderIndex1 = _createPostOnlyOrder(Constants.BID, Constants.RAW_AMOUNT);\n    uint256 orderIndex2 = _createPostOnlyOrder(Constants.BID, Constants.RAW_AMOUNT);\n    // take both orders\n    _createTakeOrder(Constants.BID, 2 * Constants.RAW_AMOUNT);\n    CloberOrderBook.OrderKey[] memory ids = new CloberOrderBook.OrderKey[](2);\n    ids[0] = CloberOrderBook.OrderKey({\n        isBid: Constants.BID,\n        priceIndex: Constants.PRICE_INDEX,\n        orderIndex: orderIndex1\n    });\n    ids[1] = CloberOrderBook.OrderKey({\n        isBid: Constants.BID,\n        priceIndex: Constants.PRICE_INDEX,\n        orderIndex: orderIndex2\n    });\n    // perform claim\n    orderBook.claim(\n        address(this),\n        ids\n    );\n    // (uint128 quoteFeeBal, uint128 baseFeeBal) = orderBook.getFeeBalance();\n    // console.log(quoteFeeBal); // fee accounted = 20004\n    // console.log(baseFeeBal); // fee accounted = 0\n    // console.log(quoteToken.balanceOf(address(orderBook))); // actual fee collected = 20003\n    // try to claim fees, will revert\n    vm.expectRevert(\"ERC20: transfer amount exceeds balance\");\n    orderBook.collectFees();\n}\n```\n\n## Recommendation\nConsider rounding down the taker fee instead of rounding up.\n\n## Clober\nFixed in PR 325.\n\nWhile checking this issue, I found that we should use rounding up in the following parts (pretty informative) to avoid loss for the protocol:\n1. Flash loan fee calculation: OrderBook.sol#L330-L331\n2. DAO fee calculation: OrderBook.sol#L839\n3. Maker fee (when makerFee > 0) calculation: OrderBook.sol#L476 \n\n## Spearbit\nFixed.",
+    "contest_id": "",
+    "contest_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Clober-Spearbit-Security-Review.pdf",
+    "contest_prize_txt": "",
+    "finders_count": 5,
+    "firm_logo_square": "spearbit_square.png",
+    "firm_name": "Spearbit",
+    "general_score": 4,
+    "github_link": "",
+    "id": "7258",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Desmond Ho"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Grmpyninja"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Christoph Michel"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Throttle"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Taek Lee"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Rounding"
+        }
+      }
+    ],
+    "kind": "PDF",
+    "pdf_link": "https://solodit-bucket.s3.amazonaws.com/storage/reports/spearbit/Clober-Spearbit-Security-Review.pdf",
+    "pdf_page_from": 14,
+    "protocol_id": "39",
+    "protocol_name": "CLOBER",
+    "protocols_protocol": {
+      "name": "CLOBER",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Bridge"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Staking Pool"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "rounding-up-of-taker-fees-of-constituent-orders-may-exceed-collected-fee-spearbit-clober-pdf",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Clober-Spearbit-Security-Review.pdf",
+    "sponsor_link": "",
+    "sponsor_name": "",
+    "summary": "\nThis bug report discusses a high-risk issue in the OrderBook.sol file in the context of multiple orders being taken. If multiple orders are taken, the taker fee is rounded up once, but the maker fee for each taken order could also be rounded up, leading to more fees being accounted for than actually taken. To illustrate this issue, an example is given of a taker fee of 100011 (10.0011%), two maker orders of amounts 400000 and 377000, and a total amount of 777000. The taker fee taken is 777000 * 100011 / 1000000 = 77708.547 = 777709, while the maker fees would be calculated as 377000 * 100011 / 1000000 = 37704.147 = 37705 and 400000 * 100011 / 1000000 = 40004.4 = 40005, which is 1 wei more than actually taken. A foundry test to reproduce the problem is provided, as well as a recommendation to consider rounding down the taker fee instead of rounding up. Clober and Spearbit have both fixed the issue. Additionally, while checking the issue, it was found that rounding up should be used at three parts in the code (OrderBook.sol#L330-L331, OrderBook.sol#L839, and OrderBook.sol#L476) to avoid loss of the protocol.",
+    "title": "Rounding up of taker fees of constituent orders may exceed collected fee"
+  }
+}

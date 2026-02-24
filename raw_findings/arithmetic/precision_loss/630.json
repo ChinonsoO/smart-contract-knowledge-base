@@ -1,0 +1,94 @@
+{
+  "assignment": {
+    "category": "arithmetic",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "arithmetic.precision_loss"
+    ],
+    "subcategory": "precision_loss"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "## Handle\n\ncmichel\n\n\n## Vulnerability details\n\nThe `CompositeMultiOracle.peek/get` functions seem to return wrong prices.\nIt's unclear what decimals `source.decimals` refers to in this case. Does it refer to `source.source` token decimals?\n\nIt chains the price arguments through `_peek` function calls and a single price is computed as:\n\n```solidity\n(priceOut, updateTimeOut) = IOracle(source.source).peek(base, quote, 10 ** source.decimals);   // Get price for one unit\n// @audit shouldn't this divide by 10 ** IOracle(source.source).decimals() instead?\npriceOut = priceIn * priceOut / (10 ** source.decimals);\n```\n\nAssume all oracles use 18 decimals (`oracle.decimals()` returns 18) and `source.decimals` refers to the _token decimals_ of `source.source`.\n\nThen going from `USDC -> DAI -> USDT` (`path = [DAI]`) starts with a price of `1e18` in `peek`:\n- `_peek(USDC, DAI, 1e18)`: Gets the price of `1e6 USDC` (as USDC has 6 decimals) in DAI with 18 decimals precision (because all oracle precision is set to 18): `priceOut = priceIn * 1e18 / 1e6 = 1e18 * 1e18 / 1e6 = 1e30`\n- `_peek(DAI, USDT, 1e30)`: Gets the price of `1e18 DAI` (DAI has 18 decimals) with 18 decimals precision: `priceOut = priceIn * 1e18 / 1e18 = priceIn = 1e30`\n\nIt then uses `1e30` as the price to go from `USDC` to `USDT`: `value = price * amount / 1e18 = 1e30 * (1.0 USDC) / 1e18 = 1e30 * 1e6 / 1e18 = 1e18 = 1e12 * 1e6 = 1_000_000_000_000.0 USDT`. Inflating the actual `USDT` amount.\n\n## Recommended Mitigation Steps\nThe issue is that `peek` assumes that the final price is in 18 decimals in the `value = price * amount / 1e18` division by `1e18`.\nBut `_peek` (and `_get`) don't enforce this.\n\n`_peek` should scale the prices to `1e18` by doing:\n\n```solidity\n(priceOut, updateTimeOut) = IOracle(source.source).get(base, quote, 10 ** source.decimals);\n// priceOut will have same decimals as priceIn if we divide by oracle decimals\npriceOut = priceIn * priceOut / (10 ** IOracle(source.source).decimals());\n```\n\nIt does not need to divide by the `source.source` _token precision_ (`source.decimals`), but by the oracle precision (`IOracle(source.source).decimals()`).",
+    "contest_id": "25",
+    "contest_link": "https://code4rena.com/contests/2021-08-yield-micro-contest-1",
+    "contest_prize_txt": "$30,000 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 4,
+    "github_link": "https://github.com/code-423n4/2021-08-yield-findings/issues/26",
+    "id": "630",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "cmichel"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Decimals"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "423",
+    "protocol_name": "Yield",
+    "protocols_protocol": {
+      "name": "Yield",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "h-01-compositemultioracle-returns-wrong-decimals-for-prices-code4rena-yield-yield-micro-contest-1-git",
+    "source_link": "https://code4rena.com/reports/2021-08-yield",
+    "sponsor_link": "https://twitter.com/yield",
+    "sponsor_name": "Yield",
+    "summary": "\nA bug has been reported in the `CompositeMultiOracle.peek/get` functions which are returning incorrect prices. It is not clear what the decimals in `source.decimals` refer to. The bug is related to the price arguments being passed through `_peek` function calls and the single price being computed as `priceOut = priceIn * priceOut / (10 ** source.decimals)`. \n\nAssuming all oracles use 18 decimals and `source.decimals` refers to the token decimals of `source.source`, then when going from `USDC -> DAI -> USDT` the price starts with `1e18` in `peek` and the final price is `1e18` which inflates the actual `USDT` amount.\n\nThe recommended mitigation steps are that `_peek` should scale the prices to `1e18` by doing `priceOut = priceIn * priceOut / (10 ** IOracle(source.source).decimals())` and not dividing by the `source.source` token precision (`source.decimals`).",
+    "title": "[H-01] CompositeMultiOracle returns wrong decimals for prices?"
+  }
+}

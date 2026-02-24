@@ -1,0 +1,56 @@
+{
+  "entry_id": "price_manipulation/l2_sequencer_downtime#6888",
+  "category": "price_manipulation",
+  "subcategory": "l2_sequencer_downtime",
+  "vulnerability_pattern": "Unrestricted Multiple State Transitions Per Block",
+  "exploit_instance": {
+    "protocol": "Optimism Drippie",
+    "loss": "Frontrunning of administrative actions (archive/withdraw), potential multiple unauthorized value extractions",
+    "date": "N/A",
+    "severity": "Medium",
+    "entry_function": "drip()",
+    "steps": [
+      "Attacker identifies a drip configuration where state.config.interval is set to 0",
+      "Attacker executes multiple drip calls within a single block via reentrancy or Flashbots bundles",
+      "Attacker frontruns the owner's archive or withdraw transaction, blocking administrative intervention or extracting value multiple times before the owner can react"
+    ],
+    "code_snippet": "function create(string memory _name, DripConfig memory _config) external onlyOwner {\n    require(\n        drips[_name].status == DripStatus.NONE,\n        \"Drippie: drip with that name already exists\"\n    );\n    // Vulnerable: Missing check for interval == 0 allows multiple drips per block\n    DripState storage state = drips[_name];\n    state.config.interval = _config.interval;\n    // ...\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "drip configuration interval equals 0",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "ability to submit multiple transactions or reenter within a single block",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "owner administrative transaction is pending in mempool",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The drip execution logic permits multiple calls per block when the interval configuration is set to zero",
+    "Zero interval removes temporal restrictions, enabling both reentrant calls and Flashbots bundle packing of multiple transactions",
+    "Attackers can exploit this concurrent execution capability to frontrun owner attempts to archive drips or withdraw assets",
+    "The default allowance of this behavior without explicit opt-in creates misconfiguration risks, particularly via JavaScript type coercion"
+  ],
+  "metadata": {
+    "solodit_id": "6888",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/OptimismDrippie-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Optimism"
+    ],
+    "ingested_at": "2026-02-19T01:40:31.700807+00:00",
+    "title": "Permitting Multiple Drip Calls Per Block",
+    "impact": "MEDIUM"
+  }
+}

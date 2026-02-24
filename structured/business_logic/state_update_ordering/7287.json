@@ -1,0 +1,57 @@
+{
+  "entry_id": "business_logic/state_update_ordering#7287",
+  "category": "business_logic",
+  "subcategory": "state_update_ordering",
+  "vulnerability_pattern": "State update ordering bug where a function creates/replaces a position but fails to update all dependent accounting/state (and net settlement flows) for the new owner/allocator, causing inconsistent aggregate parameters and incorrect asset balance adjustments between participants",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Incorrect vault accounting (slope/yIntercept/epoch lien counts) and missing net asset settlement between caller/borrower and vault can lead to mispriced shares/interest accrual, broken invariants, and value leakage via under/over-payment during lien buyouts",
+    "date": "unknown",
+    "severity": "HIGH",
+    "entry_function": "VaultImplementation.buyoutLien",
+    "steps": [
+      "Call `VaultImplementation.buyoutLien` targeting a lien such that a new lien is created/assigned to a (public) vault as the new payee.",
+      "During the buyout, the function pays the buyout amount out of the calling vault, but does not update the calling vault's accounting variables (`slope`, `yIntercept`, and `epochData[endEpoch].liensOpenForEpoch`) for the newly created lien.",
+      "Because the function does not reconcile the difference between the new lien amount and the buyout amount, the caller/vault do not transfer the net wETH owed (either `msg.sender` to vault when buyout > new lien, or vault to `msg.sender` when new lien > buyout), leaving balances inconsistent and enabling economic imbalance or invariant breakage."
+    ],
+    "code_snippet": "VaultImplementation.buyoutLien: creates a new lien/payee but does not update public-vault accounting (slope, yIntercept, epochData[...].liensOpenForEpoch) for the new lien; also pays buyout from the vault without settling (newLienAmount - buyoutAmount) between msg.sender and the vault. Related accounting updates exist for swapped-out lien payee via handleBuyoutLien, but not for the new vault."
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The vault involved is a public vault whose accounting depends on `slope`, `yIntercept`, and `epochData[endEpoch].liensOpenForEpoch` being updated when liens are created/assigned",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "There exists a non-zero delta between the new lien amount and the buyout amount such that a net asset transfer should occur between `msg.sender` (borrower/caller) and the vault",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "`msg.sender` can call the buyout endpoint under the protocol's normal authorization rules (i.e., no additional privileged role is needed beyond what buyoutLien permits)",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "`buyoutLien` replaces/swaps a lien by creating a new lien and paying out a buyout amount.",
+    "For public vaults, aggregate parameters (`slope`, `yIntercept`) and per-epoch counts (`epochData[...].liensOpenForEpoch`) must be updated whenever liens are opened/assigned to maintain correct accounting.",
+    "The implementation updates these values for the swapped-out lien's payee when that payee is a public vault (via `handleBuyoutLien`), but fails to update them for the new public vault receiving the new lien.",
+    "The function also sources the buyout payment from the vault but does not settle the difference between the new lien amount and buyout amount between `msg.sender` and the vault, leading to balance mismatches and potential value leakage or broken invariants."
+  ],
+  "metadata": {
+    "solodit_id": "7287",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Astaria-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic",
+      "Don't update state"
+    ],
+    "ingested_at": "2026-02-18T18:51:55.813070+00:00",
+    "title": "VaultImplementation.buyoutLien does not update the new public vault's parameters and does not transfer assets between the vault and the borrower",
+    "impact": "HIGH"
+  }
+}

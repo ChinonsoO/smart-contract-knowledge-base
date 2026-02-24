@@ -1,0 +1,58 @@
+{
+  "entry_id": "reentrancy/cross_contract_reentrancy#3383",
+  "category": "reentrancy",
+  "subcategory": "cross_contract_reentrancy",
+  "vulnerability_pattern": "Cross-function reentrancy during external DEX swap enabling fee evasion",
+  "exploit_instance": {
+    "protocol": "Mover",
+    "loss": "Exchange fee evasion (MEDIUM severity financial bypass)",
+    "date": "2022-10",
+    "severity": "MEDIUM",
+    "entry_function": "CardTopupPermit",
+    "steps": [
+      "Attacker initiates top-up function with minimal amount, triggering external swap call to DEX aggregator",
+      "During swap execution at external aggregator, reenter the same top-up function with actual large amount before outer swap completes",
+      "Inner call processes large amount swap, deducts exchange fee, and transfers received amount including fee back to attacker",
+      "Control returns to outer call where balance accounting incorrectly validates fee payment, allowing completion without fee deduction"
+    ],
+    "code_snippet": "HardenedTopupProxy.sol#L336-L343, ExchangeProxy.sol#L160-L185"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Contract lacks reentrancy guard protection on state-modifying functions",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "External call to swap aggregator or DEX router permits arbitrary code execution or callbacks",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Fee calculation logic relies on comparing pre-transaction and post-transaction balances rather than input parameters",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The protocol calculates exchange fees based on the difference between pre-swap and post-swap token balances during transaction execution",
+    "External calls to decentralized exchange aggregators transfer execution control to third-party contracts that can initiate reentrant callbacks",
+    "Attacker exploits this by nesting top-up function calls, executing the actual high-value swap in the inner reentrant call while the outer call maintains minimal value context",
+    "Shared state and balance manipulation between the nested execution contexts causes the fee logic to credit the inner call's payment against the outer call's obligation, resulting in fee evasion"
+  ],
+  "metadata": {
+    "solodit_id": "3383",
+    "source_link": "https://github.com/sherlock-audit/2022-10-mover-judging/issues/120",
+    "quality_score": 5,
+    "tags": [
+      "Calldata",
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:25:38.002615+00:00",
+    "title": "M-1: `exchangeFee` can be escaped",
+    "impact": "MEDIUM"
+  }
+}

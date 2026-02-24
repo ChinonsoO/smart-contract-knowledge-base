@@ -1,0 +1,63 @@
+{
+  "entry_id": "liquidation/liquidation_incentive#5687",
+  "category": "liquidation",
+  "subcategory": "liquidation_incentive",
+  "vulnerability_pattern": "Liquidation Denial via Multi-Pool Routing Manipulation",
+  "exploit_instance": {
+    "protocol": "Isomorph",
+    "loss": "Avoided liquidation; insolvent positions remain unliquidated",
+    "date": "2022-11",
+    "severity": "HIGH",
+    "entry_function": "priceLiquidity (called during liquidation)",
+    "steps": [
+      "Attacker opens collateral position using LP tokens in the lending vault",
+      "Attacker manipulates pricing in the secondary liquidity pool (volatile vs stable) to temporarily offer better execution rates than the primary pool",
+      "When the position becomes liquidatable, the liquidation function invokes priceLiquidity to value collateral",
+      "The router automatically routes through the manipulated secondary pool due to its superior price",
+      "The contract detects routing through the unexpected pool type and reverts with 'pricing occuring through wrong pool'",
+      "Liquidation transaction fails, permanently preventing seizure of the underwater collateral"
+    ],
+    "code_snippet": "(amountOut, stablePool) = router.getAmountOut(HUNDRED_TOKENS, token1, USDC);\nrequire(stablePool == stable, \"pricing occuring through wrong pool\" );"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Pricing mechanism relies on automated router selection between multiple pool types (stable and volatile) rather than querying specific pools directly",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker can influence liquidity depth or swap pricing in secondary pools to make them appear more favorable to the router",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Cost of temporarily manipulating the secondary pool's price is less than the value of avoiding liquidation penalties or seized collateral",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Liquidation requires accurate collateral valuation via the priceLiquidity function to determine solvency",
+    "priceLiquidity delegates pricing to router.getAmountOut, which automatically selects the optimal route across available liquidity pools",
+    "The contract enforces strict pool-type validation (stable vs volatile) via a require statement that reverts if routing deviates from expectations",
+    "An attacker can manipulate the secondary pool's price to be temporarily superior to the primary pool, forcing the router to select it",
+    "This triggers the pool-type mismatch validation, causing the liquidation transaction to revert",
+    "Since the pricing revert occurs within the liquidation flow, the attacker can indefinitely prevent liquidation of an insolvent position"
+  ],
+  "metadata": {
+    "solodit_id": "5687",
+    "source_link": "https://github.com/sherlock-audit/2022-11-isomorph-judging/issues/72",
+    "quality_score": 5,
+    "tags": [
+      "DOS",
+      "Denial-Of-Service",
+      "Liquidation"
+    ],
+    "ingested_at": "2026-02-19T01:19:40.069813+00:00",
+    "title": "H-4: Malicious user can DOS pool and avoid liquidation by creating secondary liquidity pool for Velodrome token pair",
+    "impact": "HIGH"
+  }
+}

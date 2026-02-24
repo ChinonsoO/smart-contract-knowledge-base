@@ -1,0 +1,109 @@
+{
+  "assignment": {
+    "category": "access_control",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "access_control.admin_privilege_abuse"
+    ],
+    "subcategory": "admin_privilege_abuse"
+  },
+  "finding": {
+    "auditfirm_id": "6",
+    "auditfirms_auditfirm": {
+      "logo_square": "spearbit_square.png",
+      "name": "Spearbit"
+    },
+    "bookmarked": false,
+    "content": "## Severity: High Risk\n\n## Context\nAeraVaultV1.sol#L794-L822\n\n## Description\nThe `calculateAndDistributeManagerFees()` function pushes tokens to the manager, and if for unknown reasons this action fails, the entire Vault would be blocked, and funds become inaccessible. This occurs because the following functions depend on the execution of `calculateAndDistributeManagerFees()`: \n\n- `deposit()`\n- `withdraw()`\n- `setManager()`\n- `claimManagerFees()`\n- `initiateFinalization()`\n- `finalize()`\n\nWithin `calculateAndDistributeManagerFees()`, the function `safeTransfer()` is the riskiest and could fail under the following situations:\n\n- A token with a callback is used, for example, an ERC777 token, and the callback is not implemented correctly.\n- A token with a blacklist option is used and the manager is blacklisted. For example, USDC has such blacklist functionality. Because the manager can be an unknown party, a small risk exists that he is malicious and his address could be blacklisted in USDC.\n\n**Note:** Set as high risk because although probability is very small, impact results in Vault funds becoming inaccessible.\n\n```solidity\nfunction calculateAndDistributeManagerFees() internal {\n    ...\n    for (uint256 i = 0; i < amounts.length; i++) {\n        tokens[i].safeTransfer(manager, amounts[i]);\n    }\n}\n```\n\n## Recommendation\nBeware of including tokens with callbacks such as ERC777 tokens into the Vault. Additionally, use a pull over push pattern to let the manager retrieve fees. This way, the Vault can never get blocked. This recommendation can be implemented as follows:\n\n- Rename `calculateAndDistributeManagerFees()` to `calculateManagerFees()`.\n- In `calculateManagerFees()`, add up all management fees (for each manager address separately, e.g., in a mapping), to prevent having to push the fees in `setManager()` and keep track of the total of the fees (`managersFeeTotal`) to make sure fees are not withdrawn.\n- In `withdraw()` and `returnFunds()`, make sure unclaimed fees cannot be withdrawn.\n- Let the manager retrieve fees via `claimManagerFees()`, using `msg.sender` as the index to the mapping with the fees. This function should retrieve Balancer funds, e.g., use the code of the second half of `calculateAndDistributeManagerFees()`. It should also lower `managersFeeTotal` and the fee for `msg.sender`.\n\nThis also alleviates rounding issues with fees and reduces gas used by `deposit()`, which could be relevant when pools are deployed with a large number of tokens.\n\nAn alternative could be to use `try/catch` around the call to `safeTransfer()`, but this way the fees aren\u2019t distributed properly.\n\n## Gauntlet\nWe will be incorporating the suggestions.",
+    "contest_id": "",
+    "contest_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Gauntlet-Spearbit-Security-Review.pdf",
+    "contest_prize_txt": "",
+    "finders_count": 3,
+    "firm_logo_square": "spearbit_square.png",
+    "firm_name": "Spearbit",
+    "general_score": 4,
+    "github_link": "",
+    "id": "7091",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Emanuele Ricci"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Eric Wang"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Gerard Persoon"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Reentrancy"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Admin"
+        }
+      }
+    ],
+    "kind": "PDF",
+    "pdf_link": "https://solodit-bucket.s3.amazonaws.com/storage/reports/spearbit/Gauntlet-Spearbit-Security-Review.pdf",
+    "pdf_page_from": 12,
+    "protocol_id": "133",
+    "protocol_name": "Gauntlet",
+    "protocols_protocol": {
+      "name": "Gauntlet",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Insurance"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Staking Pool"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "malicious-manager-could-cause-vault-funds-to-be-inaccessible-spearbit-gauntlet-pdf",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Gauntlet-Spearbit-Security-Review.pdf",
+    "sponsor_link": "",
+    "sponsor_name": "",
+    "summary": "\nThis bug report is about the function calculateAndDistributeManagerFees() in the AeraVaultV1.sol smart contract. This function pushes tokens to the manager and if for any reason this action fails, the entire Vault would be blocked and funds become inaccessible. This is because several other functions depend on the execution of calculateAndDistributeManagerFees(). The riskiest action within this function is the call to safeTransfer(), which could fail if the token used has a callback that is not implemented correctly, or if the manager is blacklisted.\n\nThe recommendation is to use a pull over push pattern to let the manager retrieve fees. This way the Vault can never get blocked. This can be implemented by renaming calculateAndDistributeManagerFees() to calculateManagerFees(), adding up the management fees in a mapping, making sure unclaimed fees cannot be withdrawn, and letting the manager retrieve fees via claimManagerFees(). An alternative could be to use try/catch around the call to safeTransfer(), but this way the fees aren\u2019t distributed properly. Gauntlet will be incorporating the suggestions.",
+    "title": "Malicious manager could cause Vault funds to be inaccessible"
+  }
+}

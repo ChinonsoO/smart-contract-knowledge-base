@@ -1,0 +1,62 @@
+{
+  "entry_id": "token_integration/weird_erc20_general#30542",
+  "category": "token_integration",
+  "subcategory": "weird_erc20_general",
+  "vulnerability_pattern": "External ERC20 Blocklist Reversion DoS",
+  "exploit_instance": {
+    "protocol": "reNFT",
+    "loss": "Rented NFT permanently locked in renter's Safe; payment funds frozen in escrow contract",
+    "date": "2024-01",
+    "severity": "MEDIUM",
+    "entry_function": "Stop.stopRent",
+    "steps": [
+      "Attacker obtains blocklisted status in payment ERC20 (e.g., USDC, USDT)",
+      "Attacker initiates PAY order rental, receiving lender's NFT into their Safe contract",
+      "Rental period expires and lender attempts to stop rental to reclaim NFT",
+      "PaymentEscrow attempts to settle payment by transferring ERC20 to blocklisted attacker address",
+      "ERC20 transfer reverts due to blocklist, causing entire stopRent transaction to revert",
+      "NFT remains permanently locked in renter's Safe and payment remains stuck in escrow"
+    ],
+    "code_snippet": "function transfer(address to, uint256 value) public override returns (bool) {\n    if (isBlocklisted[to] || isBlocklisted[msg.sender])\n      revert(\"You are blocked\");\n    return super.transfer(to, value);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Payment ERC20 token implements address blocklisting functionality (e.g., USDC, USDT)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Intended payment recipient address is included in the ERC20 blocklist",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Blocklisted address can initiate rental transaction before stop is called",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Protocol integrates external ERC20 tokens for rental payments assuming standard transfer behavior",
+    "Certain centralized stablecoins implement blocklists that cause transfer operations to revert for sanctioned addresses",
+    "Rental settlement logic atomically couples NFT return with payment distribution via _safeTransfer",
+    "If payment recipient is blocklisted, the external transfer reverts and propagates failure to the entire transaction",
+    "Reversion prevents state transition, leaving the NFT locked in the renter's contract and payment inaccessible"
+  ],
+  "metadata": {
+    "solodit_id": "30542",
+    "source_link": "https://code4rena.com/reports/2024-01-renft",
+    "quality_score": 4,
+    "tags": [
+      "Blacklisted",
+      "ERC20",
+      "Weird ERC20"
+    ],
+    "ingested_at": "2026-02-19T04:50:07.624416+00:00",
+    "title": "[M-15]  Blocklisting in payment ERC20 can cause rented NFT to be stuck in Safe",
+    "impact": "MEDIUM"
+  }
+}

@@ -1,0 +1,75 @@
+{
+  "assignment": {
+    "category": "price_manipulation",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "price_manipulation.oracle_manipulation"
+    ],
+    "subcategory": "oracle_manipulation"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2024-02-perennial-v2-3-judging/issues/6 \n\n## Found by \nbin2chen, panprog\n## Summary\n\nEach market action requests a new oracle version which must be commited by the keepers. However, if keepers are unable to commit requested version's price (for example, no price is available at the time interval, network or keepers are down), then after a certain timeout this oracle version will be commited as invalid, using the previous valid version's price.\n\nThe issue is that when this expired oracle version is used by the market (using `oracle.at`), the version returned will be valid (`valid = true`), because oracle returns version as invalid only if `price = 0`, but the `commit` function sets the previous version's price for these, thus it's not 0.\n\nThis leads to market using invalid versions as if they're valid, keeping the orders (instead of invalidating them), which is a broken core functionality and a security risk for the protocol.\n\n## Vulnerability Detail\n\nWhen requested oracle version is commited, but is expired (commited after a certain timeout), the price of the previous valid version is set to this expired oracle version:\n```solidity\nfunction _commitRequested(OracleVersion memory version) private returns (bool) {\n    if (block.timestamp <= (next() + timeout)) {\n        if (!version.valid) revert KeeperOracleInvalidPriceError();\n        _prices[version.timestamp] = version.price;\n    } else {\n        // @audit previous valid version's price is set for expired version\n        _prices[version.timestamp] = _prices[_global.latestVersion]; \n    }\n    _global.latestIndex++;\n    return true;\n}\n```\n\nLater, `Market._processOrderGlobal` reads the oracle version using the `oracle.at`, invalidating the order if the version is invalid:\n```solidity\nfunction _processOrderGlobal(\n    Context memory context,\n    SettlementContext memory settlementContext,\n    uint256 newOrderId,\n    Order memory newOrder\n) private {\n    OracleVersion memory oracleVersion = oracle.at(newOrder.timestamp);\n\n    context.pending.global.sub(newOrder);\n    if (!oracleVersion.valid) newOrder.invalidate();\n```\n\nHowever, expired oracle version will return `valid = true`, because this flag is only set to `false` if `price = 0`:\n```solidity\nfunction at(uint256 timestamp) public view returns (OracleVersion memory oracleVersion) {\n    (oracleVersion.timestamp, oracleVersion.price) = (timestamp, _prices[timestamp]);\n    oracleVersion.valid = !oracleVersion.price.isZero(); // @audit <<< valid = false only if price = 0\n}\n```\n\nThis means that `_processOrderGlobal` will treat this expired oracle version as valid and won't invalidate the order.\n\n## Impact\n\nMarket uses invalid (expired) oracle versions as if they're valid, keeping the orders (instead of invalidating them), which is a broken core functionality and a security risk for the protocol.\n\n## Code Snippet\n\n`KeeperOracle._commitRequested` sets `_prices` to the last valid version's price for expired versions:\nhttps://github.com/sherlock-audit/2024-02-perennial-v2-3/blob/main/perennial-v2/packages/perennial-oracle/contracts/keeper/KeeperOracle.sol#L153-L162\n\n`Market._processOrderGlobal` reads the oracle version using the `oracle.at`, invalidating the order if the version is invalid:\nhttps://github.com/sherlock-audit/2024-02-perennial-v2-3/blob/main/perennial-v2/packages/perennial/contracts/Market.sol#L604-L613\n\n`KeeperOracle.at` returns `valid = false` only if `price = 0`, but since expired version has valid price, it will be returned as a valid version:\nhttps://github.com/sherlock-audit/2024-02-perennial-v2-3/blob/main/perennial-v2/packages/perennial-oracle/contracts/keeper/KeeperOracle.sol#L109-L112\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nAdd validity map along with the price map to `KeeperOracle` when recording commited price.\n\n\n\n## Discussion\n\n**nevillehuang**\n\n@arjun-io @panprog @bin2chen66 For the current supported tokens in READ.ME, I think medium severity remains appropriate given they are both stablecoins. Do you agree?\n\n**arjun-io**\n\n> @arjun-io @panprog @bin2chen66 For the current supported tokens in READ.ME, I think medium severity remains appropriate given they are both stablecoins. Do you agree?\n\nI'm not entirely sure how the stablecoin in use matters here? Returning an invalid versions as valid can be very detrimental in markets where invalid versions can be triggered at will (such as in markets that close) which can result in users being able to open or close positions when they shouldn't be able to\n\n**sherlock-admin4**\n\nThe protocol team fixed this issue in the following PRs/commits:\nhttps://github.com/equilibria-xyz/perennial-v2/pull/308",
+    "contest_id": "254",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/254",
+    "contest_prize_txt": "65500 USDC",
+    "finders_count": 2,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 4,
+    "github_link": "https://github.com/sherlock-audit/2024-02-perennial-v2-3-judging/issues/6",
+    "id": "31171",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "panprog"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "bin2chen"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Oracle"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "1321",
+    "protocol_name": "Perennial V2 Update #2",
+    "protocols_protocol": {
+      "name": "Perennial V2 Update #2",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Oracle"
+          },
+          "score": 1
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "h-2-requested-oracle-versions-which-have-expired-must-return-this-oracle-version-as-invalid-but-they-return-it-as-a-normal-version-with-previous-versions-price-instead-sherlock-perennial-v2-update-2-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "",
+    "summary": "\nThis bug report is about an issue where requested oracle versions that have expired are not being handled correctly. Instead of being marked as invalid, they are being treated as valid and given the previous version's price. This can cause problems in the market as it may result in orders being kept open instead of being invalidated. This bug has been found by bin2chen and panprog and is considered a medium severity issue. The team has fixed this issue in the latest update. ",
+    "title": "H-2: Requested oracle versions, which have expired, must return this oracle version as invalid, but they return it as a normal version with previous version's price instead"
+  }
+}

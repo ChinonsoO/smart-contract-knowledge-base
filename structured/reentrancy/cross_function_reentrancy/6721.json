@@ -1,0 +1,57 @@
+{
+  "entry_id": "reentrancy/cross_function_reentrancy#6721",
+  "category": "reentrancy",
+  "subcategory": "cross_function_reentrancy",
+  "vulnerability_pattern": "Asymmetric reentrancy guard with pre-execution increment and post-execution decrement allowing cross-function state manipulation during execution window",
+  "exploit_instance": {
+    "protocol": "Hats",
+    "loss": "Unauthorized modification of Safe guard and threshold settings, execution of malicious transactions bypassing access controls",
+    "date": "2023-02",
+    "severity": "MEDIUM",
+    "entry_function": "checkTransaction",
+    "steps": [
+      "Attacker submits Transaction1 with valid signatures that sets Safe guard to address(0) and internally calls execTransaction(Transaction2)",
+      "Pre-execution hook checkTransaction increments _guardEntries counter from 0 to 1 before Transaction1 executes",
+      "During Transaction1 execution, nested Transaction2 executes while guard is zero (bypassing guard checks) and resets guard to HSG address, causing second counter increment",
+      "Post-execution hook checkAfterExecution decrements counter only once upon outer transaction completion, failing to trigger underflow detection despite reentrancy"
+    ],
+    "code_snippet": "function checkTransaction(...) external override {\n    ...\n    unchecked {\n        ++_guardEntries;\n    }\n}\n\nfunction checkAfterExecution(bytes32, bool) external override {\n    ...\n    // leave checked to catch underflows triggered by re-erntry attempts\n    --_guardEntries;\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Attacker must be able to modify Safe guard address to zero during transaction execution",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must possess valid signatures to pass initial checkTransaction validation",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Guard checks must be bypassable when guard is set to zero address",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The reentrancy guard implements asymmetric counter logic with increment in pre-execution checkTransaction hook and decrement in post-execution checkAfterExecution hook",
+    "The execution window between these two hooks allows arbitrary state modifications including disabling the guard by setting its address to zero",
+    "An attacker can trigger nested transaction execution during this window, entering checkTransaction twice but only exiting through checkAfterExecution once due to guard bypass",
+    "The counter logic fails to detect reentrancy because the net operation results in two increments and one decrement, avoiding the underflow condition that was intended to flag reentrant behavior"
+  ],
+  "metadata": {
+    "solodit_id": "6721",
+    "source_link": "https://github.com/sherlock-audit/2023-02-hats-judging/issues/124",
+    "quality_score": 5,
+    "tags": [
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:58:56.536181+00:00",
+    "title": "M-1: attacker can perform malicious transactions in the safe because reentrancy is not implemented correctly in the checkTransaction() and checkAfterExecution() function in HSG",
+    "impact": "MEDIUM"
+  }
+}

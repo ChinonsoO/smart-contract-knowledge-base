@@ -1,0 +1,64 @@
+{
+  "entry_id": "frontrunning_mev/tx_ordering_dependence#7096",
+  "category": "frontrunning_mev",
+  "subcategory": "tx_ordering_dependence",
+  "vulnerability_pattern": "Missing Minimum Output Validation on AMM Liquidity Withdrawal",
+  "exploit_instance": {
+    "protocol": "Gauntlet",
+    "loss": "Forced suboptimal token distribution; Treasury receives manipulated token amounts (e.g., 0.5 WETH and 6000 DAI instead of 1 WETH and 3000 DAI) without total value loss but potential operational incapacity",
+    "date": "",
+    "severity": "MEDIUM",
+    "entry_function": "finalize()",
+    "steps": [
+      "Attacker monitors public mempool for Treasury's finalize() transaction targeting the Aera vault",
+      "Attacker front-runs with a swap transaction exchanging 3000 DAI for 0.5 WETH in the Balancer pool, altering token ratios",
+      "Treasury's finalize() executes, invoking returnFunds() which exits the entire pool position based on the manipulated 0.5 WETH / 6000 DAI state",
+      "Treasury receives the skewed token distribution, forcing them to accept the attacker's implied trade terms"
+    ],
+    "code_snippet": "AeraVaultV1.sol#L539, L899-L910: returnFunds() performs balancerPool.exitPool() without specifying minimum amounts for received tokens"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Trading must be enabled in the vault (setSwapEnabled == true) allowing pool manipulation",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "finalize() transaction must be pending and visible in public mempool",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must possess sufficient capital to execute the manipulating swap",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker's swap cost must be economically feasible relative to the damage caused to Treasury",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The finalize() function calls returnFunds() which withdraws the vault's entire holdings from a Balancer AMM pool",
+    "The exitPool operation does not accept or enforce minimum output amounts for the specific tokens received",
+    "AMM pool exit ratios are determined by current token balances, which can be manipulated via swaps that change the pool state",
+    "An attacker observing the pending finalize() transaction can front-run it with a large swap to force the pool into an unfavorable state",
+    "Consequently, the vault receives a token distribution that matches the manipulated pool state rather than the expected balanced ratio, potentially causing operational issues if the Treasury requires specific token proportions"
+  ],
+  "metadata": {
+    "solodit_id": "7096",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Gauntlet-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Front-Running"
+    ],
+    "ingested_at": "2026-02-19T00:41:35.283924+00:00",
+    "title": "Front-running attacks on finalize could affect received token amounts",
+    "impact": "MEDIUM"
+  }
+}

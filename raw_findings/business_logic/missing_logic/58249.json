@@ -1,0 +1,63 @@
+{
+  "assignment": {
+    "category": "business_logic",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "business_logic.missing_logic"
+    ],
+    "subcategory": "missing_logic"
+  },
+  "finding": {
+    "auditfirm_id": "16",
+    "auditfirms_auditfirm": {
+      "logo_square": "Pashov_square.png",
+      "name": "Pashov Audit Group"
+    },
+    "bookmarked": false,
+    "content": "## Severity\n\n**Impact:** Medium, gateway will still has it's old address\n\n**Likelihood:** Medium, only occurs if the user decides to set a new address for his gateway\n\n## Description\n\nThe gateway owner can set a new address for it using `setGatewayAddress` function. Unfortunately, this function only updates `gatewayByAddress` mapping, leaving `Gateway` struct intact\n\n```solidity\n  function setGatewayAddress(bytes calldata peerId, address newAddress) public {\n    (Gateway storage gateway, bytes32 peerIdHash) = _getGateway(peerId);\n    _requireOperator(gateway);\n\n    if (gateway.ownAddress != address(0)) {\n>>    delete gatewayByAddress[gateway.ownAddress];\n    }\n\n    if (address(newAddress) != address(0)) {\n      require(gatewayByAddress[newAddress] == bytes32(0), \"Gateway address already registered\");\n>>     gatewayByAddress[newAddress] = peerIdHash;\n    }\n```\n\nIf the user tries to call `allocateComputationUnits`, the contract will expect the old gateway address in `msg.sender`\n\n```solidity\n  function allocateComputationUnits(bytes calldata peerId, uint256[] calldata workerId, uint256[] calldata cus)\n    external\n    whenNotPaused\n  {\n    require(workerId.length == cus.length, \"Length mismatch\");\n    (Gateway storage gateway,) = _getGateway(peerId);\n>>  require(gateway.ownAddress == msg.sender, \"Only gateway can allocate CUs\");\n```\n\nCoded POC for `GatewayRegistry.unstake.t.sol`\n\n```solidity\n  function test_SetAddress() public {\n    GatewayRegistry.Gateway memory gt = gatewayRegistry.getGateway(bytes(\"peerId\"));\n    bytes32 peerIdHash = gatewayRegistry.gatewayByAddress(address(this));\n    // check previous gateway address\n    assertEq(gt.ownAddress, address(this));\n    assertEq(peerIdHash, keccak256(\"peerId\"));\n    // try set a new one\n    address newAddy = address(0x6a7e);\n    gatewayRegistry.setGatewayAddress(bytes(\"peerId\"), newAddy);\n    gt = gatewayRegistry.getGateway(bytes(\"peerId\"));\n    peerIdHash = gatewayRegistry.gatewayByAddress(newAddy);\n    assertEq(peerIdHash, keccak256(\"peerId\"));\n    // this will fail, since address is not updated\n    assertEq(gt.ownAddress, newAddy);\n  }\n```\n\n## Recommendations\n\nUpdate `ownAddress` variable as well\n\n```solidity\n    ...\n    if (address(newAddress) != address(0)) {\n      require(gatewayByAddress[newAddress] == bytes32(0), \"Gateway address already registered\");\n      gatewayByAddress[newAddress] = peerIdHash;\n>>    gateway.ownAddress = newAddress;\n    }\n```",
+    "contest_id": "",
+    "contest_link": "",
+    "contest_prize_txt": "",
+    "finders_count": 1,
+    "firm_logo_square": "Pashov_square.png",
+    "firm_name": "Pashov Audit Group",
+    "general_score": 2,
+    "github_link": "",
+    "id": "58249",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Pashov Audit Group"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Missing-Logic"
+        }
+      }
+    ],
+    "kind": "MARKDOWN",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "1389",
+    "protocol_name": "Subsquid",
+    "protocols_protocol": {
+      "name": "Subsquid",
+      "protocols_protocolcategoryscore": []
+    },
+    "quality_score": 4.5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-01-setgatewayaddress-incorrectly-updates-address-of-the-gateway-pashov-audit-group-none-subsquid-markdown",
+    "source_link": "https://github.com/pashov/audits/blob/master/team/md/Subsquid-security-review.md",
+    "sponsor_link": "",
+    "sponsor_name": null,
+    "summary": "\nThe report describes a bug in the code for a gateway. The bug occurs when the gateway owner sets a new address for the gateway using the `setGatewayAddress` function. This function only updates one mapping and does not update the `Gateway` struct, causing issues when trying to call the `allocateComputationUnits` function. To fix this bug, it is recommended to update the `ownAddress` variable in addition to the mapping.",
+    "title": "[M-01] `setGatewayAddress` incorrectly updates address of the gateway"
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "entry_id": "business_logic/incorrect_accounting#2930",
+  "category": "business_logic",
+  "subcategory": "incorrect_accounting",
+  "vulnerability_pattern": "Incorrect fee accounting due to mis-scoped conditional logic: fee is applied in the wrong lifecycle branch (e.g., on expiry/withdrawal) and omitted in the intended branch (e.g., on exercise), causing mischarges and value leakage.",
+  "exploit_instance": {
+    "protocol": "Code4rena (Putty Finance)",
+    "loss": "Expired put positions are charged an admin fee during withdrawal (reducing the short's returned strike) while exercised puts are not charged the fee (protocol fee leakage); can cause unexpected loss to put shorts and under-collection of fees by the protocol.",
+    "date": "2022-06",
+    "severity": "HIGH",
+    "entry_function": "withdraw() (misapplies fee on expired unexercised puts); exercise() (omits fee on exercised puts)",
+    "steps": [
+      "Create/fill a put order such that the position can later expire without being exercised (order.isCall == false).",
+      "Let the option expire without exercise so isExercised remains false at withdrawal time.",
+      "Call withdraw(); the conditional branch for puts triggers fee computation and deducts feeAmount from order.strike before transferring to msg.sender, reducing the returned amount unexpectedly.",
+      "Alternatively, exercise the put before expiry; exercise() transfers order.strike to the exerciser without deducting any fee, leaking the intended protocol fee."
+    ],
+    "code_snippet": "In withdraw(), a put (order.isCall == false) that is not exercised can still enter the fee-charging path, computing feeAmount from order.strike and transferring (order.strike - feeAmount) to msg.sender while sending fee to owner(). In exercise(), order.strike is transferred to msg.sender without any feeAmount deduction."
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Option must be a put (order.isCall == false) and must reach the withdrawal path with isExercised == false (i.e., expired unexercised) for the erroneous fee deduction on withdraw to occur.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Fee parameter must be set to a non-zero value (fee > 0) for any feeAmount to be deducted/expected; otherwise the bug has no monetary effect.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "For the overcharge case, withdrawal must occur after expiry without exercise; for the under-collection case, exercise must occur while the position is exercisable (before expiry) to observe missing fee deduction.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The documented intent states the fee rate is applied on exercise, implying fees should be collected when an option is exercised, not when it simply expires.",
+    "The withdraw() logic applies a fee when handling an expired, unexercised put, deducting feeAmount from order.strike before paying the withdrawer, which incorrectly penalizes the put shorter on expiry.",
+    "The exercise() logic transfers order.strike to the exerciser without deducting any fee, meaning the protocol does not collect the intended fee on actual exercise events (value leakage).",
+    "Because the fee base is order.strike in the buggy flow, the charged amount can be materially larger than the intended fee basis, creating a direct asset loss and justifying high severity."
+  ],
+  "metadata": {
+    "solodit_id": "2930",
+    "source_link": "https://code4rena.com/reports/2022-06-putty",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T18:18:15.449891+00:00",
+    "title": "[H-01] Fee is being deducted when Put is expired and not when it is exercised.",
+    "impact": "HIGH"
+  }
+}

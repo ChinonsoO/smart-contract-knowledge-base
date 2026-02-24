@@ -1,0 +1,68 @@
+{
+  "entry_id": "dos/griefing#5647",
+  "category": "dos",
+  "subcategory": "griefing",
+  "vulnerability_pattern": "Sequential Queue Processing with Non-Skippable Reverting External Calls",
+  "exploit_instance": {
+    "protocol": "Opyn Crab Netting",
+    "loss": "Permanent freezing of core auction and netting functionality; loss of optimal auction timing for users",
+    "date": "2022-11",
+    "severity": "HIGH",
+    "entry_function": "netAtPrice() / withdrawAuction()",
+    "steps": [
+      "Attacker obtains or identifies a USDC-blacklisted address",
+      "Attacker queues a withdrawal to the blacklisted address via dequeue mechanism",
+      "Attacker waits for protocol to initiate netting or withdraw auction",
+      "Protocol iterates withdrawal queue and attempts USDC transfer to blacklisted address",
+      "Transfer reverts due to USDC blacklist, causing entire transaction to revert",
+      "Queue pointer cannot advance, permanently blocking all subsequent auctions until attacker removes withdrawal"
+    ],
+    "code_snippet": "IERC20(usdc).transfer(withdraw.sender, amountToSend); // Reverts if withdraw.sender is USDC-blacklisted"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Attacker controls a USDC-blacklisted address",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Protocol uses USDC or other centrally-controlled token with blacklist functionality",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker can queue a withdrawal from the blacklisted address",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attackers withdrawal is positioned in the queue before auction execution",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Protocol processes withdrawal queue sequentially using a while loop with external token transfers",
+    "USDC token contract implements blacklist that causes transfer() to revert for sanctioned addresses",
+    "No error handling (try-catch) or skip mechanism exists for failed transfers in the loop",
+    "Reversion prevents queue index pointer from advancing, freezing processing at the malicious entry",
+    "Attacker maintains exclusive control over unfreezing the system via dequeueCrab(), enabling griefing or ransom scenarios"
+  ],
+  "metadata": {
+    "solodit_id": "5647",
+    "source_link": "https://github.com/sherlock-audit/2022-11-opyn-judging/issues/219",
+    "quality_score": 4,
+    "tags": [
+      "Blacklisted",
+      "DOS",
+      "USDC"
+    ],
+    "ingested_at": "2026-02-18T23:42:40.410529+00:00",
+    "title": "H-2: Netting and withdraw auction can be frozen permanently",
+    "impact": "HIGH"
+  }
+}

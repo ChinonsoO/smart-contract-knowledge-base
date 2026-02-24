@@ -1,0 +1,57 @@
+{
+  "entry_id": "cross_chain/layerzero_misconfiguration#31060",
+  "category": "cross_chain",
+  "subcategory": "layerzero_misconfiguration",
+  "vulnerability_pattern": "Cross-chain native asset delivery without receiver hook invocation due to empty message payload, leaving funds stranded in the destination contract and later drainable via arbitrary downstream calls funded by that stranded balance.",
+  "exploit_instance": {
+    "protocol": "Sherlock (Tapioca / mTOFT rebalancing)",
+    "loss": "All rebalanced native ETH can be stolen (drained from destination mTOFT contract balance).",
+    "date": "2024-02",
+    "severity": "HIGH",
+    "entry_function": "Balancer.sol: routerETH.swapETH{value: msg.value + _amount}(_dstChainId, payable(this), abi.encodePacked(dstOft), _amount, minAmount)",
+    "steps": [
+      "Trigger a rebalance of an omnichain token vault that uses a native-asset bridge path which calls a bridge router function that always forwards an empty payload.",
+      "On the destination chain, the bridge credits native ETH to the destination contract address via the pool swap, but skips calling the receiver hook because payload length is zero, so deposit/forwarding logic is never executed.",
+      "ETH accumulates as a raw balance on the destination contract (stranded funds not moved into the intended vault/accounting).",
+      "Call a function on the destination contract that can spend the contract's native balance to pay cross-chain messaging options (e.g., a native gas drop/airdrop option), causing the stranded ETH to be transferred out to the attacker-controlled address."
+    ],
+    "code_snippet": "routerETH.swapETH{value: valueAmount}(..., _amount, _computeMinAmount(_amount, _slippage));\n// routerETH uses StargateRouter.swap(..., _toAddress, bytes(\"\")) so payload is empty\n// Stargate Router only calls sgReceive if (_payload.length > 0)\nif (_payload.length > 0) { IStargateReceiver(_to).sgReceive(...); }"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The bridged asset is native (e.g., ETH) such that the destination contract can end up holding a raw native balance if the receiver hook is not invoked to forward/deposit it.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The bridge/router path used for rebalancing delivers the swap with an empty payload, resulting in receiver hook execution being skipped on the destination.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "An attacker can invoke a destination-chain function that can spend the contract's native balance to fund cross-chain send fees/options (e.g., native drop), without needing privileged access to withdraw ETH directly.",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The rebalance flow uses a native-asset router call that ultimately performs a Stargate swap with an empty payload intended for EOAs.",
+    "On the destination, Stargate's swapRemote transfers funds to the destination address, but conditionally calls the receiver hook only when payload length is non-zero.",
+    "Because the payload is empty, the destination contract's sgReceive is never called, so the intended depositNative/forwarding into the vault does not occur and ETH remains as an unaccounted contract balance.",
+    "Once ETH is stranded, any externally callable path that can spend contract native balance for messaging fees/options can be abused to transfer that ETH out (e.g., configuring a native gas drop option to the attacker)."
+  ],
+  "metadata": {
+    "solodit_id": "31060",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "LayerZero"
+    ],
+    "ingested_at": "2026-02-18T18:57:24.900101+00:00",
+    "title": "H-6: All ETH can be stolen during rebalancing for `mTOFTs` that hold native",
+    "impact": "HIGH"
+  }
+}

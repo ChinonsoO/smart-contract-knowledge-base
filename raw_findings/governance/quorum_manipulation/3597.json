@@ -1,0 +1,109 @@
+{
+  "assignment": {
+    "category": "governance",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "governance.quorum_manipulation"
+    ],
+    "subcategory": "quorum_manipulation"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2022-11-frankendao-judging/issues/25 \n\n## Found by \nTrumpero, 0x52, hansfriese\n\n## Summary\n\nGovernance#castVote can be called by anyone, even users that don't have any votes. Since the voting refund is per address, an adversary could use a large number of addresses to vote with zero votes to drain the vault.\n\n## Vulnerability Detail\n\n    function _castVote(address _voter, uint256 _proposalId, uint8 _support) internal returns (uint) {\n        // Only Active proposals can be voted on\n        if (state(_proposalId) != ProposalState.Active) revert InvalidStatus();\n        \n        // Only valid values for _support are 0 (against), 1 (for), and 2 (abstain)\n        if (_support > 2) revert InvalidInput();\n\n        Proposal storage proposal = proposals[_proposalId];\n\n        // If the voter has already voted, revert        \n        Receipt storage receipt = proposal.receipts[_voter];\n        if (receipt.hasVoted) revert AlreadyVoted();\n\n        // Calculate the number of votes a user is able to cast\n        // This takes into account delegation and community voting power\n        uint24 votes = (staking.getVotes(_voter)).toUint24();\n\n        // Update the proposal's total voting records based on the votes\n        if (_support == 0) {\n            proposal.againstVotes = proposal.againstVotes + votes;\n        } else if (_support == 1) {\n            proposal.forVotes = proposal.forVotes + votes;\n        } else if (_support == 2) {\n            proposal.abstainVotes = proposal.abstainVotes + votes;\n        }\n\n        // Update the user's receipt for this proposal\n        receipt.hasVoted = true;\n        receipt.support = _support;\n        receipt.votes = votes;\n\n        // Make these updates after the vote so it doesn't impact voting power for this vote.\n        ++totalCommunityScoreData.votes;\n\n        // We can update the total community voting power with no check because if you can vote, \n        // it means you have votes so you haven't delegated.\n        ++userCommunityScoreData[_voter].votes;\n\n        return votes;\n    }\n\nNowhere in the flow of voting does the function revert if the user calling it doesn't actually have any votes. staking#getVotes won't revert under any circumstances. Governance#_castVote only reverts if 1) the proposal isn't active 2) support > 2 or 3) if the user has already voted. The result is that any user can vote even if they don't have any votes, allowing users to maliciously burn vault funds by voting and claiming the vote refund. \n\n## Impact\n\nVault can be drained maliciously by users with no votes\n\n## Code Snippet\n\nhttps://github.com/sherlock-audit/2022-11-frankendao/blob/main/src/Governance.sol#L607-L646\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nGovernance#_castVote should revert if msg.sender doesn't have any votes:\n\n        // Calculate the number of votes a user is able to cast\n        // This takes into account delegation and community voting power\n        uint24 votes = (staking.getVotes(_voter)).toUint24();\n\n    +   if (votes == 0) revert NoVotes();\n\n        // Update the proposal's total voting records based on the votes\n        if (_support == 0) {\n            proposal.againstVotes = proposal.againstVotes + votes;\n        } else if (_support == 1) {\n            proposal.forVotes = proposal.forVotes + votes;\n        } else if (_support == 2) {\n            proposal.abstainVotes = proposal.abstainVotes + votes;\n        }\n\n## Discussion\n\n**zobront**\n\nThis is great and will fix, but an adversary being able to burn a small pool put aside for gas refunds for no personal benefit seems like a Medium, not a High.\n\n**ZakkMan**\n\nFixed: https://github.com/Solidity-Guild/FrankenDAO/pull/21",
+    "contest_id": "18",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/18",
+    "contest_prize_txt": "16000 USDC",
+    "finders_count": 3,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 2,
+    "github_link": "https://github.com/sherlock-audit/2022-11-frankendao-judging/issues/25",
+    "id": "3597",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Trumpero"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0x52"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "hansfriese"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Vote"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "DAO"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "103",
+    "protocol_name": "FrankenDAO",
+    "protocols_protocol": {
+      "name": "FrankenDAO",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Launchpad"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Payments"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-5-castvote-can-be-called-by-anyone-even-those-without-votes-sherlock-3d-frankenpunks-frankendao-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "3D FrankenPunks",
+    "summary": "\nThis bug report concerns the Governance#castVote function of the FrankenDAO smart contract. The issue is that this function can be called by anyone, even users who do not have any votes, allowing them to maliciously burn vault funds by voting and claiming the vote refund. The code snippet provided in the report shows that the function only reverts if 1) the proposal isn't active 2) support > 2 or 3) if the user has already voted, meaning users can vote even if they don't have any votes. The impact of this vulnerability is that the vault can be drained maliciously by users with no votes. A recommendation is given to add a check to Governance#_castVote to revert if the user calling it doesn't actually have any votes. A discussion follows between two users, with the issue eventually being fixed in a pull request.",
+    "title": "M-5: castVote can be called by anyone even those without votes"
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "entry_id": "business_logic/incorrect_state_transition#49412",
+  "category": "business_logic",
+  "subcategory": "incorrect_state_transition",
+  "vulnerability_pattern": "Incorrect external interface/ABI causes a state transition function call to revert, blocking intended updates and preventing progression of an on-chain workflow",
+  "exploit_instance": {
+    "protocol": "Cyfrin",
+    "loss": "Denial of service for order updates; users must close and reopen positions, incurring additional gas and execution costs",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "GMX_Module::gmxv2_update(bytes32,uint256,uint256,uint256,uint256)",
+    "steps": [
+      "Create an order through the module so an order key exists and is eligible for update",
+      "Call gmxv2_update with (key, sizeDeltaUsd, acceptablePrice, triggerPrice, minOutputAmount)",
+      "The module forwards to exchangeRouter.updateOrder using an interface missing required parameters",
+      "The external call ABI-encodes the wrong calldata and reverts, preventing the order update state transition"
+    ],
+    "code_snippet": "function gmxv2_update(\n    bytes32 key,\n    uint256 sizeDeltaUsd,\n    uint256 acceptablePrice,\n    uint256 triggerPrice,\n    uint256 minOutputAmount\n) external onlyRole(EXECUTOR_ROLE) nonReentrant {\n    exchangeRouter.updateOrder(key, sizeDeltaUsd, acceptablePrice, triggerPrice, minOutputAmount);\n}\n\n// Incorrect local interface\nfunction updateOrder(\n    bytes32 key,\n    uint256 sizeDeltaUsd,\n    uint256 acceptablePrice,\n    uint256 triggerPrice,\n    uint256 minOutputAmount\n) external payable;\n\n// Actual external signature requires extra params (validFromTime, autoCancel)\n// function updateOrder(bytes32,uint256,uint256,uint256,uint256,uint256,bool) external payable;"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Caller must have EXECUTOR_ROLE to invoke gmxv2_update",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "A valid existing order key must exist (an order created previously) for an update attempt to be meaningful",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "Order may need to be in an updatable/ready state (e.g., after some time/blocks) before an update is attempted",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The module intends to transition order state by calling an external router's update function.",
+    "Its local interface defines updateOrder with 5 parameters, but the actual deployed router expects 7 parameters.",
+    "Solidity uses the interface signature to compute the function selector and ABI-encode calldata; a mismatch yields a call to a non-existent selector or malformed decoding, causing a revert.",
+    "Because gmxv2_update always forwards using the incorrect interface, every update attempt fails, blocking the update state transition and forcing costly operational workarounds (close/reopen)."
+  ],
+  "metadata": {
+    "solodit_id": "49412",
+    "source_link": "https://github.com/solodit/solodit_content/blob/main/reports/Cyfrin/2025-02-24-cyfrin-d2-v2.1.md",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T18:29:06.861874+00:00",
+    "title": "Incorrect interface for `ExchangeRouter::updateOrder` prevents order updates in GMX V2",
+    "impact": "MEDIUM"
+  }
+}

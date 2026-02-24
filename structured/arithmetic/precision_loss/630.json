@@ -1,0 +1,58 @@
+{
+  "entry_id": "arithmetic/precision_loss#630",
+  "category": "arithmetic",
+  "subcategory": "precision_loss",
+  "vulnerability_pattern": "Precision-loss from mismatched decimal scaling in chained arithmetic: dividing/multiplying by token decimals instead of oracle output decimals causes compounded unit errors and inflated/deflated computed values.",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Incorrect price quoting and valuation; can inflate outputs by orders of magnitude (e.g., 1 USDC valued as ~1e12 USDT) leading to mispricing-dependent loss.",
+    "date": "unknown",
+    "severity": "HIGH",
+    "entry_function": "CompositeMultiOracle.peek/get (via internal _peek/_get chaining)",
+    "steps": [
+      "Configure/assume a multi-hop oracle path where intermediate sources have token decimals that differ (e.g., USDC 6, DAI 18) while oracle interfaces return prices with a fixed precision (e.g., 18).",
+      "Call `peek(base, quote, amount)` which seeds `priceIn` with 1e18 and chains `_peek` across hops using `10 ** source.decimals` as the unit amount and then divides by `10 ** source.decimals` after multiplying.",
+      "During the first hop (USDC->DAI), `priceOut` is computed using USDC token decimals (1e6) but treated as if it preserves 18-decimal oracle precision, producing an inflated intermediate (e.g., 1e30).",
+      "The inflated intermediate propagates unchanged across subsequent hops, and the final consumer logic assumes 18-decimal pricing (`value = price * amount / 1e18`), yielding massively inflated output amounts."
+    ],
+    "code_snippet": "(priceOut, updateTimeOut) = IOracle(source.source).peek(base, quote, 10 ** source.decimals);\n// wrong scaling basis: uses source token decimals rather than oracle decimals\npriceOut = priceIn * priceOut / (10 ** source.decimals);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "At least one hop uses `source.decimals` that reflects a token's decimals and differs from the oracle's own output decimals/precision, so the scaling factors are inconsistent across hops.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Downstream system uses the returned price as 18-decimal normalized (e.g., computes `value = price * amount / 1e18`), so any mis-scaling directly impacts transfers, accounting, or risk checks.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Caller can trigger `peek/get` with a base/quote pair and path that includes mismatched-decimal assets (no special privileges assumed beyond being able to query or use the oracle output).",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The chaining logic mixes two notions of decimals: token unit size (`10 ** source.decimals`) and oracle-reported price precision (`IOracle(...).decimals()`), but only the former is used in the scaling division.",
+    "When `priceIn` is multiplied by `priceOut` and divided by token decimals, the result no longer represents a consistently normalized price across hops, especially if the oracle output is already scaled to a fixed precision (e.g., 1e18).",
+    "Because the intermediate `priceIn` is fed into the next hop without normalization, any scaling error compounds, producing inflated magnitudes (e.g., 1e30) rather than a stable 1e18-based quote.",
+    "The final consumer assumes 18-decimal normalized pricing and divides by 1e18, turning the compounded magnitude error into a concrete over/under-valuation of amounts, enabling incorrect settlements or risk decisions.",
+    "Correct normalization requires dividing by the oracle precision (`10 ** IOracle(source.source).decimals()`) so that each hop preserves a consistent decimal basis for `priceIn`."
+  ],
+  "metadata": {
+    "solodit_id": "630",
+    "source_link": "https://code4rena.com/reports/2021-08-yield",
+    "quality_score": 5,
+    "tags": [
+      "Decimals"
+    ],
+    "ingested_at": "2026-02-18T18:06:39.496273+00:00",
+    "title": "[H-01] CompositeMultiOracle returns wrong decimals for prices?",
+    "impact": "HIGH"
+  }
+}

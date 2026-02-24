@@ -1,0 +1,56 @@
+{
+  "entry_id": "access_control/admin_privilege_abuse#6180",
+  "category": "access_control",
+  "subcategory": "admin_privilege_abuse",
+  "vulnerability_pattern": "Privileged role can grant arbitrary token spending approval from custody/escrow, enabling direct fund extraction (admin privilege abuse)",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "All ERC20 tokens held by the escrow contract can be transferred out by an admin-approved spender",
+    "date": "2022-10",
+    "severity": "MEDIUM",
+    "entry_function": "approveAll()",
+    "steps": [
+      "Governor calls approveAll() on the escrow contract, setting an allowance for an arbitrary external address (spender) for a large/token-balance amount.",
+      "The approved spender calls transferFrom(escrow, attacker, amount) on the token contract to pull tokens from the escrow using the granted allowance.",
+      "Attacker repeats transferFrom until the escrow balance is depleted, effectively rug-pulling the escrowed funds."
+    ],
+    "code_snippet": "// BridgeEscrow.sol (lines referenced in finding)\nfunction approveAll(address spender, uint256 amount) external onlyGovernor {\n    grt.approve(spender, amount);\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Caller must have the privileged governor role (or control the governor multisig) to invoke approveAll()",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Escrow contract must hold a positive balance of the ERC20 being approved (otherwise no meaningful loss)",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Token must implement/allow approve + transferFrom semantics so that an approved spender can pull funds from the escrow",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The escrow exposes an admin-only function that can set arbitrary ERC20 allowances from the escrow to any spender.",
+    "ERC20 allowances allow the spender to move tokens out of the owner account via transferFrom without further escrow authorization.",
+    "Because the escrow retains tokens (not burned) and holds user-associated value, unlimited/large approvals enable draining the entire balance.",
+    "This creates a centralization/trust dependency where users must trust the privileged role not to misuse or have its keys compromised, matching admin privilege abuse in access control."
+  ],
+  "metadata": {
+    "solodit_id": "6180",
+    "source_link": "https://code4rena.com/reports/2022-10-thegraph",
+    "quality_score": 4,
+    "tags": [
+      "Admin"
+    ],
+    "ingested_at": "2026-02-18T17:42:23.885987+00:00",
+    "title": "[M-03] Governor can rug pull the escrow",
+    "impact": "MEDIUM"
+  }
+}

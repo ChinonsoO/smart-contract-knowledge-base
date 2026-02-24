@@ -1,0 +1,64 @@
+{
+  "entry_id": "reentrancy/cross_function_reentrancy#13182",
+  "category": "reentrancy",
+  "subcategory": "cross_function_reentrancy",
+  "vulnerability_pattern": "Read-only cross-function reentrancy via callback-enabled token transfers with premature share accounting updates",
+  "exploit_instance": {
+    "protocol": "EigenLayer",
+    "loss": "None reported (incorrect share valuation)",
+    "date": "",
+    "severity": "MEDIUM",
+    "entry_function": "StrategyBase.withdraw",
+    "steps": [
+      "Attacker initiates withdrawal, triggering burn of shares and reduction of totalShares before token transfer executes",
+      "Token contract performs callback to recipient (attacker) before updating its internal balance state",
+      "Attacker reenters view functions (sharesToUnderlyingView) which calculate ratios using desynchronized state",
+      "Calculation returns incorrect underlying amount due to reduced share denominator paired with unchanged token balance numerator"
+    ],
+    "code_snippet": "function withdraw(address depositor, IERC20 token, uint256 amountShares) external virtual override onlyStrategyManager {\n    // ... validation logic ...\n    uint256 priorTotalShares = totalShares;\n    uint256 updatedTotalShares = priorTotalShares - amountShares;\n    totalShares = updatedTotalShares;  // Shares burned before transfer\n    \n    uint256 amountToSend;\n    if (priorTotalShares == amountShares) {\n        amountToSend = _tokenBalance();\n    } else {\n        amountToSend = (_tokenBalance() * amountShares) / priorTotalShares;\n    }\n    underlyingToken.safeTransfer(depositor, amountToSend);  // Callback happens here\n}\n\nfunction sharesToUnderlyingView(uint256 amountShares) public view virtual override returns (uint256) {\n    if (totalShares == 0) {\n        return amountShares;\n    } else {\n        return (_tokenBalance() * amountShares) / totalShares;  // Uses desynchronized state during reentrancy\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Token contract must implement callbacks (e.g., ERC777, ERC677) executed before balance updates",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Share accounting variables must be decremented before token transfer completion",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Target calculation functions must be externally callable (public/external) without reentrancy guards",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Callback must execute before token contract updates its internal balance mapping",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The withdraw function updates totalShares (burning shares) before executing the external token transfer",
+    "Callback-enabled tokens (ERC777) execute hooks on the recipient contract prior to updating their internal balance state",
+    "During the reentrant execution, the strategy contract exhibits desynchronized state: share supply is reduced but underlying token balance remains unchanged",
+    "View functions calculating exchange rates use the stale token balance and reduced share supply, returning manipulated conversion rates to external callers"
+  ],
+  "metadata": {
+    "solodit_id": "13182",
+    "source_link": "https://consensys.net/diligence/audits/2023/03/eigenlabs-eigenlayer/",
+    "quality_score": 4,
+    "tags": [
+      "Read-only Reentrancy",
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:41:21.180467+00:00",
+    "title": "Potential Reentrancy Into Strategies",
+    "impact": "MEDIUM"
+  }
+}

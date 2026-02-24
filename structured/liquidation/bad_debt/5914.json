@@ -1,0 +1,58 @@
+{
+  "entry_id": "liquidation/bad_debt#5914",
+  "category": "liquidation",
+  "subcategory": "bad_debt",
+  "vulnerability_pattern": "Unvalidated External Token Withdrawal",
+  "exploit_instance": {
+    "protocol": "Stakehouse Protocol",
+    "loss": "Complete loss of GiantLP token value (1:1 backed by ETH) exchanged for worthless attacker-minted LP tokens",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "withdrawLPTokens",
+    "steps": [
+      "Attacker deploys a malicious ERC20 token contract and mints a large quantity of worthless LP tokens",
+      "Attacker transfers the worthless LP tokens to the GiantPool contract to satisfy the balance verification check",
+      "Attacker tricks a victim into calling withdrawLPTokens with the malicious token address as parameter",
+      "Victim's GiantLP tokens are burned while they receive the worthless attacker tokens, resulting in irreversible loss of ETH-backed value"
+    ],
+    "code_snippet": "function withdrawLPTokens(address _lpToken, uint256 _amount) external { _assertUserHasEnoughGiantLPToClaimVaultLP(_token, _amount); // No validation of _lpToken legitimacy IERC20(_lpToken).transfer(msg.sender, _amount); giantLP.burn(msg.sender, _amount); }"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "GiantPool contract must hold a balance of the malicious LP tokens (attacker must pre-fund)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Victim must possess sufficient GiantLP tokens to satisfy the burn amount",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Value of GiantLP burned must exceed transaction costs for the attack to be profitable",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The withdrawal mechanism allows burning GiantLP tokens to claim any LP token held by the pool without verifying the token's origin or legitimacy",
+    "Because the system does not maintain a whitelist of valid LP tokens received through legitimate ETH staking, arbitrary ERC20 tokens can be introduced into the pool's holdings",
+    "An attacker exploits this by seeding the pool with self-minted worthless tokens, which then pass the standard balance checks during withdrawal",
+    "This creates an accounting mismatch where backed GiantLP (representing real ETH deposits) is destroyed while the victim receives unbacked, valueless tokens, effectively realizing a bad debt on the victim's position"
+  ],
+  "metadata": {
+    "solodit_id": "5914",
+    "source_link": "https://code4rena.com/reports/2022-11-stakehouse",
+    "quality_score": 4,
+    "tags": [
+      "Lending Pool",
+      "Validation"
+    ],
+    "ingested_at": "2026-02-19T01:10:58.551477+00:00",
+    "title": "[M-06] Withdrawing wrong LPToken from GiantPool leads to loss of funds",
+    "impact": "MEDIUM"
+  }
+}

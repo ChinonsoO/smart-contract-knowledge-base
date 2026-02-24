@@ -1,0 +1,64 @@
+{
+  "entry_id": "token_integration/weird_erc20_general#3083",
+  "category": "token_integration",
+  "subcategory": "weird_erc20_general",
+  "vulnerability_pattern": "Missing zero-address validation in reward distribution combined with ERC20 tokens that revert on transfers to address(0)",
+  "exploit_instance": {
+    "protocol": "Yield",
+    "loss": "Systematic bad debt accumulation due to permanently un-liquidatable positions",
+    "date": "2022-07",
+    "severity": "HIGH",
+    "entry_function": "auction(bytes12 vaultId, address to)",
+    "steps": [
+      "Attacker monitors their own vault and waits for it to become under-collateralized",
+      "Attacker calls auction() on their vault specifying address(0) as the auctioneer recipient",
+      "When liquidators attempt to liquidate the position, the reward transfer to address(0) causes a revert for ERC20 tokens that block zero-address transfers",
+      "The liquidation transaction fails permanently, making the auction non-liquidatable and allowing the attacker to retain borrowed assets without losing collateral"
+    ],
+    "code_snippet": "if (auctioneerCut > 0) {\n    ilkJoin.exit(auction_.auctioneer, auctioneerCut.u128());\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Vault must be under-collateralized (underwater)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker can initiate auction on their own vault",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "auctioneerReward is configured to be greater than 0",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Collateral token reverts on transfers to address(0) (OpenZeppelin behavior)",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The auction function accepts an arbitrary recipient address for auctioneer rewards without validating against the zero address",
+    "During liquidation, the contract attempts to transfer auctioneerCut to the stored auctioneer address via the Join module",
+    "If the auctioneer is address(0) and the collateral token implements standard OpenZeppelin behavior (reverting on zero-address transfers), the transfer operation reverts",
+    "This revert blocks the entire liquidation flow, resulting in a permanently non-liquidatable auction and breaking the protocol's liquidation mechanism"
+  ],
+  "metadata": {
+    "solodit_id": "3083",
+    "source_link": "https://code4rena.com/reports/2022-07-yield",
+    "quality_score": 5,
+    "tags": [
+      "ERC20",
+      "Weird ERC20"
+    ],
+    "ingested_at": "2026-02-19T03:49:32.187495+00:00",
+    "title": "[H-01]  Someone can create non-liquidatable auction if the collateral asset fails on transferring to address(0)",
+    "impact": "HIGH"
+  }
+}

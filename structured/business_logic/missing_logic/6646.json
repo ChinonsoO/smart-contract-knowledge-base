@@ -1,0 +1,59 @@
+{
+  "entry_id": "business_logic/missing_logic#6646",
+  "category": "business_logic",
+  "subcategory": "missing_logic",
+  "vulnerability_pattern": "Missing logic to account for fee-on-withdraw causing internal collateral accounting to diverge from actual withdrawn value",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Phantom collateral remains recorded after withdrawal fees, enabling over-borrowing and potential bad debt",
+    "date": "unknown",
+    "severity": "HIGH",
+    "entry_function": "BlueBerryBank#withdrawLend",
+    "steps": [
+      "User deposits underlying into a vault via the lending path, receiving vault shares and increasing pos.underlyingAmount and pos.underlyingVaultShare.",
+      "User withdraws vault shares while the vault charges a withdrawal fee, so the vault burns the full shareAmount but returns fewer underlying tokens (net of fee).",
+      "withdrawLend subtracts only the net returned amount (wAmount) from pos.underlyingAmount while still subtracting the full shareAmount from pos.underlyingVaultShare.",
+      "Collateral valuation continues to use the inflated pos.underlyingAmount, allowing the user to borrow against non-existent collateral and create insolvency risk."
+    ],
+    "code_snippet": "uint256 wAmount;\nif (address(ISoftVault(bank.softVault).uToken()) == token) {\n    ISoftVault(bank.softVault).approve(bank.softVault, type(uint256).max);\n    wAmount = ISoftVault(bank.softVault).withdraw(shareAmount);\n} else {\n    wAmount = IHardVault(bank.hardVault).withdraw(token, shareAmount);\n}\n\nwAmount = wAmount > pos.underlyingAmount ? pos.underlyingAmount : wAmount;\n\npos.underlyingVaultShare -= shareAmount;\npos.underlyingAmount -= wAmount;\nbank.totalLend -= wAmount;"
+  },
+  "constraints": [
+    {
+      "type": "ECONOMIC",
+      "condition": "The vault withdrawal path must charge a fee such that withdraw(shareAmount) returns less underlying than the shares represent (net-of-fee return).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The position's collateral value and borrowing limits must be computed from pos.underlyingAmount (not from actual on-chain balances), so inflated accounting increases borrow capacity.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "If fees apply only during a configured fee window, the withdrawal must occur while that fee mechanism is active.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Withdrawal fees reduce the amount of underlying tokens actually returned to the caller for a given shareAmount burned.",
+    "The function updates shares (pos.underlyingVaultShare) by the full shareAmount but updates underlying accounting (pos.underlyingAmount) only by the net returned amount (wAmount).",
+    "This mismatch leaves a residual pos.underlyingAmount that no longer corresponds to any real collateral (phantom underlying).",
+    "Because collateral valuation uses pos.underlyingAmount, the system overestimates collateral and permits excess borrowing, creating loss via under-collateralized debt."
+  ],
+  "metadata": {
+    "solodit_id": "6646",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Coding-Bug",
+      "Missing-Logic",
+      "Withdraw Pattern"
+    ],
+    "ingested_at": "2026-02-18T18:38:11.276135+00:00",
+    "title": "H-9: BlueBerryBank#withdrawLend will cause underlying token accounting error if soft/hard vault has withdraw fee",
+    "impact": "HIGH"
+  }
+}

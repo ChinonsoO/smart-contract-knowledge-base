@@ -1,0 +1,58 @@
+{
+  "entry_id": "arithmetic/division_before_multiplication#5773",
+  "category": "arithmetic",
+  "subcategory": "division_before_multiplication",
+  "vulnerability_pattern": "Integer arithmetic that applies scaling/division in the wrong order when normalizing values across differing decimal precisions, causing truncation or incorrect magnitude (division performed before the full precision-preserving multiplication/normalization).",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Incorrect oracle ratio/peg value due to mis-handled price feed decimals; can return 0 (for 18-decimal feeds) or values off by orders of magnitude, potentially triggering/avoiding depeg logic incorrectly.",
+    "date": "2022-09",
+    "severity": "HIGH",
+    "entry_function": "PegOracle.getOraclePrice() (used by Controller depeg checks)",
+    "steps": [
+      "Use or configure an oracle/price feed whose `decimals()` is not 8 (e.g., 18-decimal USD/ETH feed or a 6-decimal mock feed).",
+      "Call the oracle pricing path (e.g., `PegOracle.getOraclePrice()` via the controller/market checks) which computes a ratio and then applies decimal scaling.",
+      "Observe truncation/magnitude errors: for 18-decimal feeds the intermediate ratio scaled by 10000 becomes < 1 and integer-divides to 0; for 6-decimal feeds the output has excess decimals and is orders of magnitude off, impacting depeg decisions."
+    ],
+    "code_snippet": "nowPrice = (price1 * 10000) / price2;\nnowPrice = nowPrice * int256(10**(18 - priceFeed1.decimals()));\nreturn nowPrice / 1000000;"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "At least one referenced price feed returns a `decimals()` value different from the implicitly assumed 8 (e.g., 6 or 18).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker or system configuration must be able to select/add/use such a feed for a market/oracle path that influences peg/depeg logic.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "The protocol relies on the computed oracle ratio for economic decisions (e.g., depeg event detection, market settlement, or pricing-dependent state transitions).",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The computation first forms an integer ratio `(price1 * 10000) / price2`, adding 4 decimals but also introducing integer-division truncation.",
+    "It then applies a scaling factor based on `(18 - decimals)`, effectively adding `(18 - d)` decimals after truncation has already occurred.",
+    "Finally it divides by 1e6, netting an output scale of `(16 - d)` decimals, which only matches expectations when `d = 8`.",
+    "For `d = 18`, the ratio multiplied by 10000 is often still < 1, so integer division yields 0 and later scaling cannot recover lost precision; for other `d` values (e.g., 6) the output magnitude is wrong by orders of magnitude, breaking downstream depeg logic."
+  ],
+  "metadata": {
+    "solodit_id": "5773",
+    "source_link": "https://code4rena.com/reports/2022-09-y2k-finance",
+    "quality_score": 5,
+    "tags": [
+      "Decimals",
+      "Oracle",
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T17:56:05.353943+00:00",
+    "title": "[H-01] Incorrect handling of `pricefeed.decimals()`",
+    "impact": "HIGH"
+  }
+}

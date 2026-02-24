@@ -1,0 +1,64 @@
+{
+  "entry_id": "dos/gas_limit#1754",
+  "category": "dos",
+  "subcategory": "gas_limit",
+  "vulnerability_pattern": "Unbounded iteration over a monotonically increasing state variable leading to block gas limit denial-of-service",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Denial of service: users cannot execute a full-claim function once the loop bound grows beyond practical gas limits (claims become stuck/unusable).",
+    "date": "unknown",
+    "severity": "HIGH",
+    "entry_function": "claimForAllWindows()",
+    "steps": [
+      "Attacker (or organic usage) increases the loop bound by causing the contract's window counter to grow repeatedly.",
+      "If possible, attacker calls the window-increment function using a contract that satisfies the interface checks and sends a minimal amount of assets to pass balance/amount requirements.",
+      "The window counter becomes large enough that the full-claim function must iterate over too many windows.",
+      "Any call to the full-claim function runs out of gas or becomes prohibitively expensive, effectively preventing users from claiming via that path."
+    ],
+    "code_snippet": "for (uint256 i = 0; i < currentWindow; i++) {\n    if (!isClaimed(msg.sender, i)) {\n        setClaimed(msg.sender, i);\n        amount += scaleAmountByPercentage(balanceForWindow[i], percentageAllocation);\n    }\n}\n\nfunction incrementWindow(uint256 royaltyAmount) public returns (bool) {\n    require(IRoyaltyVault(msg.sender).supportsInterface(IID_IROYALTY), \"Royalty Vault not supported\");\n    require(IRoyaltyVault(msg.sender).getSplitter() == address(this), \"Unauthorised to increment window\");\n    uint256 wethBalance = IERC20(splitAsset).balanceOf(address(this));\n    require(wethBalance >= royaltyAmount, \"Insufficient funds\");\n    require(royaltyAmount > 0, \"No additional funds for window\");\n    balanceForWindow.push(royaltyAmount);\n    currentWindow += 1;\n    emit WindowIncremented(currentWindow, royaltyAmount);\n    return true;\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The loop bound is a monotonically increasing counter (e.g., currentWindow) that can grow without an upper bound over time.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The full-claim function iterates from 0 up to the current counter value in a single transaction (unbounded loop), making gas cost linear in the counter.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "An attacker can trigger counter growth by calling the window-increment function (directly or via a contract satisfying weak authorization/interface checks).",
+      "required": false,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Even without an attacker, sufficient legitimate increments over time can make the counter large enough to exceed practical gas limits.",
+      "required": false,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "A function that loops over a state variable that only increases will have gas usage that grows over time.",
+    "If the loop bound is unbounded, there exists some counter value where the transaction cannot fit within the block gas limit.",
+    "An attacker can accelerate reaching that value by repeatedly increasing the counter via an increment function, especially if authorization can be bypassed by interface spoofing and minimal-value transfers.",
+    "Once the counter is large, the full-claim function becomes unusable (DoS) for all callers, so the design should support bounded-range claiming to keep per-call gas bounded."
+  ],
+  "metadata": {
+    "solodit_id": "1754",
+    "source_link": "https://code4rena.com/reports/2022-03-joyn",
+    "quality_score": 4,
+    "tags": [
+      "Denial-Of-Service",
+      "Gas Limit"
+    ],
+    "ingested_at": "2026-02-18T19:01:07.478396+00:00",
+    "title": "[H-03] DoS: `claimForAllWindows()` May Be Made Unusable By An Attacker",
+    "impact": "HIGH"
+  }
+}

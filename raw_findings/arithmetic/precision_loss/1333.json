@@ -1,0 +1,99 @@
+{
+  "assignment": {
+    "category": "arithmetic",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "arithmetic.precision_loss"
+    ],
+    "subcategory": "precision_loss"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "_Submitted by cmichel_\n\nIn `LaunchEvent.createPair`, when the floor price is not reached (`floorPrice > wavaxReserve * 1e18 / tokenAllocated`), the tokens to be sent to the pool are lowered to match the raised WAVAX at the floor price.\n\nNote that the `floorPrice` is supposed to have a precision of 18:\n\n> /// @param \\_floorPrice Price of each token in AVAX, scaled to 1e18\n\nThe `floorPrice > (wavaxReserve * 1e18) / tokenAllocated` check is correct but the `tokenAllocated` computation involves the `token` decimals:\n\n```solidity\n// @audit should be wavaxReserve * 1e18 / floorPrice\ntokenAllocated = (wavaxReserve * 10**token.decimals()) / floorPrice;\n```\n\nThis computation does not work for `token`s that don't have 18 decimals.\n\n#### Example\n\nAssume I want to sell `1.0 wBTC = 1e8 wBTC` (8 decimals) at `2,000.0 AVAX = 2,000 * 1e18 AVAX`.\nThe `floorPrice` is `2000e18 * 1e18 / 1e8 = 2e31`\n\nAssume the Launch event only raised `1,000.0 AVAX` - half of the floor price for the issued token amount of `1.0 WBTC` (it should therefore allocate only half a WBTC) - and the token amount will be reduced as: `floorPrice = 2e31 > 1000e18 * 1e18 / 1e8 = 1e31 = actualPrice`.\nThen, `tokenAllocated = 1000e18 * 1e8 / 2e31 = 1e29 / 2e31 = 0` and no tokens would be allocated, instead of `0.5 WBTC = 0.5e8 WBTC`.\n\nThe computation should be `tokenAllocated = wavaxReserve * 1e18 / floorPrice = 1000e18 * 1e18 / 2e31 = 1e39 / 2e31 = 10e38 / 2e31 = 5e7 = 0.5e8`.\n\n#### Recommendation\n\nThe new `tokenAllocated` computation should be `tokenAllocated = wavaxReserve * 1e18 / floorPrice;`.\n\n**[cryptofish7 (Trader Joe) confirmed and commented](https://github.com/code-423n4/2022-01-trader-joe-findings/issues/193#issuecomment-1035433466):**\n > Fix: https://github.com/traderjoe-xyz/rocket-joe/pull/76\n\n\n\n***\n\n \n",
+    "contest_id": "79",
+    "contest_link": "https://code4rena.com/contests/2022-01-trader-joe-contest",
+    "contest_prize_txt": "$50,000 USDT",
+    "finders_count": 1,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 4,
+    "github_link": "https://github.com/code-423n4/2022-01-trader-joe-findings/issues/193",
+    "id": "1333",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "cmichel"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Wrong Math"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Decimals"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "304",
+    "protocol_name": "Trader Joe",
+    "protocols_protocol": {
+      "name": "Trader Joe",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "h-02-wrong-token-allocation-computation-for-token-decimals-18-if-floor-price-not-reached-code4rena-trader-joe-trader-joe-contest-git",
+    "source_link": "https://code4rena.com/reports/2022-01-trader-joe",
+    "sponsor_link": "https://twitter.com/traderjoe_xyz",
+    "sponsor_name": "Trader Joe",
+    "summary": "\nThis bug report is about a vulnerability in the `LaunchEvent.createPair` function of a software program. The bug occurs when the floor price is not reached, and the tokens to be sent to the pool are lowered to match the raised WAVAX at the floor price. The problem is that the computation involved with determining the amount of tokens allocated uses the token decimals, which does not work for tokens that do not have 18 decimals. An example is provided to illustrate the issue. The recommendation is that the new token allocation computation should be `tokenAllocated = wavaxReserve * 1e18 / floorPrice;`.",
+    "title": "[H-02] Wrong token allocation computation for token decimals != 18 if floor price not reached"
+  }
+}

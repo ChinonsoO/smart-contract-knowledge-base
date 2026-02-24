@@ -1,0 +1,94 @@
+{
+  "assignment": {
+    "category": "access_control",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "access_control.missing_access_control"
+    ],
+    "subcategory": "missing_access_control"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\n<https://github.com/code-423n4/2022-11-stakehouse/blob/main/contracts/liquid-staking/LiquidStakingManager.sol#L356-L377><br>\n<https://github.com/code-423n4/2022-11-stakehouse/blob/main/contracts/liquid-staking/LiquidStakingManager.sol#L507-L509><br>\n<https://github.com/code-423n4/2022-11-stakehouse/blob/main/contracts/liquid-staking/LiquidStakingManager.sol#L426-L492>\n\nCurrently, the `rotateNodeRunnerOfSmartWallet` function provides the only way to set `bannedNodeRunners` to `true` for a malicious node runner. However, before the node runner calls the `registerBLSPublicKeys` function to create a smart wallet, calling the `rotateNodeRunnerOfSmartWallet` function reverts. This means that for a node runner, who is already known to be malicious such as someone controlling a hacker address, calling the `isNodeRunnerBanned` function always return `false` before the `registerBLSPublicKeys` function is called for the first time, and executing `require(isNodeRunnerBanned(msg.sender) == false, \"Node runner is banned from LSD network\")` when calling the `registerBLSPublicKeys` function for the first time is not effective. As the monitoring burden can be high, the malicious node runner could interact with the protocol maliciously for a while already after the `registerBLSPublicKeys` function is called until the DAO notices the malicious activities and then calls the `rotateNodeRunnerOfSmartWallet` function. When the DAO does not react promptly, some damages to the protocol could be done already.\n\n<https://github.com/code-423n4/2022-11-stakehouse/blob/main/contracts/liquid-staking/LiquidStakingManager.sol#L356-L377>\n\n```solidity\n    function rotateNodeRunnerOfSmartWallet(address _current, address _new, bool _wasPreviousNodeRunnerMalicious) external {\n        ...\n\n        if (msg.sender == dao && _wasPreviousNodeRunnerMalicious) {\n            bannedNodeRunners[_current] = true;\n            emit NodeRunnerBanned(_current);\n        }\n\n        ...\n    }\n```\n\n<https://github.com/code-423n4/2022-11-stakehouse/blob/main/contracts/liquid-staking/LiquidStakingManager.sol#L507-L509>\n\n```solidity\n    function isNodeRunnerBanned(address _nodeRunner) public view returns (bool) {\n        return bannedNodeRunners[_nodeRunner];\n    }\n```\n\n<https://github.com/code-423n4/2022-11-stakehouse/blob/main/contracts/liquid-staking/LiquidStakingManager.sol#L426-L492>\n\n```solidity\n    function registerBLSPublicKeys(\n        bytes[] calldata _blsPublicKeys,\n        bytes[] calldata _blsSignatures,\n        address _eoaRepresentative\n    ) external payable nonReentrant {\n        ...\n        require(isNodeRunnerBanned(msg.sender) == false, \"Node runner is banned from LSD network\");\n\n        address smartWallet = smartWalletOfNodeRunner[msg.sender];\n\n        if(smartWallet == address(0)) {\n            // create new wallet owned by liquid staking manager\n            smartWallet = smartWalletFactory.createWallet(address(this));\n            emit SmartWalletCreated(smartWallet, msg.sender);\n\n            // associate node runner with the newly created wallet\n            smartWalletOfNodeRunner[msg.sender] = smartWallet;\n            nodeRunnerOfSmartWallet[smartWallet] = msg.sender;\n\n            _authorizeRepresentative(smartWallet, _eoaRepresentative, true);\n        }\n\n        ...\n    }\n```\n\n### Proof of Concept\n\nPlease add the following test in `test\\foundry\\LSDNFactory.t.sol`. This test will pass to demonstrate the described scenario.\n\n```solidity\n    function testMaliciousNodeRunnerCannotBeBannedBeforeCorrespondingSmartWalletIsCreated() public {\n        vm.prank(address(factory));\n        manager.updateDAOAddress(admin);\n\n        // Simulate a situation where accountOne is known to be malicious already.\n        // accountOne is not banned at this moment.\n        assertEq(manager.bannedNodeRunners(accountOne), false);\n\n        // Calling the rotateNodeRunnerOfSmartWallet function is the only way to ban accountOne;\n        //   however, calling it reverts because accountOne has not called the registerBLSPublicKeys function to create a smart wallet yet.\n        // This means that it is not possible to prevent accountOne from interacting with the protocol until her or his smart wallet is created.\n        vm.prank(admin);\n        vm.expectRevert(\"Wallet does not exist\");\n        manager.rotateNodeRunnerOfSmartWallet(accountOne, accountTwo, true);\n    }\n```\n\n### Tools Used\n\nVSCode\n\n### Recommended Mitigation Steps\n\nA function, which should be only callable by the DAO, that can directly set `bannedNodeRunners` for a node runner can be added.\n\n**[vince0656 (Stakehouse) confirmed](https://github.com/code-423n4/2022-11-stakehouse-findings/issues/381)**\n\n\n\n***\n\n",
+    "contest_id": "182",
+    "contest_link": "https://code4rena.com/contests/2022-11-lsd-network-stakehouse-contest",
+    "contest_prize_txt": "$90,500 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 3,
+    "github_link": "https://github.com/code-423n4/2022-11-stakehouse-findings/issues/381",
+    "id": "5932",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "rbserver"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Access Control"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "106",
+    "protocol_name": "Stakehouse Protocol",
+    "protocols_protocol": {
+      "name": "Stakehouse Protocol",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "m-24-node-runner-who-is-already-known-to-be-malicious-cannot-be-banned-before-corresponding-smart-wallet-is-created-code4rena-stakehouse-protocol-lsd-network-stakehouse-contest-git",
+    "source_link": "https://code4rena.com/reports/2022-11-stakehouse",
+    "sponsor_link": "https://twitter.com/blockswap_team",
+    "sponsor_name": "Stakehouse Protocol",
+    "summary": "\nThis bug report is about a vulnerability in the Liquid Staking Manager (LSM) contract of the 2022-11-stakehouse project. The vulnerability allows malicious node runners to interact with the protocol without being banned. This is because the `rotateNodeRunnerOfSmartWallet` function, which is the only way to set `bannedNodeRunners` to `true` for a malicious node runner, reverts before the node runner calls the `registerBLSPublicKeys` function to create a smart wallet. This means that for a node runner, who is already known to be malicious, calling the `isNodeRunnerBanned` function always returns `false` before the `registerBLSPublicKeys` function is called for the first time, and executing `require(isNodeRunnerBanned(msg.sender) == false, \"Node runner is banned from LSD network\")` when calling the `registerBLSPublicKeys` function for the first time is not effective.\n\nThe proof of concept of this vulnerability is a test in `test\\foundry\\LSDNFactory.t.sol`, which simulates a situation where an account is known to be malicious already and is not banned at that moment. The test demonstrates that calling the `rotateNodeRunnerOfSmartWallet` function reverts because the malicious node runner has not called the `registerBLSPublicKeys` function to create a smart wallet yet.\n\nThe recommended mitigation steps for this vulnerability is to add a function, which should be only callable by the DAO, that can directly set `bannedNodeRunners` for a node runner. This would prevent malicious node runners from interacting with the protocol before their smart wallet is created.",
+    "title": "[M-24] Node runner who is already known to be malicious cannot be banned before corresponding smart wallet is created"
+  }
+}

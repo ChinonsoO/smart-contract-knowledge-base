@@ -1,0 +1,99 @@
+{
+  "assignment": {
+    "category": "arithmetic",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "arithmetic.rounding_error"
+    ],
+    "subcategory": "rounding_error"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2022-11-bond-judging/issues/34 \n\n## Found by \nobront\n\n## Summary\n\nThe Fixed Term Teller does not allow tokens to be created with a timestamp in the past. This is a fact that protocols using this feature will expect to hold and build their systems around. However, users can submit expiry timestamps slightly in the future, which correlate to tokenIds in the past, which allows them to bypass this check.\n\n## Vulnerability Detail\n\nIn `BondFixedTermTeller.sol`, the `create()` function allows protocols to trade their payout tokens directly for bond tokens. The expectation is that protocols will build their own mechanisms around this. It is explicitly required that they cannot do this for bond tokens that expire in the past, only those that have yet to expire:\n\n```solidity\nif (expiry_ < block.timestamp) revert Teller_InvalidParams();\n```\n\nHowever, because tokenIds round timestamps down to the latest day, protocols are able to get around this check.\n\nHere's an example:\n- The most recently expired token has an expiration time of 1668524400 (correlates to 9am this morning)\n- It is currently 1668546000 (3pm this afternoon)\n- A protocol calls create() with an expiry of 1668546000 + 1\n- This passes the check that `expiry_ >= block.timestamp`\n- When the expiry is passed to `getTokenId()` it rounds the time down to the latest day, which is the day corresponding with 9am this morning\n- This expiry associated with this tokenId is 9am this morning, so they are able to redeem their tokens instantly\n\n## Impact\n\nProtocols can bypass the check that all created tokens must have an expiry in the future, and mint tokens with a past expiry that can be redeemed immediately. \n\nThis may not cause a major problem for Bond Protocol itself, but protocols will be building on top of this feature without expecting this behavior. \n\nLet's consider, for example, a protocol that builds a mechanism where users can stake some asset, and the protocol will trade payout tokens to create bond tokens for them at a discount, with the assumption that they will expire in the future. This issue could create an opening for a savvy user to stake, mint bond tokens, redeem and dump them immediately, buy more assets to stake, and continue this cycle to earn arbitrage returns and tank the protocol's token.\n\nBecause there are a number of situations like the one above where this issue could lead to a major loss of funds for a protocol building on top of Bond, I consider this a high severity.\n\n## Code Snippet\n\nhttps://github.com/sherlock-audit/2022-11-bond/blob/main/src/BondFixedTermTeller.sol#L97-L105\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nBefore checking whether `expiry_ < block.timestamp`, expiry should be rounded to the nearest day:\n\n```solidity\nexpiry = ((vesting_ + uint48(block.timestamp)) / uint48(1 days)) * uint48(1 days);\n```\n\n## Discussion\n\n**Evert0x**\n\nMessage from sponsor\n\n----\n\nAgree with this finding. We implemented rounding of the expiry before checking whether it is in the past to both the Fixed Term and Fixed Expiry Tellers (fixed expiry added since we made a change to round these to the nearest day as well).\n\n\n**xiaoming9090**\n\nFixed in https://github.com/Bond-Protocol/bonds/commit/54b6833a46b5ae4c3a3ca183b9a55ca8c1266827",
+    "contest_id": "20",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/20",
+    "contest_prize_txt": "33333 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 5,
+    "github_link": "https://github.com/sherlock-audit/2022-11-bond-judging/issues/34",
+    "id": "3524",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "obront"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Time Rounding"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Bond"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "102",
+    "protocol_name": "Bond Protocol",
+    "protocols_protocol": {
+      "name": "Bond Protocol",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Synthetics"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "RWA Lending"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "h-1-fixed-term-teller-tokens-can-be-created-with-an-expiry-in-the-past-sherlock-bond-bond-protocol-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Bond",
+    "summary": "\nThis bug report is about the Fixed Term Teller feature of Bond Protocol, which does not allow tokens to be created with a timestamp in the past. It was found by obront, who discovered that protocols can submit expiry timestamps slightly in the future, which correlate to tokenIds in the past, thus bypassing the check. This could lead to a major loss of funds for protocols building on top of Bond, and is considered a high severity issue. The code snippet and recommendation for fixing this issue are also included in the report. The sponsor replied that they have implemented rounding of the expiry before checking whether it is in the past, and the bug was fixed in a commit. \n\nIn summary, this bug report is about the Fixed Term Teller feature of Bond Protocol which allows protocols to bypass the check that all created tokens must have an expiry in the future. It was found by obront and the sponsor replied that they have implemented rounding of the expiry before checking whether it is in the past, and the bug was fixed in a commit.",
+    "title": "H-1: Fixed Term Teller tokens can be created with an expiry in the past"
+  }
+}

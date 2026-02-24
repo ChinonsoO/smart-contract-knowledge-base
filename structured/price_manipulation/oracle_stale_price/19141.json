@@ -1,0 +1,59 @@
+{
+  "entry_id": "price_manipulation/oracle_stale_price#19141",
+  "category": "price_manipulation",
+  "subcategory": "oracle_stale_price",
+  "vulnerability_pattern": "Stale_Price_Oracle_Consumption",
+  "exploit_instance": {
+    "protocol": "USSD",
+    "loss": "N/A (Potential incorrect collateral valuations and rebalancing errors)",
+    "date": "2023-05",
+    "severity": "MEDIUM",
+    "entry_function": "StableOracleDAI.getPriceUSD()",
+    "steps": [
+      "Protocol queries Chainlink aggregator via latestRoundData() but destructures only the price field, discarding updatedAt timestamp",
+      "Oracle returns stale price data due to network delays, aggregator maintenance, or market closure",
+      "Protocol consumes unvalidated stale price to compute collateral ratios or execute rebalancing trades",
+      "Deviation between stale oracle price and actual market price leads to incorrect minting, redemption, or arbitrage opportunities"
+    ],
+    "code_snippet": "(, int256 price, , , ) = priceFeedDAIETH.latestRoundData();\nreturn\n    (wethPriceUSD * 1e18) /\n    ((DAIWethPrice + uint256(price) * 1e10) / 2);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Oracle price feed has not been updated within the protocol's required heartbeat threshold",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Contract lacks validation of updatedAt against block.timestamp or roundId consistency checks",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Transaction executes during the window between price staleness and potential Chainlink circuit breaker activation",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Chainlink oracle latestRoundData() returns tuple containing roundId, answer, startedAt, updatedAt, and answeredInRound",
+    "Vulnerable code destructures the return value with empty slots except for the price (answer), ignoring freshness metadata",
+    "Oracle aggregators may transmit stale data during network congestion, feed updates, or when price deviation exceeds thresholds",
+    "Absence of staleness validation permits deprecated prices to influence critical financial calculations such as collateral valuation",
+    "Medium severity reflects dependency on external infrastructure failure rather than direct attacker manipulation"
+  ],
+  "metadata": {
+    "solodit_id": "19141",
+    "source_link": "https://github.com/sherlock-audit/2023-05-USSD-judging/issues/31",
+    "quality_score": 4,
+    "tags": [
+      "Oracle",
+      "Stale Price"
+    ],
+    "ingested_at": "2026-02-19T01:57:04.656883+00:00",
+    "title": "M-1: Calls to Oracles don't check for stale prices",
+    "impact": "MEDIUM"
+  }
+}

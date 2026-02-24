@@ -1,0 +1,63 @@
+{
+  "entry_id": "business_logic/missing_logic#6645",
+  "category": "business_logic",
+  "subcategory": "missing_logic",
+  "vulnerability_pattern": "Withdrawal burns claim tokens/shares but caps payout to principal (missing logic to withdraw accrued yield), leaving surplus funds unclaimable and locked",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Accrued interest/yield portion of the underlying becomes permanently unrecoverable after withdrawing because shares are fully burned while payout is capped to the recorded principal; funds remain trapped in the bank contract",
+    "date": "2023-02",
+    "severity": "HIGH",
+    "entry_function": "withdrawLend(address token, uint256 shareAmount)",
+    "steps": [
+      "User lends underlying into a yield-bearing vault and receives/binds vault share accounting to their position.",
+      "Over time, the vault position accrues yield so withdrawing all shares would return principal + interest to the bank contract.",
+      "User calls withdraw with shareAmount equal to (or exceeding) their remaining vault shares to exit fully.",
+      "The vault burns the full shareAmount and transfers the full underlying amount (including interest) back to the bank.",
+      "The bank caps the withdrawable amount to the stored principal (pos.underlyingAmount) but still subtracts the full shareAmount, leaving the user with no remaining shares to claim the surplus interest later.",
+      "The interest component stays in the bank contract and is not withdrawable by the user (permanent fund lock)."
+    ],
+    "code_snippet": "wAmount = wAmount > pos.underlyingAmount\n        ? pos.underlyingAmount\n        : wAmount;\n\n    pos.underlyingVaultShare -= shareAmount;\n    pos.underlyingAmount -= wAmount;\n    bank.totalLend -= wAmount;"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Position must have a positive underlyingVaultShare and a recorded principal (pos.underlyingAmount) for the given underlying token.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "The vault withdrawal for the burned shares must return an amount greater than the recorded principal (i.e., yield/interest has accrued so wAmount > pos.underlyingAmount).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Caller must be able to invoke withdrawLend for their position and the token must equal pos.underlyingToken (otherwise the call reverts).",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The withdraw flow computes a withdrawal amount from the vault based on shareAmount, and that amount can include accrued yield.",
+    "The function then caps wAmount to the stored principal (pos.underlyingAmount), preventing the user from receiving the interest component.",
+    "Despite capping payout, the function still deducts the full shareAmount from pos.underlyingVaultShare, effectively burning the user's entire claim on the vault.",
+    "After shares are deducted, the user cannot make a subsequent withdrawal to claim the remaining interest because they no longer have vault shares recorded.",
+    "The surplus underlying returned by the vault (interest) is left sitting in the bank contract without a user-accessible path to withdraw it, resulting in permanent fund lock."
+  ],
+  "metadata": {
+    "solodit_id": "6645",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Coding-Bug",
+      "Fund Lock",
+      "Missing-Logic",
+      "Withdraw Pattern"
+    ],
+    "ingested_at": "2026-02-18T18:37:57.574820+00:00",
+    "title": "H-8: Interest component of underlying amount is not withdrawable using the `withdrawLend` function. Such amount is permanently locked in the BlueBerryBank contract",
+    "impact": "HIGH"
+  }
+}

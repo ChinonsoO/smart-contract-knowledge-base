@@ -1,0 +1,57 @@
+{
+  "entry_id": "business_logic/missing_validation#32011",
+  "category": "business_logic",
+  "subcategory": "missing_validation",
+  "vulnerability_pattern": "Privileged state-changing operation is blocked by generic user-validation checks (e.g., allowlist/KYC/blocklist) that run on all token transfers, preventing admins from enforcing burns/forced transfers on restricted accounts",
+  "exploit_instance": {
+    "protocol": "Code4rena (Ondo Finance)",
+    "loss": "No direct asset theft; operational loss where an authorized burner cannot confiscate/burn tokens from a non-validated (non-KYC) account, breaking intended enforcement/remediation flows",
+    "date": "2024-03",
+    "severity": "MEDIUM",
+    "entry_function": "burn(address _account, uint256 _amount)",
+    "steps": [
+      "An account holds tokens and is later removed from the validation list (KYC status becomes false).",
+      "A privileged actor with BURNER_ROLE attempts to burn that account's tokens via burn(_account, _amount).",
+      "The burn flow triggers _beforeTokenTransfer with from=_account and to=address(0).",
+      "The generic validation in _beforeTokenTransfer requires _getKYCStatus(from) to be true, causing the burn to revert and preventing the burn."
+    ],
+    "code_snippet": "function _beforeTokenTransfer(address from, address to, uint256) internal view {\n  if (from != msg.sender && to != msg.sender) {\n    require(_getKYCStatus(msg.sender), \"rOUSG: 'sender' address not KYC'd\");\n  }\n  if (from != address(0)) {\n    require(_getKYCStatus(from), \"rOUSG: 'from' address not KYC'd\");\n  }\n  if (to != address(0)) {\n    require(_getKYCStatus(to), \"rOUSG: 'to' address not KYC'd\");\n  }\n}\n\nfunction burn(address _account, uint256 _amount) external onlyRole(BURNER_ROLE) {\n  uint256 ousgSharesAmount = getSharesByROUSG(_amount);\n  _burnShares(_account, ousgSharesAmount);\n  // ...\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Caller must have the privileged burner permission/role to invoke the burn entrypoint",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Target account must have validation status set to false (e.g., removed from KYC/allowlist) at time of burn",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Burn implementation invokes a shared transfer hook that enforces validation on the 'from' address even when to == address(0) (burn)",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The burn function is intended for a privileged actor to reduce another account's balance, typically for enforcement/remediation.",
+    "The burn path calls internal share-burning logic that triggers a transfer hook used for both transfers and burns.",
+    "The hook enforces validation for any non-zero 'from' address, with no exception for privileged burns, so a non-validated holder cannot be burned.",
+    "Therefore, removing an account from validation status can make its tokens non-burnable by the authorized burner, causing a denial of intended administrative control rather than direct fund loss."
+  ],
+  "metadata": {
+    "solodit_id": "32011",
+    "source_link": "https://code4rena.com/reports/2024-03-ondo-finance",
+    "quality_score": 5,
+    "tags": [
+      "Validation"
+    ],
+    "ingested_at": "2026-02-18T18:41:19.989485+00:00",
+    "title": "[M-04] The `BURNER` cannot burn tokens from accounts not KYC verified due to the check in `_beforeTokenTransfer`.",
+    "impact": "MEDIUM"
+  }
+}

@@ -1,0 +1,154 @@
+{
+  "assignment": {
+    "category": "governance",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "governance.quorum_manipulation"
+    ],
+    "subcategory": "quorum_manipulation"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "_Submitted by berndartmueller, also found by 0x52, 0xSky, bin2chen, cccz, Chom, davidbrai, elprofesor, izhuer, m9800, PwnPatrol, and rvierdiiev_\n\nVoting power for each NFT owner is persisted within timestamp-dependent checkpoints. Every voting power increase or decrease is recorded. However, the implementation of `ERC721Votes` creates separate checkpoints with the same timestamp for each interaction, even when the interactions happen in the same block/timestamp.\n\n### Impact\n\nCheckpoints with the same `timestamp` will cause issues within the `ERC721Votes.getPastVotes(..)` function and will return incorrect votes for a given `_timestamp`.\n\n### Proof of Concept\n\n[lib/token/ERC721Votes.sol#L252-L253](https://github.com/code-423n4/2022-09-nouns-builder/blob/7e9fddbbacdd7d7812e912a369cfd862ee67dc03/src/lib/token/ERC721Votes.sol#L252-L253)\n\n```solidity\n/// @dev Records a checkpoint\n/// @param _account The account address\n/// @param _id The checkpoint id\n/// @param _prevTotalVotes The account's previous voting weight\n/// @param _newTotalVotes The account's new voting weight\nfunction _writeCheckpoint(\n    address _account,\n    uint256 _id,\n    uint256 _prevTotalVotes,\n    uint256 _newTotalVotes\n) private {\n    // Get the pointer to store the checkpoint\n    Checkpoint storage checkpoint = checkpoints[_account][_id];\n\n    // Record the updated voting weight and current time\n    checkpoint.votes = uint192(_newTotalVotes);\n    checkpoint.timestamp = uint64(block.timestamp);\n\n    emit DelegateVotesChanged(_account, _prevTotalVotes, _newTotalVotes);\n}\n```\n\n**Consider the following example and the votes checkpoint snapshots:**\n\n*Note: Bob owns a smart contract used to interact with the protocol*\n\n**Transaction 0:** Bob's smart contract receives 1 NFT through minting (1 NFT equals 1 vote)\n\n| Checkpoint Index | Timestamp | Votes |\n| ---------------- | --------- | ----- |\n| 0                | 0         | 1     |\n\n**Transaction 1:** Bob's smart contract receives one more NFT through minting\n\n| Checkpoint Index | Timestamp | Votes |\n| ---------------- | --------- | ----- |\n| 0                | 0         | 1     |\n| 1                | 1         | 2     |\n\n**Transaction 1:** Within the same transaction 1, Bob's smart-contract delegates 2 votes to Alice\n\n| Checkpoint Index | Timestamp | Votes |\n| ---------------- | --------- | ----- |\n| 0                | 0         | 1     |\n| 1                | 1         | 2     |\n| 2                | 1         | 0     |\n\n**Transaction 1:** Again within the same transaction 1, Bob's smart contract decides to reverse the delegation and self-delegates\n\n| Checkpoint Index | Timestamp | Votes |\n| ---------------- | --------- | ----- |\n| 0                | 0         | 1     |\n| 1                | 1         | 2     |\n| 2                | 1         | 0     |\n| 3                | 1         | 2     |\n\n**Transaction 1:** Bob's smart contract buys one more NFT\n\n| Checkpoint Index | Timestamp | Votes |\n| ---------------- | --------- | ----- |\n| 0                | 0         | 1     |\n| 1                | 1         | 2     |\n| 2                | 1         | 0     |\n| 3                | 1         | 2     |\n| 4                | 2         | 3     |\n\nBob now wants to vote (via his smart contract) on a governance proposal that has been created on `timeCreated = 1` (timestamp 1).\n\nInternally, the `Governor._castVote` function determines the voter's weight by calling `getVotes(_voter, proposal.timeCreated)`.\n\n[governance/governor/Governor.sol#L275](https://github.com/code-423n4/2022-09-nouns-builder/blob/7e9fddbbacdd7d7812e912a369cfd862ee67dc03/src/governance/governor/Governor.sol#L275)\n\n```solidity\nweight = getVotes(_voter, proposal.timeCreated);\n```\n\n`getVotes` calls `ERC721.getPastVotes` internally:\n\n[governance/governor/Governor.sol#L462](https://github.com/code-423n4/2022-09-nouns-builder/blob/7e9fddbbacdd7d7812e912a369cfd862ee67dc03/src/governance/governor/Governor.sol#L462)\n\n```solidity\nfunction getVotes(address _account, uint256 _timestamp) public view returns (uint256) {\n    return settings.token.getPastVotes(_account, _timestamp);\n}\n```\n\n`ERC721.getPastVotes(..., 1)` tries to find the checkpoint within the `while` loop:\n\n| # Iteration | `low` | `middle` | `high` |\n| ----------- | ----- | -------- | ------ |\n| 0           | 0     | 2        | 4      |\n\nThe `middle` checkpoint with index `2` matches the given timestamp `1` and returns `0` votes. This is incorrect, as Bob has 2 votes. Bob is not able to vote properly.\n\n*(Please be aware that this is just one of many examples of how this issue can lead to incorrect vote accounting. In other cases, NFT owners could have more voting power than they are entitled to)*\n\n### Recommended mitigation steps\n\nConsider batching multiple checkpoints writes per block/timestamp similar to how NounsDAO records checkpoints.\n\n**[Alex the Entreprenerd (judge) commented](https://github.com/code-423n4/2022-09-nouns-builder-findings/issues/185#issuecomment-1258049019):**\n > The Warden has shown how the checkpoint math can be gamed, opening up governance to flashloan exploits, infinite voting power and overall breaking all of governance quorum and execution thresholds.\n> \n> Because any attacker can spam create checkpoints, to manipulate the result of the Binary Search, they can manipulate their balance to make the Governor think it's way higher than intended.\n> \n> Mitigation requires ensuring that the only balance recorded for a block is the latest value (end of flashloan so the balance goes back down).\n> \n> Because the finding breaks accounting, allowing governance takeover, and the invariants of ERC721Votes are broken (votes are not what they are), I agree with High Severity.\n\n**[kulkarohan (Nouns Builder) confirmed](https://github.com/code-423n4/2022-09-nouns-builder-findings/issues/185)**\n\n\n\n***\n\n",
+    "contest_id": "157",
+    "contest_link": "https://code4rena.com/contests/2022-09-nouns-builder-contest",
+    "contest_prize_txt": "$90,000 USDC",
+    "finders_count": 12,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 5,
+    "github_link": "https://github.com/code-423n4/2022-09-nouns-builder-findings/issues/185",
+    "id": "3265",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "elprofesor"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0x52"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "PwnPatrol"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "davidbrai"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "cccz"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "izhuer"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "bin2chen"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Chom"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "berndartmueller"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xSky"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "m9800"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "rvierdiiev"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Vote"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "CheckPoint"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "157",
+    "protocol_name": "Nouns Builder",
+    "protocols_protocol": {
+      "name": "Nouns Builder",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Launchpad"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Synthetics"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "h-03-multiple-vote-checkpoints-per-block-will-lead-to-incorrect-vote-accounting-code4rena-nouns-builder-nouns-builder-contest-git",
+    "source_link": "https://code4rena.com/reports/2022-09-nouns-builder",
+    "sponsor_link": "https://twitter.com/nounsbuilder",
+    "sponsor_name": "Nouns Builder",
+    "summary": "\nThis bug report is about an issue in the token contract 'ERC721Votes.sol' which is used to track voting power for each NFT (non-fungible token) owner. Every voting power increase or decrease is recorded, however, the implementation of `ERC721Votes` creates separate checkpoints with the same timestamp for each interaction, even when the interactions happen in the same block/timestamp. This causes issues within the `ERC721Votes.getPastVotes(..)` function and will return incorrect votes for a given `_timestamp`. \n\nThe report includes a proof of concept which provides an example of how this issue can lead to incorrect vote accounting. In this example, Bob owns a smart contract used to interact with the protocol. In transaction 0, Bob's smart contract receives 1 NFT through minting, which equals 1 vote. In transaction 1, Bob's smart contract receives one more NFT through minting and then delegates 2 votes to Alice. But within the same transaction 1, Bob's smart contract decides to reverse the delegation and self-delegates. This creates separate checkpoints with the same timestamp for each interaction, even when the interactions happen in the same block/timestamp. When Bob now wants to vote (via his smart contract) on a governance proposal that has been created on `timeCreated = 1` (timestamp 1), `ERC721.getPastVotes(..., 1)` tries to find the checkpoint within the `while` loop and the `middle` checkpoint with index `2` matches the given timestamp `1` and returns `0` votes, which is incorrect, as Bob has 2 votes.\n\nThe recommended mitigation step is to consider batching multiple checkpoints writes per block/timestamp similar to how NounsDAO records checkpoints.",
+    "title": "[H-03] Multiple vote checkpoints per block will lead to incorrect vote accounting"
+  }
+}

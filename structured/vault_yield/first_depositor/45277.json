@@ -1,0 +1,64 @@
+{
+  "entry_id": "vault_yield/first_depositor#45277",
+  "category": "vault_yield",
+  "subcategory": "first_depositor",
+  "vulnerability_pattern": "First Depositor Share Price Inflation Attack",
+  "exploit_instance": {
+    "protocol": "Numa",
+    "loss": "Complete loss of user funds",
+    "date": "2024-12",
+    "severity": "HIGH",
+    "entry_function": "mint",
+    "steps": [
+      "Attacker deposits 1 wei of underlying asset as first depositor, receiving 1 wei of shares and establishing totalSupply of 1",
+      "Attacker directly transfers large amount of underlying asset to vault contract address to inflate balanceOf(address(this)) without minting additional shares",
+      "Victim deposits significant amount of assets, but share calculation divides by inflated exchange rate and rounds down to zero shares minted",
+      "Attacker redeems 1 wei of shares to withdraw entire vault balance including donated funds and victim's deposit"
+    ],
+    "code_snippet": "function exchangeRateStoredInternal() internal view returns (uint) {\n    uint _totalSupply = totalSupply;\n    if (_totalSupply == 0) {\n        return initialExchangeRateMantissa;\n    } else {\n        uint totalCash = getCash();\n        uint cashPlusBorrowsMinusReserves = totalCash + totalBorrows - totalReserves;\n        return (cashPlusBorrowsMinusReserves * expScale) / _totalSupply;\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Total supply of shares must be zero (first deposit scenario)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attacker must be able to front-run the first legitimate depositor transaction",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Exchange rate calculation relies on balanceOf(address(this)) which includes direct transfers",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must possess sufficient capital to donate for meaningful price inflation",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Vault calculates exchange rate as total cash divided by total shares outstanding, where total cash includes balanceOf(address(this))",
+    "When total supply is zero, attacker establishes 1:1 ratio by depositing 1 wei to receive 1 wei share",
+    "Direct donation of assets to contract increases cash balance without increasing share supply, causing exchange rate to inflate dramatically",
+    "Subsequent depositor's share allocation equals depositAmount divided by inflatedExchangeRate, which rounds to zero due to integer division",
+    "Attacker redeems single share to withdraw entire pool balance, effectively stealing victim's deposit and original donation"
+  ],
+  "metadata": {
+    "solodit_id": "45277",
+    "source_link": "https://github.com/sherlock-audit/2024-12-numa-audit-judging/issues/253",
+    "quality_score": 5,
+    "tags": [
+      "First Depositor Issue"
+    ],
+    "ingested_at": "2026-02-19T05:02:58.908621+00:00",
+    "title": "H-2: Vault is vulnerable to inflation attack which can cause complete loss of user funds",
+    "impact": "HIGH"
+  }
+}

@@ -1,0 +1,95 @@
+{
+  "assignment": {
+    "category": "liquidation",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "liquidation.liquidation_incentive"
+    ],
+    "subcategory": "liquidation_incentive"
+  },
+  "finding": {
+    "auditfirm_id": "20",
+    "auditfirms_auditfirm": {
+      "logo_square": "codehawks_square.png",
+      "name": "Codehawks"
+    },
+    "bookmarked": false,
+    "content": "### Relevant GitHub Links\n<a data-meta=\"codehawks-github-link\" href=\"https://github.com/Cyfrin/2023-09-ditto/blob/main/contracts/facets/MarginCallPrimaryFacet.sol#L47\">https://github.com/Cyfrin/2023-09-ditto/blob/main/contracts/facets/MarginCallPrimaryFacet.sol#L47</a>\n\n<a data-meta=\"codehawks-github-link\" href=\"https://github.com/Cyfrin/2023-09-ditto/blob/a93b4276420a092913f43169a353a6198d3c21b9/contracts/libraries/AppStorage.sol#L101\">https://github.com/Cyfrin/2023-09-ditto/blob/a93b4276420a092913f43169a353a6198d3c21b9/contracts/libraries/AppStorage.sol#L101</a>\n\n<a data-meta=\"codehawks-github-link\" href=\"https://github.com/Cyfrin/2023-09-ditto/blob/a93b4276420a092913f43169a353a6198d3c21b9/contracts/facets/ERC721Facet.sol#L162C17-L162C17\">https://github.com/Cyfrin/2023-09-ditto/blob/a93b4276420a092913f43169a353a6198d3c21b9/contracts/facets/ERC721Facet.sol#L162C17-L162C17</a>\n\n<a data-meta=\"codehawks-github-link\" href=\"https://github.com/Cyfrin/2023-09-ditto/blob/a93b4276420a092913f43169a353a6198d3c21b9/contracts/libraries/LibShortRecord.sol#L132\">https://github.com/Cyfrin/2023-09-ditto/blob/a93b4276420a092913f43169a353a6198d3c21b9/contracts/libraries/LibShortRecord.sol#L132</a>\n\n<a data-meta=\"codehawks-github-link\" href=\"https://github.com/Cyfrin/2023-09-ditto/blob/a93b4276420a092913f43169a353a6198d3c21b9/contracts/libraries/LibShortRecord.sol#L224C10-L224C10\">https://github.com/Cyfrin/2023-09-ditto/blob/a93b4276420a092913f43169a353a6198d3c21b9/contracts/libraries/LibShortRecord.sol#L224C10-L224C10</a>\n\n<a data-meta=\"codehawks-github-link\" href=\"https://github.com/Cyfrin/2023-09-ditto/blob/a93b4276420a092913f43169a353a6198d3c21b9/contracts/facets/MarginCallPrimaryFacet.sol#L47C9-L47C9\">https://github.com/Cyfrin/2023-09-ditto/blob/a93b4276420a092913f43169a353a6198d3c21b9/contracts/facets/MarginCallPrimaryFacet.sol#L47C9-L47C9</a>\n\n<a data-meta=\"codehawks-github-link\" href=\"https://github.com/Cyfrin/2023-09-ditto/blob/a93b4276420a092913f43169a353a6198d3c21b9/contracts/facets/MarginCallSecondaryFacet.sol#L64C25-L64C25\">https://github.com/Cyfrin/2023-09-ditto/blob/a93b4276420a092913f43169a353a6198d3c21b9/contracts/facets/MarginCallSecondaryFacet.sol#L64C25-L64C25</a>\n\n\n## Summary\n\nA shorter can keep a unhealthy short position open by minting an NFT of it and front-running attempts to liquidate it with a transfer of this NFT (which transfers the short position to the new owner)\n\n## Vulnerability Details\n\nA Short Record (SR) is a struct representing a short position that has been opened by a user.\nIt holds different informations, such as how much collateral is backing the short, and how much debt it owe (this ratio is called Collateral Ratio or CR)\nAt any time, any user can flag someone's else SR as \"dangerous\", if its debt grows too much compared to its collateral.\nThis operation is accessible through `MarginCallPrimaryFacet::flagShort`, [which check through the `onlyValidShortRecord` modifier](https://github.com/Cyfrin/2023-09-ditto/blob/a93b4276420a092913f43169a353a6198d3c21b9/contracts/facets/MarginCallPrimaryFacet.sol#L47C9-L47C9)  that the [SR isn't `Cancelled`]((https://github.com/Cyfrin/2023-09-ditto/blob/main/contracts/facets/MarginCallPrimaryFacet.sol#L47))\nIf the SR is valid, then its debt/collateral ratio is verified, and if its below a specific threshold, flagged.\nBut that also means that if a SR is considered invalid, it cannot be flagged.\nAnd it seems there is a way for the owner of a SR to cancel its SR while still holding the position.\n\nThe owner of a SR can mint an NFT to represent it and make it transferable.\nThis is done in 5 steps:\n1) `TransferFrom` verify usual stuff regarding the NFT (ownership, allowance, valid receiver...)\n2) `LibShortRecord::transferShortRecord` [is called](https://github.com/Cyfrin/2023-09-ditto/blob/a93b4276420a092913f43169a353a6198d3c21b9/contracts/facets/ERC721Facet.sol#L162C17-L162C17)\n3) [`transferShortRecord` verify](https://github.com/Cyfrin/2023-09-ditto/blob/main/contracts/facets/MarginCallPrimaryFacet.sol#L47) that SR [is not `flagged` nor `Cancelled`](https://github.com/Cyfrin/2023-09-ditto/blob/a93b4276420a092913f43169a353a6198d3c21b9/contracts/libraries/AppStorage.sol#L101)\n4) SR is [deleted](https://github.com/Cyfrin/2023-09-ditto/blob/a93b4276420a092913f43169a353a6198d3c21b9/contracts/libraries/LibShortRecord.sol#L132) ([setting its status](https://github.com/Cyfrin/2023-09-ditto/blob/a93b4276420a092913f43169a353a6198d3c21b9/contracts/libraries/LibShortRecord.sol#L224C10-L224C10) to `Cancelled`)\n5) a new SR is created with same parameters, but owned by the receiver.\n\nNow, let's see what would happen if Alice has a SR_1 with a bad CR, and Bob tries to flag it.\n\n1. Bob calls `flagShort`on SR_1, the tx is sent to the mempool\n\nAlice is watching the mempool, and don't want her SR to be flagged:\n\n2. She front-run Bob's tx with a transfer of her SR_1 to another of the addresses she controls\n\nNow Bob's tx will be executed after Alice's tx:\n\n3) The SR_1 is \"deleted\" and its status set to `Cancelled`\n4) Bob's tx is executed, and `flagShort` reverts because of the [`onlyValidShortRecord`](https://github.com/Cyfrin/2023-09-ditto/blob/a93b4276420a092913f43169a353a6198d3c21b9/contracts/facets/MarginCallPrimaryFacet.sol#L47C9-L47C9)\n5) Alice can do this trick again to keep here undercol SR until it can become dangerous\n\nBut this is not over:\n\n6) Even when her CR drops dangerously (CR<1.5), `liquidateSecondary` is also DoS'd as it has [the same check](https://github.com/Cyfrin/2023-09-ditto/blob/a93b4276420a092913f43169a353a6198d3c21b9/contracts/facets/MarginCallSecondaryFacet.sol#L64C25-L64C25) for `SR.Cancelled` \n\n## Impact\n\nBecause of this, a shorter could maintain the dangerous position (or multiple dangerous positions), while putting the protocol at risk.\n\n## Proof of Concept\n\nAdd these tests to `ERC721Facet.t.sol` :\n\n#### Front-running flag\n```solidity\n\tfunction test_audit_frontrunFlagShort() public {\n\t\taddress alice = makeAddr(\"Alice\"); //Alice will front-run Bob's attempt to flag her short\n\t\taddress aliceSecondAddr = makeAddr(\"AliceSecondAddr\");\n\t\taddress bob = makeAddr(\"Bob\"); //Bob will try to flag Alice's short \n\t\taddress randomUser = makeAddr(\"randomUser\"); //regular user who created a bid order\n\t\t\n\t\t//A random user create a bid, Alice create a short, which will match with the user's bid\n\t\tfundLimitBidOpt(DEFAULT_PRICE, DEFAULT_AMOUNT, randomUser);\n\t\tfundLimitShortOpt(DEFAULT_PRICE, DEFAULT_AMOUNT, alice);\n\t\t//Alice then mint the NFT associated to the SR so that it can be transfered\n\t\tvm.prank(alice);\n\t\tdiamond.mintNFT(asset, Constants.SHORT_STARTING_ID);\n\n\t\t//ETH price drops from 4000 to 2666, making Alice's short flaggable because its < LibAsset.primaryLiquidationCR(asset)\n\t\tsetETH(2666 ether);\n\t\t\n\t\t// Alice saw Bob attempt to flag her short, so she front-run him and transfer the SR\n\t\tvm.prank(alice);\n\t\tdiamond.transferFrom(alice, aliceSecondAddr, 1);\n\t\t\n\t\t//Bob's attempt revert because the transfer of the short by Alice change the short status to SR.Cancelled\n\t\tvm.prank(bob);\n\t\tvm.expectRevert(Errors.InvalidShortId.selector);\n\t\tdiamond.flagShort(asset, alice, Constants.SHORT_STARTING_ID, Constants.HEAD);\n\t}\t\n```\n\n#### Front-running liquidateSecondary\n```solidity\n    function test_audit_frontrunPreventFlagAndSecondaryLiquidation() public {\n\t\taddress alice = makeAddr(\"Alice\"); //Alice will front-run Bob's attempt to flag her short\n\t\taddress aliceSecondAddr = makeAddr(\"AliceSecondAddr\");\n\t\taddress aliceThirdAddr = makeAddr(\"AliceThirdAddr\");\n\t\taddress bob = makeAddr(\"Bob\"); //Bob will try to flag Alice's short \n\t\taddress randomUser = makeAddr(\"randomUser\"); //regular user who created a bid order\n\t\t\n\t\t//A random user create a bid, Alice create a short, which will match with the user's bid\n        fundLimitBidOpt(DEFAULT_PRICE, DEFAULT_AMOUNT, randomUser);\n\t\tfundLimitShortOpt(DEFAULT_PRICE, DEFAULT_AMOUNT, alice);\n\t\t//Alice then mint the NFT associated to the SR so that it can be transfered\n\t\tvm.prank(alice);\n        diamond.mintNFT(asset, Constants.SHORT_STARTING_ID);\n\n        //set cRatio below 1.1\n        setETH(700 ether);\n\t\t\n\t\t//Alice is still blocking all attempts to flag her short by transfering it to her secondary address by front-running Bob\n        vm.prank(alice);\n        diamond.transferFrom(alice, aliceSecondAddr, 1);\n\t\tvm.prank(bob);\n\t\tvm.expectRevert(Errors.InvalidShortId.selector);\n\t\tdiamond.flagShort(asset, alice, Constants.SHORT_STARTING_ID, Constants.HEAD);\n\n\t\t//Alice  front-run (again...) Bob and transfers the NFT to a third address she owns\n\t\tvm.prank(aliceSecondAddr);\n        diamond.transferFrom(aliceSecondAddr, aliceThirdAddr, 1);\n\n\t\t//Bob's try again on the new address, but its attempt revert because the transfer of the short by Alice change the short status to SR.Cancelled\n\t\tSTypes.ShortRecord memory shortRecord = getShortRecord(aliceSecondAddr, Constants.SHORT_STARTING_ID);\n\t\tdepositUsd(bob, shortRecord.ercDebt);\n        vm.expectRevert(Errors.MarginCallSecondaryNoValidShorts.selector);\n\t\tliquidateErcEscrowed(aliceSecondAddr, Constants.SHORT_STARTING_ID, DEFAULT_AMOUNT, bob);\n    }\n```\n\n## Tools Used\n\nManual review\n\n## Recommended Mitigation Steps\n\nSR with a bad CR shouldn't be transferable, the user should first make its position healthy before being allowed to transfer it.\nI suggest to add a check in `LibShortRecord::transferShortRecord` to ensure `CR > primaryLiquidationCR\n\n```shell\ndiff --git a/contracts/libraries/LibShortRecord.sol b/contracts/libraries/LibShortRecord.sol\nindex 7c5ecc3..8fad274 100644\n--- a/contracts/libraries/LibShortRecord.sol\n+++ b/contracts/libraries/LibShortRecord.sol\n@@ -15,6 +15,7 @@ import {LibOracle} from \"contracts/libraries/LibOracle.sol\";\n // import {console} from \"contracts/libraries/console.sol\";\n\n library LibShortRecord {\n+    using LibShortRecord for STypes.ShortRecord;\n     using U256 for uint256;\n     using U88 for uint88;\n     using U80 for uint80;\n\n@@ -124,10 +125,16 @@ library LibShortRecord {\n         uint40 tokenId,\n         STypes.NFT memory nft\n     ) internal {\n\n+        AppStorage storage s = appStorage();\n         STypes.ShortRecord storage short = s.shortRecords[asset][from][nft.shortRecordId];\n         if (short.status == SR.Cancelled) revert Errors.OriginalShortRecordCancelled();\n         if (short.flaggerId != 0) revert Errors.CannotTransferFlaggedShort();\n+               if (\n+                       short.getCollateralRatioSpotPrice(LibOracle.getSavedOrSpotOraclePrice(asset))\n+                               < LibAsset.primaryLiquidationCR(asset)\n+        ) {\n+            revert Errors.InsufficientCollateral();\n+        }\n\n         deleteShortRecord(asset, from, nft.shortRecordId);\n\n```",
+    "contest_id": "clm871gl00001mp081mzjdlwc",
+    "contest_link": "https://www.codehawks.com/contests/clm871gl00001mp081mzjdlwc",
+    "contest_prize_txt": "55000 USDC",
+    "finders_count": 5,
+    "firm_logo_square": "codehawks_square.png",
+    "firm_name": "Codehawks",
+    "general_score": 5,
+    "github_link": "https://github.com/Cyfrin/2023-09-ditto",
+    "id": "27454",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "hash"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Infect3d"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "lileth"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "rvierdiiev"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Cosine"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Liquidation"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Front-Running"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "1108",
+    "protocol_name": "DittoETH",
+    "protocols_protocol": {
+      "name": "DittoETH",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 1
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "owner-of-a-bad-shortrecord-can-front-run-flagshort-calls-and-liquidatesecondary-and-prevent-liquidation-codehawks-dittoeth-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Ditto",
+    "summary": "\nThis bug report outlines a vulnerability in the Short Record (SR) system. The owner of a SR can mint an NFT to represent it and make it transferable, which allows them to front-run flagShort calls and liquidateSecondary attempts. This means that the owner of a bad ShortRecord can prevent liquidation and keep the dangerous position open, putting the protocol at risk.\n\nTo prove the concept, two tests were added to the ERC721Facet.t.sol file. The first test shows how Alice can front-run Bob's attempt to flag her short, and the second test shows how Alice can front-run Bob's attempt to liquidate her short. \n\nThe recommended mitigation step is to add a check in LibShortRecord::transferShortRecord to ensure the Collateral Ratio (CR) is greater than the primaryLiquidationCR. This would ensure that users must make their position healthy before being allowed to transfer it.",
+    "title": "Owner of a bad ShortRecord can front-run flagShort calls AND liquidateSecondary and prevent liquidation"
+  }
+}

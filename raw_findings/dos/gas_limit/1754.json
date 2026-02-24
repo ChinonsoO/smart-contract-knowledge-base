@@ -1,0 +1,104 @@
+{
+  "assignment": {
+    "category": "dos",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "dos.gas_limit"
+    ],
+    "subcategory": "gas_limit"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "_Submitted by kirk-baird, also found by hyh and Ruhum_\n\nWhen the value of `currentWindow` is raised sufficiently high `Splitter.claimForAllWindows()` will not be able to be called due to the block gas limit.\n\n`currentWindow` can only ever be incremented and thus will always increase. This value will naturally increase as royalties are paid into the contract.\n\nFurthermore, an attacker can continually increment `currentWindow` by calling `incrementWindow()`. An attacker can impersonate a `IRoyaltyVault` and send 1 WEI worth of WETH to pass the required checks.\n\n### Proof of Concept\n\nExcerpt from `Splitter.claimForAllWindows()` demonstrating the for loop over `currentWindow` that will grow indefinitely.\n\n            for (uint256 i = 0; i < currentWindow; i++) {\n                if (!isClaimed(msg.sender, i)) {\n                    setClaimed(msg.sender, i);\n\n                    amount += scaleAmountByPercentage(\n                        balanceForWindow[i],\n                        percentageAllocation\n                    );\n                }\n            }\n\n`Splitter.incrementWindow()` may be called by an attacker increasing `currentWindow`.\n\n        function incrementWindow(uint256 royaltyAmount) public returns (bool) {\n            uint256 wethBalance;\n\n            require(\n                IRoyaltyVault(msg.sender).supportsInterface(IID_IROYALTY),\n                \"Royalty Vault not supported\"\n            );\n            require(\n                IRoyaltyVault(msg.sender).getSplitter() == address(this),\n                \"Unauthorised to increment window\"\n            );\n\n            wethBalance = IERC20(splitAsset).balanceOf(address(this));\n            require(wethBalance >= royaltyAmount, \"Insufficient funds\");\n\n            require(royaltyAmount > 0, \"No additional funds for window\");\n            balanceForWindow.push(royaltyAmount);\n            currentWindow += 1;\n            emit WindowIncremented(currentWindow, royaltyAmount);\n            return true;\n        }\n\n### Recommended Mitigation Steps\n\nConsider modifying the function `claimForAllWindows()` to instead claim for range of windows. Pass the function a `startWindow` and `endWindow` and only iterate through windows in that range. Ensure that `endWindow < currentWindow`.\n\n\n**[sofianeOuafir (Joyn) confirmed, disagreed with severity and commented](https://github.com/code-423n4/2022-03-joyn-findings/issues/6#issuecomment-1099542295):**\n > In my opinion, the severity level should be 3 (High Risk) instead of 2 (Med Risk)\n> duplicate of #3 \n\n**[deluca-mike (judge) increased severity to High and commented](https://github.com/code-423n4/2022-03-joyn-findings/issues/6#issuecomment-1105926348):**\n > While similar, I believe these issues are separate.\n> \n> Issue 3 indicates that the check that `msg.sender` is an authorized `RoyaltyVault` is faulty, since any contract can implement the interface and return the `Splitter` from `getSplitter`. While this should be fixed, as the warden suggested in the Recommended Mitigation Steps in #3, the issue raised in this issue can still occur when enough authorized `RoyaltyVault` contracts call `incrementWindow`.\n> \n> `claimForAllWindows` can remain, but as this warden suggests, a `claimForWindows(uint256 startWindow, uint256 endWindow, uint256 percentageAllocation, bytes32[] calldata merkleProof)` should exist, in case `claimForAllWindows` becomes prohibitively expensive, even organically (i.e. `currentWindow` is made very high due to sufficient authorized `incrementWindow` calls).\n\n\n\n***\n\n",
+    "contest_id": "104",
+    "contest_link": "https://code4rena.com/contests/2022-03-joyn-contest",
+    "contest_prize_txt": "$30,000 USDC",
+    "finders_count": 2,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 5,
+    "github_link": "https://github.com/code-423n4/2022-03-joyn-findings/issues/6",
+    "id": "1754",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "hyh  Ruhum"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "kirk-baird"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Denial-Of-Service"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Gas Limit"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "258",
+    "protocol_name": "Joyn",
+    "protocols_protocol": {
+      "name": "Joyn",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Leveraged Farming"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "h-03-dos-claimforallwindows-may-be-made-unusable-by-an-attacker-code4rena-joyn-joyn-contest-git",
+    "source_link": "https://code4rena.com/reports/2022-03-joyn",
+    "sponsor_link": "https://twitter.com/joynxyz",
+    "sponsor_name": "Joyn",
+    "summary": "\nThis bug report is about a vulnerability in the Splitter.sol contract, which is part of the 2022-03-joyn repository. The vulnerability occurs when the value of the currentWindow variable is raised too high, which can happen when royalties are paid into the contract. An attacker can also increase the value of currentWindow by calling the incrementWindow() function. This causes the claimForAllWindows() function to be unable to be called, due to the block gas limit. \n\nThe recommended mitigation step is to modify the claimForAllWindows() function to instead claim for a range of windows. The function should be passed a startWindow and endWindow and only iterate through windows in that range, ensuring that endWindow is less than currentWindow.",
+    "title": "[H-03] DoS: `claimForAllWindows()` May Be Made Unusable By An Attacker"
+  }
+}

@@ -1,0 +1,65 @@
+{
+  "entry_id": "cross_chain/incomplete_bridge_validation#6449",
+  "category": "cross_chain",
+  "subcategory": "incomplete_bridge_validation",
+  "vulnerability_pattern": "Cross-chain replay due to incomplete domain separation in signature/hash validation (missing chain identifier and contract-specific fields), enabling the same authorization to be reused on a different chain or context.",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Paymaster-sponsored transactions can be replayed across chains (or across contexts) causing unintended sponsored execution and potential fund drain of the sponsor; can also lead to unexpected behavior from replayed operations.",
+    "date": "2023-01",
+    "severity": "MEDIUM",
+    "entry_function": "VerifyingSingletonPaymaster.getHash(UserOperation)",
+    "steps": [
+      "Attacker obtains or creates a valid signed UserOperation/paymaster authorization where the signature is computed over a hash that omits chain-specific domain separation (e.g., no chainId).",
+      "Attacker submits the same UserOperation payload on another chain (or equivalent environment) where the verifying signer address is the same and verification uses the same hashing scheme.",
+      "Because the hash/signature do not bind to the chain (and may not bind to the verifying contract address or a paymaster-specific nonce), verification succeeds again, allowing replayed sponsored execution and repeated sponsor cost.",
+      "Attacker repeats submissions to amplify impact until sponsor limits/nonces are hit (or if absent/mis-scoped, continues draining sponsor funds)."
+    ],
+    "code_snippet": "function getHash(UserOperation calldata userOp)\n    public view returns (bytes32) {\n        //can't use userOp.hash(), since it contains also the paymasterAndData itself.\n        return keccak256(abi.encode(\n                userOp.getSender(),\n                userOp.nonce,\n                keccak256(userOp.initCode),\n                keccak256(userOp.callData),\n                userOp.callGasLimit,\n                userOp.verificationGasLimit,\n                userOp.preVerificationGas,\n                userOp.maxFeePerGas,\n                userOp.maxPriorityFeePerGas\n                // missing: block.chainid, address(this), and/or paymaster-specific nonce/id\n            ));\n    }"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Attacker can submit/relay a previously signed operation (or acquire a valid signature) to the verification endpoint on another chain/context.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The signature/hash validation omits chain-scoped (and ideally contract-scoped) domain fields such as `block.chainid` and `address(this)`, so the same signature remains valid across chains/instances.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The verifying signer key/address is the same across the affected deployments (e.g., same verifier used on multiple chains), enabling identical signature checks to pass elsewhere.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "There is sponsor value at risk (e.g., paymaster deposits/funds) and replayed acceptance results in the sponsor paying gas or subsidizing execution multiple times.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Replay resistance for signed operations relies on domain separation; a core domain element for multi-chain systems is the chain identifier.",
+    "The described hashing function used for signature verification does not include `block.chainid`, so the same signed payload can verify on a different chain where the verifier logic and signer are unchanged.",
+    "Because the hash is also not explicitly bound to the verifying contract address and may not include a paymaster-specific nonce/id, signatures can be replayed across deployments/contexts beyond a single instance.",
+    "Successful replay primarily harms the sponsor component that honors the signature (e.g., repeated subsidized execution), leading to unintended spending and unpredictable behavior from repeated operation acceptance."
+  ],
+  "metadata": {
+    "solodit_id": "6449",
+    "source_link": "https://code4rena.com/reports/2023-01-biconomy",
+    "quality_score": 5,
+    "tags": [
+      "Account Abstraction",
+      "Cross Chain",
+      "Replay Attack"
+    ],
+    "ingested_at": "2026-02-18T18:56:36.253916+00:00",
+    "title": "[M-03] Cross-Chain Signature Replay Attack",
+    "impact": "MEDIUM"
+  }
+}

@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="initialization" subcategory="missing_initializer">
+  <vulnerability category="initialization" subcategory="missing_initializer">
+    <pattern>Parent contract initializer uses 'initializer' modifier instead of 'onlyInitializing', causing reversion when inherited by upgradeable contracts</pattern>
+    <exploit>
+      <protocol>Rolla</protocol>
+      <loss>High - Denial of Service on contract initialization and upgrade paths</loss>
+      <date>2022-03</date>
+      <severity>HIGH</severity>
+      <entry_function>initializeEIP712</entry_function>
+      <steps>
+        <step index="1">Concrete upgradeable contract defines initializer function with 'initializer' modifier</step>
+        <step index="2">Concrete initializer invokes parent contract's initialization function which incorrectly also uses 'initializer' modifier</step>
+        <step index="3">OpenZeppelin Initializable modifier checks _initialized flag and rejects call as 'already initialized' since top-level initializer already set the flag</step>
+        <step index="4">Transaction reverts preventing completion of initialization sequence for the inheriting contract</step>
+      </steps>
+      <code_snippet>function initializeEIP712(string memory _name, string memory _version)
+    public
+    initializer
+{
+    name = _name;
+    version = _version;
+    __EIP712_init(_name, _version);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Contract state flag _initialized is true (set by the top-level initializer call)</precondition>
+      <precondition type="access" level="REQUIRED">Execution occurs outside of constructor context where isTopLevelCall evaluates to true</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">Parent contract is inherited by a concrete contract rather than being deployed standalone</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">OpenZeppelin's Initializable pattern allows only one top-level 'initializer' call which atomically sets _initializing and _initialized flags</step>
+      <step index="2">Parent contracts designed for inheritance must use 'onlyInitializing' modifier to verify they are called within an active initialization context</step>
+      <step index="3">When a parent initializer uses 'initializer' modifier, it checks !_initialized which fails because the child initializer already set it to true</step>
+      <step index="4">This breaks standard upgradeable contract inheritance patterns where child initializers must invoke parent initializers, forcing workarounds or blocking deployment</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>1684</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-03-rolla</source_link>
+      <quality_score>5</quality_score>
+      <tags>Initializer, initializer modifier, onlyInitializing modifier</tags>
+      <ingested_at>2026-02-19T00:57:40.535491+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="initialization" subcategory="missing_initializer">
+    <pattern>missing_initializer_protection</pattern>
+    <exploit>
+      <protocol>The Graph</protocol>
+      <loss>Privilege escalation and potential draining of escrowed funds</loss>
+      <date>2022-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>initialize</entry_function>
+      <steps>
+        <step index="1">Compromise or gain access to the implementation contract</step>
+        <step index="2">Invoke initialize() to reconfigure the controller and gain governor privileges</step>
+        <step index="3">Call approveAll() or similar privileged functions to authorize malicious spenders</step>
+        <step index="4">Drain tokens from the escrow or gateway contracts</step>
+      </steps>
+      <code_snippet>function initialize(address _controller) external onlyImpl {
+    Managed._initialize(_controller);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Attacker must compromise the implementation contract or possess implementation access rights</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Contract must allow reinitialization due to missing initializer modifier</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Target contract must hold sufficient token value to incentivize attack</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Initialize functions in upgradeable contracts should only execute once during deployment</step>
+      <step index="2">Absence of the initializer modifier allows the implementation to invoke initialization repeatedly</step>
+      <step index="3">Reinitialization permits overwriting the controller address, which determines the governor</step>
+      <step index="4">Governor privileges enable approving token transfers to arbitrary addresses, facilitating fund drainage</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6178</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-10-thegraph</source_link>
+      <quality_score>4</quality_score>
+      <tags>Initializer</tags>
+      <ingested_at>2026-02-19T00:58:12.389687+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

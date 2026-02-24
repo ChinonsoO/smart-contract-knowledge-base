@@ -1,0 +1,66 @@
+{
+  "entry_id": "frontrunning_mev/tx_ordering_dependence#6065",
+  "category": "frontrunning_mev",
+  "subcategory": "tx_ordering_dependence",
+  "vulnerability_pattern": "Uninitialized Access Control Hook Frontrunning",
+  "exploit_instance": {
+    "protocol": "prePO",
+    "loss": "Unauthorized minting of position tokens",
+    "date": "2022-12",
+    "severity": "MEDIUM",
+    "entry_function": "mint",
+    "steps": [
+      "Protocol deploys market contract without initializing the access control hook in the constructor",
+      "Governance submits transaction to set the mint hook address to enable access controls",
+      "Attacker monitors the mempool and detects the pending setMintHook transaction",
+      "Attacker frontruns the governance transaction with higher gas to call mint() before the hook is set",
+      "Attacker successfully mints Long and Short tokens while the access control check is bypassed"
+    ],
+    "code_snippet": "describe('# mint front run attack', () => {\n  it('user can frontrun the set setMintHook to mint long and short tokens', async () => {\n    mintHook = await fakeMintHookFixture();\n    await collateralToken.connect(deployer).transfer(user.address, TEST_MINT_AMOUNT.mul(2));\n    await collateralToken.connect(user).approve(prePOMarket.address, TEST_MINT_AMOUNT.mul(2));\n    mintHook.hook.reverts();\n    // Attacker frontruns the setMintHook\n    await prePOMarket.connect(user).mint(TEST_MINT_AMOUNT);\n    // Governance sets the mintHook after frontrun\n    await prePOMarket.connect(treasury).setMintHook(mintHook.address);\n    expect(await longToken.balanceOf(user.address)).to.eq(TEST_MINT_AMOUNT);\n  });\n});"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Access control hook address is not initialized in constructor (address(0))",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Minting function is publicly callable and skips validation when hook is unset",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Hook initialization transaction is pending in mempool and observable",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker can pay sufficient gas fees to frontrun the initialization transaction",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Contract delegates access control validation to an external hook contract that is not set during deployment",
+    "The uninitialized state creates a window where minting functions lack access control enforcement",
+    "Governance must manually initialize the hook via separate transaction after contract deployment",
+    "Attacker can monitor the blockchain mempool for the initialization transaction",
+    "By frontrunning the hook setup with a mint call, the attacker bypasses the intended access controls",
+    "The attacker obtains position tokens without authorization before the security mechanism becomes active"
+  ],
+  "metadata": {
+    "solodit_id": "6065",
+    "source_link": "https://code4rena.com/reports/2022-12-prepo",
+    "quality_score": 5,
+    "tags": [
+      "Front-Running"
+    ],
+    "ingested_at": "2026-02-19T00:33:15.977158+00:00",
+    "title": "[M-03] Frontrunning for unallowed minting of Short and Long tokens",
+    "impact": "MEDIUM"
+  }
+}

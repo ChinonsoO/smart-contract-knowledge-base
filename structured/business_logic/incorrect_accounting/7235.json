@@ -1,0 +1,58 @@
+{
+  "entry_id": "business_logic/incorrect_accounting#7235",
+  "category": "business_logic",
+  "subcategory": "incorrect_accounting",
+  "vulnerability_pattern": "Signed/authorized upgrade payloads lack one-time-use or expiration, enabling replay of previously approved state transitions and causing incorrect accounting/state assumptions about applied updates",
+  "exploit_instance": {
+    "protocol": "Connext",
+    "loss": "Potential reapplication of previously approved diamond cut to reintroduce reverted/buggy logic; may break intended versioning/accounting assumptions (no direct quantified fund loss stated)",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "LibDiamond.diamondCut(...)",
+    "steps": [
+      "An upgrade payload is approved/accepted and recorded with an acceptance time keyed by keccak256(abi.encode(_diamondCut, _init, _calldata)).",
+      "The owner executes diamondCut to move from version_1 to version_2.",
+      "After discovering issues, the owner executes another diamondCut to roll back from version_2 to version_1.",
+      "Because the original approval for the version_2 payload remains valid indefinitely and is not marked as consumed, the owner re-executes the old version_2 diamondCut again without needing a fresh approval."
+    ],
+    "code_snippet": "uint256 time = ds.acceptanceTimes[keccak256(abi.encode(_diamondCut, _init, _calldata))];\nrequire(time != 0 && time < block.timestamp, \"LibDiamond: delay not elapsed\");"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Caller must be the contract owner (or otherwise authorized admin) who can invoke diamondCut",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "STATE",
+      "condition": "An acceptance time entry for the exact same (_diamondCut, _init, _calldata) hash must exist and remain nonzero (i.e., approval persists and is not deleted/consumed)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "block.timestamp must be greater than the stored acceptance time (delay elapsed check passes)",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The mechanism validates upgrades by looking up an acceptance time keyed to the upgrade payload hash and only checks that the entry exists and that a delay has elapsed.",
+    "There is no additional guard ensuring the approved payload is single-use, nor any expiration/validity window that would make old approvals invalid over time.",
+    "Therefore, once a specific payload has been accepted, it can be executed multiple times whenever the delay condition is satisfied, including after intervening upgrades/rollbacks.",
+    "This enables replay of an older upgrade to reintroduce previously reverted logic, undermining intended versioning and potentially causing incorrect accounting or state expectations tied to upgrade history."
+  ],
+  "metadata": {
+    "solodit_id": "7235",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Connext-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Admin",
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T18:25:49.896649+00:00",
+    "title": "diamondCut() allows re-execution of old updates",
+    "impact": "MEDIUM"
+  }
+}

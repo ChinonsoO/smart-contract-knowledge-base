@@ -1,0 +1,194 @@
+{
+  "assignment": {
+    "category": "business_logic",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "business_logic.incorrect_accounting"
+    ],
+    "subcategory": "incorrect_accounting"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2023-01-uxd-judging/issues/288 \n\n## Found by \nclems4ever, dipp, 0xNazgul, DecorativePineapple, ctf\\_sec, unforgiven, 0x52, ck, HollaDieWaldfee, GimelSec, chiranz, berndartmueller, yixxas, Zarf, carrot, koxuan, hl\\_, Ruhum, kankodu, Bahurum\n\n## Summary\n\nPerpDespository#reblance and rebalanceLite allows anyone to specify the account that pays the quote token. These functions allow a malicious user to abuse any allowance provided to PerpDirectory. rebalance is the worst of the two because the malicious user could sandwich attack the rebalance to steal all the funds and force the unsuspecting user to pay the `shortfall`.\n\n## Vulnerability Detail\n\n    function rebalance(\n        uint256 amount,\n        uint256 amountOutMinimum,\n        uint160 sqrtPriceLimitX96,\n        uint24 swapPoolFee,\n        int8 polarity,\n        address account // @audit user specified payer\n    ) external nonReentrant returns (uint256, uint256) {\n        if (polarity == -1) {\n            return\n                _rebalanceNegativePnlWithSwap(\n                    amount,\n                    amountOutMinimum,\n                    sqrtPriceLimitX96,\n                    swapPoolFee,\n                    account // @audit user address passed directly\n                );\n        } else if (polarity == 1) {\n            // disable rebalancing positive PnL\n            revert PositivePnlRebalanceDisabled(msg.sender);\n            // return _rebalancePositivePnlWithSwap(amount, amountOutMinimum, sqrtPriceLimitX96, swapPoolFee, account);\n        } else {\n            revert InvalidRebalance(polarity);\n        }\n    }\n\n`rebalance` is an unpermissioned function that allows anyone to call and rebalance the PNL of the depository. It allows the caller to specify the an account that passes directly through to `_rebalanceNegativePnlWithSwap`\n\n    function _rebalanceNegativePnlWithSwap(\n        uint256 amount,\n        uint256 amountOutMinimum,\n        uint160 sqrtPriceLimitX96,\n        uint24 swapPoolFee,\n        address account\n    ) private returns (uint256, uint256) {\n        ...\n        // @audit this uses user supplied swap parameters which can be malicious\n        SwapParams memory params = SwapParams({\n            tokenIn: assetToken,\n            tokenOut: quoteToken,\n            amountIn: baseAmount,\n            amountOutMinimum: amountOutMinimum,\n            sqrtPriceLimitX96: sqrtPriceLimitX96,\n            poolFee: swapPoolFee\n        });\n        uint256 quoteAmountOut = spotSwapper.swapExactInput(params);\n        int256 shortFall = int256(\n            quoteAmount.fromDecimalToDecimal(18, ERC20(quoteToken).decimals())\n        ) - int256(quoteAmountOut);\n        if (shortFall > 0) {\n            // @audit shortfall is taken from account specified by user\n            IERC20(quoteToken).transferFrom(\n                account,\n                address(this),\n                uint256(shortFall)\n            );\n        } else if (shortFall < 0) {\n            ...\n        }\n        vault.deposit(quoteToken, quoteAmount);\n\n        emit Rebalanced(baseAmount, quoteAmount, shortFall);\n        return (baseAmount, quoteAmount);\n    }\n\n`_rebalanceNegativePnlWithSwap` uses both user specified swap parameters and takes the shortfall from the account specified by the user. This is where the function can be abused to steal funds from any user that sets an allowance for this contract. A malicious user can sandwich attack the swap and specify malicious swap parameters to allow them to steal the entire rebalance. This creates a large shortfall which will be taken from the account that they specify, effectively stealing the funds from the user. \n\nExample:\nAny account that gives the depository allowance can be stolen from. Imagine the following scenario. The multisig is going to rebalance the contract for 15000 USDC worth of ETH and based on current market conditions they are estimating that there will be a 1000 USDC shortfall because of the difference between the perpetual and spot prices (divergences between spot and perpetual price are common in trending markets). They first approve the depository for 1000 USDC. A malicious user sees this approval and immediately submits a transaction of their own. They request to rebalance only 1000 USDC worth of ETH and sandwich attack the swap to steal the rebalance. They specify the multisig as `account` and force it to pay the 1000 USDC shortfall and burn their entire allowance, stealing the USDC.\n\n## Impact\n\nAnyone that gives the depository allowance can easily have their entire allowance stolen\n\n## Code Snippet\n\nhttps://github.com/sherlock-audit/2023-01-uxd/blob/main/contracts/integrations/perp/PerpDepository.sol#L478-L528\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nPerpDespository#reblance and rebalanceLite should use msg.sender instead of account:\n\n         function rebalance(\n            uint256 amount,\n            uint256 amountOutMinimum,\n            uint160 sqrtPriceLimitX96,\n            uint24 swapPoolFee,\n            int8 polarity,\n    -       address account\n        ) external nonReentrant returns (uint256, uint256) {\n            if (polarity == -1) {\n                return\n                    _rebalanceNegativePnlWithSwap(\n                        amount,\n                        amountOutMinimum,\n                        sqrtPriceLimitX96,\n                        swapPoolFee,\n    -                   account \n    +                   msg.sender\n                    );\n            } else if (polarity == 1) {\n                // disable rebalancing positive PnL\n                revert PositivePnlRebalanceDisabled(msg.sender);\n                // return _rebalancePositivePnlWithSwap(amount, amountOutMinimum, sqrtPriceLimitX96, swapPoolFee, account);\n            } else {\n                revert InvalidRebalance(polarity);\n            }\n        }",
+    "contest_id": "33",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/33",
+    "contest_prize_txt": "50000 USDC",
+    "finders_count": 20,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 5,
+    "github_link": "https://github.com/sherlock-audit/2023-01-uxd-judging/issues/288",
+    "id": "6252",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "clems4ever"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "DecorativePineapple"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0x52"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "HollaDieWaldfee"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "yixxas"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "carrot"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "kankodu"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "koxuan"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "berndartmueller"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Zarf"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ctf\\_sec"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xNazgul"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Bahurum"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Ruhum"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "dipp"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "unforgiven"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "GimelSec"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "hl\\_"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ck"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "chiranz"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Business Logic"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Allowance"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "58",
+    "protocol_name": "UXD Protocol",
+    "protocols_protocol": {
+      "name": "UXD Protocol",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Derivatives"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield Aggregator"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "h-1-perpdespositoryreblance-and-rebalancelite-can-be-called-to-drain-funds-from-anyone-who-has-approved-perpdepository-sherlock-uxd-uxd-protocol-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "UXD",
+    "summary": "\nThis bug report details a vulnerability found in the PerpDespository#reblance and rebalanceLite functions. These functions allow anyone to specify the account that pays the quote token, which can be abused by a malicious user to steal any allowance provided to PerpDirectory. This is done by sandwich attacking the rebalance and specifying malicious swap parameters to force the unsuspecting user to pay the `shortfall`. This creates a large shortfall which will be taken from the account that they specify, effectively stealing the funds from the user. \n\nThis vulnerability was found by clems4ever, dipp, 0xNazgul, DecorativePineapple, ctf\\_sec, unforgiven, 0x52, ck, HollaDieWaldfee, GimelSec, chiranz, berndartmueller, yixxas, Zarf, carrot, koxuan, hl\\_, Ruhum, kankodu, Bahurum and was detected through manual review.\n\nThe impact of this vulnerability is that anyone that gives the depository allowance can easily have their entire allowance stolen.\n\nThe code snippet of the vulnerability can be found at https://github.com/sherlock-audit/2023-01-uxd/blob/main/contracts/integrations/perp/PerpDepository.sol#L478-L528.\n\nThe recommendation to fix this vulnerability is to use msg.sender instead of account.",
+    "title": "H-1: PerpDespository#reblance and rebalanceLite can be called to drain funds from anyone who has approved PerpDepository"
+  }
+}

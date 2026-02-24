@@ -1,0 +1,59 @@
+{
+  "entry_id": "dos/gas_limit#5593",
+  "category": "dos",
+  "subcategory": "gas_limit",
+  "vulnerability_pattern": "Inaccurate Gas Limit Validation with EIP-150 63/64 Rule Exploitation",
+  "exploit_instance": {
+    "protocol": "Holograph",
+    "loss": "Permanent denial of service for bridged token recovery (loss of access to assets)",
+    "date": "2022-10",
+    "severity": "HIGH",
+    "entry_function": "executeJob",
+    "steps": [
+      "Operator crafts transaction gas limit such that gasleft() exceeds the user-specified gasLimit (passing the validation check) but 63/64 of gasleft() is less than gasLimit",
+      "External call to bridgeInRequest forwards only 63/64 of remaining gas per EIP-150, causing the sub-call to exhaust gas and revert while the parent context retains 1/64",
+      "Catch block executes with reserved gas (approximately 2/64 cumulative from multiple external calls), permanently marking the job as failed and preventing legitimate token owner from accessing bridged assets"
+    ],
+    "code_snippet": "if (gasleft() > gasLimit) {\n  try bridge.bridgeInRequest{gas: gasLimit}(...) {\n    ...\n  } catch {\n    _failedJobs[jobHash] = true;\n    emit FailedOperatorJob(jobHash);\n  }\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Caller must possess operator role to execute jobs",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Transaction gas must satisfy: gasLimit < gasleft() < gasLimit * 64/63",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Target job must be in pending/unexecuted state",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Contract validates sufficient gas exists by comparing gasleft() against user-provided gasLimit before initiating external calls",
+    "EIP-150 specifies that external CALL operations forward only 63/64 of remaining gas to the callee, reserving 1/64 for the caller context to prevent stack exhaustion",
+    "Multiple nested external calls compound the reserved gas (approximately 2/64 total), creating an exploitable gap between the validation check and actual gas availability for the target function",
+    "Malicious operator supplies precise gas amount where validation passes but forwarded gas is insufficient, causing the bridge call to fail due to out-of-gas while preserving enough gas to complete the parent function execution",
+    "Job is irreversibly marked as failed, resulting in permanent denial of service for the token owner's cross-chain bridge operation"
+  ],
+  "metadata": {
+    "solodit_id": "5593",
+    "source_link": "https://code4rena.com/reports/2022-10-holograph",
+    "quality_score": 5,
+    "tags": [
+      "1/64 Rule",
+      "EIP-150",
+      "Gas Limit"
+    ],
+    "ingested_at": "2026-02-18T23:23:01.170211+00:00",
+    "title": "[H-08] Gas limit check is inaccurate, leading to an operator being able to fail a job intentionally",
+    "impact": "HIGH"
+  }
+}

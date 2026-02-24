@@ -1,0 +1,59 @@
+{
+  "entry_id": "signature/ecrecover_zero_address#870",
+  "category": "signature",
+  "subcategory": "ecrecover_zero_address",
+  "vulnerability_pattern": "Unvalidated ecrecover return value permitting signature forgery via zero address collision",
+  "exploit_instance": {
+    "protocol": "Swivel",
+    "loss": "None specified / Potential unauthorized order execution",
+    "date": "2021-09",
+    "severity": "HIGH",
+    "entry_function": "validOrderHash",
+    "steps": [
+      "Attacker crafts an order with the maker field set to address(0)",
+      "Attacker provides malformed signature components (v, r, s) to the Sig.recover function",
+      "ecrecover returns address(0) due to invalid signature parameters instead of reverting",
+      "The require statement checks o.maker == recovered address (0 == 0) and passes validation",
+      "The invalid signature is accepted, allowing execution of unauthorized orders"
+    ],
+    "code_snippet": "function recover(bytes32 h, Components calldata c) internal pure returns (address) {\n  ...\n  return ecrecover(h, c.v, c.r, c.s);\n}\n\nfunction validOrderHash(Hash.Order calldata o, Sig.Components calldata c) internal view returns (bytes32) {\n  ...\n  require(o.maker == Sig.recover(Hash.message(domain, hash), c), 'invalid signature');\n  return hash;\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Order maker address must be set to address(0)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker can submit orders to the protocol's validation function",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Orderbook does not filter or reject zero address makers",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The ecrecover precompiled contract returns address(0) when given invalid signature inputs or when cryptographic recovery fails",
+    "The Sig.recover wrapper function returns the ecrecover output directly without validating it is non-zero",
+    "The signature validation in validOrderHash compares the recovered address against order maker using strict equality",
+    "An attacker can exploit this by setting the maker to the zero address and providing garbage signature components",
+    "The resulting equality check passes (0 == 0), causing the system to treat an invalid signature as cryptographically valid"
+  ],
+  "metadata": {
+    "solodit_id": "870",
+    "source_link": "https://code4rena.com/reports/2021-09-swivel",
+    "quality_score": 4,
+    "tags": [
+      "ecrecover"
+    ],
+    "ingested_at": "2026-02-19T03:08:21.524077+00:00",
+    "title": "[H-04] return value of 0 from ecrecover not checked",
+    "impact": "HIGH"
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "entry_id": "reentrancy/cross_contract_reentrancy#7091",
+  "category": "reentrancy",
+  "subcategory": "cross_contract_reentrancy",
+  "vulnerability_pattern": "Push-based external callback to untrusted recipient in critical execution path enabling DoS via revert or cross-contract reentrancy",
+  "exploit_instance": {
+    "protocol": "Gauntlet",
+    "loss": "Vault funds inaccessible / Denial of Service",
+    "date": "N/A",
+    "severity": "HIGH",
+    "entry_function": "calculateAndDistributeManagerFees",
+    "steps": [
+      "Vault integrates push-based fee distribution to manager address within core functions like deposit() and withdraw()",
+      "Manager is set to an address that triggers a callback upon token receipt (e.g., ERC777 tokensReceived hook) or is subject to transfer restrictions",
+      "User triggers critical operation which internally invokes calculateAndDistributeManagerFees() to push accrued fees",
+      "safeTransfer() invokes external callback on manager contract or encounters blacklist/restriction check",
+      "External call reverts, cascading failure to all dependent vault operations and freezing user funds"
+    ],
+    "code_snippet": "function calculateAndDistributeManagerFees() internal {\n    ...\n    for (uint256 i = 0; i < amounts.length; i++) {\n        tokens[i].safeTransfer(manager, amounts[i]);\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Manager address is untrusted, blacklisted, or implements a failing callback (e.g., ERC777 receiver)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Vault has accrued non-zero manager fees requiring distribution",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "External call to manager occurs within the same transaction as critical vault operations",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The vault architecture couples fee distribution with critical user operations via calculateAndDistributeManagerFees()",
+    "Push pattern transfers tokens to manager, invoking external code if recipient implements ERC777 tokensReceived or similar hooks",
+    "If manager address is blacklisted or callback reverts, the safeTransfer operation fails",
+    "Revert propagation blocks deposit, withdraw, and finalization functions, rendering vault funds inaccessible"
+  ],
+  "metadata": {
+    "solodit_id": "7091",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Gauntlet-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Admin",
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:38:32.376535+00:00",
+    "title": "Malicious manager could cause Vault funds to be inaccessible",
+    "impact": "HIGH"
+  }
+}

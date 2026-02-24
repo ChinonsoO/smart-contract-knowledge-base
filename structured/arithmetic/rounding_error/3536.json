@@ -1,0 +1,57 @@
+{
+  "entry_id": "arithmetic/rounding_error#3536",
+  "category": "arithmetic",
+  "subcategory": "rounding_error",
+  "vulnerability_pattern": "Rounding direction mismatch in fixed-point arithmetic causes systematic underestimation of a time/delay increment, accelerating scheduled decay and skewing downstream pricing calculations",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Economic loss via bond tokens being sold at a lower price than expected due to faster-than-specified debt decay and faster market price decline",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "Bond purchase flow that updates `metadata[id_].lastDecay` using `lastDecayIncrement`",
+    "steps": [
+      "A purchase occurs and triggers recomputation of the debt decay reference time increment based on `debtDecayInterval`, `payout_`, and `lastTuneDebt`.",
+      "The implementation computes `lastDecayIncrement` with rounding down (`mulDiv`) instead of rounding up as specified, producing a smaller increment than intended.",
+      "The smaller reference-time increment makes the debt component decay faster than expected over subsequent updates.",
+      "Faster debt decay causes the market price adjustment to drop faster than designed, leading market makers to sell bond tokens at a lower-than-expected price."
+    ],
+    "code_snippet": "uint256 lastDecayIncrement = debtDecayInterval.mulDiv(payout_, lastTuneDebt);\nmetadata[id_].lastDecay += uint48(lastDecayIncrement);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "A bond market/position exists where `metadata[id_].lastDecay` is updated during a purchase and influences later debt/price calculations",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Pricing depends on the debt component decaying over time, so systematic faster decay translates into lower quoted/realized prices for bond tokens",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "At least one update interval occurs after the purchase such that the accelerated decay can affect subsequent market price computation",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The specification defines the delay increment (reference time increment) to be rounded up, ensuring the decay reference advances by at least the intended fraction.",
+    "The code uses `mulDiv`, which rounds down, so `lastDecayIncrement` is systematically smaller whenever the division has a remainder.",
+    "A smaller increment to the decay reference time increases the effective decay rate, making debt decrease faster than designed.",
+    "Debt is a pricing input; faster debt decay drives the market price down sooner, causing market makers to sell at lower-than-expected prices and creating economic loss."
+  ],
+  "metadata": {
+    "solodit_id": "3536",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Rounding"
+    ],
+    "ingested_at": "2026-02-18T18:11:11.811897+00:00",
+    "title": "M-12: Debt Decay Faster Than Expected",
+    "impact": "MEDIUM"
+  }
+}

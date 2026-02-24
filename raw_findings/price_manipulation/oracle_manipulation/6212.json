@@ -1,0 +1,94 @@
+{
+  "assignment": {
+    "category": "price_manipulation",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "price_manipulation.oracle_manipulation"
+    ],
+    "subcategory": "oracle_manipulation"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\nLiquidation might work incorrectly.\n\n### Proof of Concept\n\nThere is a function `purchaseLiquidationAuctionNFT()` to allow liquidators to purchase NFTs on auction.\n\nIn the line 273, the protocol checks if the current NFT is the last collateral using the `collateralValueCached`.\n\nBut it might be possible for Reservoir Oracle to return zero (for whatever reason) and in that case `collateralValueCached` will be zero even when the `_vaultInfo[auction.nftOwner][auction.auctionAssetContract].count!=0`.\n\nOne might argue that it is impossible for the Reservoir oracle to return zero output but I think it is safe not to rely on it.\n\n```solidity\nPaprController.sol\n264:     function purchaseLiquidationAuctionNFT(\n265:         Auction calldata auction,\n266:         uint256 maxPrice,\n267:         address sendTo,\n268:         ReservoirOracleUnderwriter.OracleInfo calldata oracleInfo\n269:     ) external override {\n270:         uint256 collateralValueCached = underwritePriceForCollateral(\n271:             auction.auctionAssetContract, ReservoirOracleUnderwriter.PriceKind.TWAP, oracleInfo\n272:         ) * _vaultInfo[auction.nftOwner][auction.auctionAssetContract].count;\n273:         bool isLastCollateral = collateralValueCached == 0;//@audit not safe\n274:\n275:         uint256 debtCached = _vaultInfo[auction.nftOwner][auction.auctionAssetContract].debt;\n276:         uint256 maxDebtCached = isLastCollateral ? debtCached : _maxDebt(collateralValueCached, updateTarget());\n277:         /// anything above what is needed to bring this vault under maxDebt is considered excess\n278:         uint256 neededToSaveVault = maxDebtCached > debtCached ? 0 : debtCached - maxDebtCached;\n279:         uint256 price = _purchaseNFTAndUpdateVaultIfNeeded(auction, maxPrice, sendTo);time\n280:         uint256 excess = price > neededToSaveVault ? price - neededToSaveVault : 0;\n281:         uint256 remaining;\n282:\n283:         if (excess > 0) {\n284:             remaining = _handleExcess(excess, neededToSaveVault, debtCached, auction);\n285:         } else {\n286:             _reduceDebt(auction.nftOwner, auction.auctionAssetContract, address(this), price);\n287:             remaining = debtCached - price;\n288:         }\n289:\n290:         if (isLastCollateral && remaining != 0) {\n291:             /// there will be debt left with no NFTs, set it to 0\n292:             _reduceDebtWithoutBurn(auction.nftOwner, auction.auctionAssetContract, remaining);\n293:         }\n294:     }\n295:\n\n```\n\n### Recommended Mitigation Steps\n\nChange the line 273 as below.\n\n```soliditiy\nbool isLastCollateral = _vaultInfo[auction.nftOwner][auction.auctionAssetContract].count == 0;\n```\n**[wilsoncusack (Backed) confirmed and commented](https://github.com/code-423n4/2022-12-backed-findings/issues/216#issuecomment-1370075373):**\n > Not sure if this was flagged in other issues but the outcome of this is significant: if we incorrectly think that it is a user's last NFT, then we will set their debt to 0. If they did in fact have other NFTs in, then they can withdraw these for free!\n\n**[trust1995 (judge) commented](https://github.com/code-423n4/2022-12-backed-findings/issues/216#issuecomment-1374537725):**\n > The impact of `underwritePriceForCollateral()` returning 0 when `count != 0` is clear. However, user has not specified a single plausible reason as to how the oracle could return 0. From my knowledge, it should not be possible with standard oracles, and therefore the finding can at most be treated as a Low level find. \n> Medium severity should clearly define hypotheticals, which are missing in the above report.\n\n**[hansfriese (warden) commented](https://github.com/code-423n4/2022-12-backed-findings/issues/216#issuecomment-1374573062):**\n > @trust1995 Please note that it is possible for the Reservoir oracle (that is used in this protocol) to return zero price.\n> \n> I tried their [test suite](https://docs.reservoir.tools/reference/getoraclecollectionscollectionflooraskv1) using a collection 0x495f947276749Ce646f68AC8c248420045cb7b5e.\n> \n> From the protocol's viewpoint, Reservoir is still an external dependency and I think no assumptions should be made about it.\n> \n> I reached out to the Reservoir protocol dev team regarding this and got a reply as below.\n> \n> ![screenshot_48](https://user-images.githubusercontent.com/45533148/211182410-db128844-3791-4bd6-9418-fbf6e9656dc0.png)\n> \n> After all, the Reservoir team also warns that it is not safe to assume their return price can not be zero.\n> \n\n**[trust1995 (judge) commented](https://github.com/code-423n4/2022-12-backed-findings/issues/216#issuecomment-1374787813):**\n > After deliberating on the decision with another judge, believe it is best to give warden the benefit of the doubt regarding hypotheticals surrounding zero return value. Will award Medium.\n\n\n\n***\n\n",
+    "contest_id": "196",
+    "contest_link": "https://code4rena.com/contests/2022-12-papr-contest",
+    "contest_prize_txt": "$60,500 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 3,
+    "github_link": "https://github.com/code-423n4/2022-12-backed-findings/issues/216",
+    "id": "6212",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "hansfriese"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Oracle"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "253",
+    "protocol_name": "Backed Protocol",
+    "protocols_protocol": {
+      "name": "Backed Protocol",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Bridge"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquidity manager"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-07-last-collateral-check-is-not-safe-code4rena-backed-protocol-papr-contest-git",
+    "source_link": "https://code4rena.com/reports/2022-12-backed",
+    "sponsor_link": "https://twitter.com/backed_xyz",
+    "sponsor_name": "Backed Protocol",
+    "summary": "\nThis bug report is about a vulnerability in the `purchaseLiquidationAuctionNFT()` function in the file `PaprController.sol` on line 273. The vulnerability is that the protocol checks if the current NFT is the last collateral using the `collateralValueCached`. But it might be possible for Reservoir Oracle to return zero (for whatever reason) and in that case `collateralValueCached` will be zero even when the `_vaultInfo[auction.nftOwner][auction.auctionAssetContract].count!=0`. This might cause the liquidation to work incorrectly.\n\nThe bug was found through manual review. The recommended mitigation step is to change the line 273 to `bool isLastCollateral = _vaultInfo[auction.nftOwner][auction.auctionAssetContract].count == 0;`. This will ensure that the liquidation works correctly and the vulnerability is eliminated.",
+    "title": "[M-07] Last collateral check is not safe"
+  }
+}

@@ -1,0 +1,61 @@
+{
+  "entry_id": "price_manipulation/oracle_manipulation#3545",
+  "category": "price_manipulation",
+  "subcategory": "oracle_manipulation",
+  "vulnerability_pattern": "Missing L2 sequencer uptime validation in Chainlink oracle price feeds",
+  "exploit_instance": {
+    "protocol": "Sentiment",
+    "loss": "Potential bad debt from overcollateralized borrowing (not exploited)",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "getPrice",
+    "steps": [
+      "Arbitrum sequencer goes down, halting Chainlink oracle price updates",
+      "Real-world asset prices drop significantly while oracle retains stale higher values",
+      "Users continue interacting with protocol through L1 rollup contract during downtime",
+      "Protocol calculates collateral value using stale prices, overstating user equity",
+      "Users borrow against inflated collateral values, creating undercollateralized positions"
+    ],
+    "code_snippet": "function getPrice(address token) external view override returns (uint) {\n    if (token != address(wstEth)) revert Errors.PriceOracle_InvalidToken();\n    uint stEthPrice = stEthSource.getPrice(address(stEth));\n    return stEthPrice * wstEth.stEthPerToken() / 1e18;\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Arbitrum sequencer status is down (answer == 1) or within grace period time window",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Protocol permits user interactions via L1 optimistic rollup contract during L2 sequencer downtime",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Collateral asset price decreases significantly during the sequencer downtime window",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Chainlink oracles on L2 networks depend on the sequencer to update price data in a timely manner",
+    "During sequencer downtime, oracle prices become stale and do not reflect current market conditions",
+    "Chainlink provides a Sequencer Uptime Feed to detect when the sequencer is inactive or recently recovered",
+    "Failing to validate sequencer status before consuming oracle data results in use of stale prices for collateral valuation",
+    "Stale price data enables users to exploit valuation discrepancies by borrowing against inflated collateral values"
+  ],
+  "metadata": {
+    "solodit_id": "3545",
+    "source_link": "https://github.com/sherlock-audit/2022-11-sentiment-judging/issues/3",
+    "quality_score": 5,
+    "tags": [
+      "Arbitrum",
+      "Chainlink",
+      "L2 Sequencer"
+    ],
+    "ingested_at": "2026-02-19T01:48:35.593260+00:00",
+    "title": "M-4: No check for active Arbitrum Sequencer in WSTETH Oracle",
+    "impact": "MEDIUM"
+  }
+}

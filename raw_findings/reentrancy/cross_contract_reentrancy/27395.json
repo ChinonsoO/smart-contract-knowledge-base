@@ -1,0 +1,63 @@
+{
+  "assignment": {
+    "category": "reentrancy",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "reentrancy.cross_contract_reentrancy"
+    ],
+    "subcategory": "cross_contract_reentrancy"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2023-10-real-wagmi-judging/issues/76 \n\n## Found by \n0x52\n\nDue to the lack of nonReentrant modifier on takeOverDebt() a liquidatable position can be both liquidated and transferred simultaneously. This results in LPs being repaid from the vault while the position and loans continue to be held open, effectively duplicating the liquidated position. LPs therefore get to 'double dip' from the vault, stealing funds and causing a deficit. This can be abused by an attacker who borrows against their own LP to exploit the 'double dip' for profit.\n\n## Vulnerability Detail\n\nFirst we'll walk through a high level breakdown of the issue to have as context for the rest of the report:\n\n 1) Create a custom token that allows them to take control of the transaction and to prevent liquidation\n 2) Fund UniV3 LP with target token and custom token\n 3) Borrow against LP with target token as the hold token\n 4) After some time the position become liquidatable\n 5) Begin liquidating the position via repay()\n 6) Utilize the custom token during the swap in repay() to gain control of the transaction\n 7) Use control to reenter into takeOverDebt() since it lack nonReentrant modifier\n 8) Loan is now open on a secondary address and closed on the initial one\n 8) Transaction resumes (post swap) on repay() \n 9) Finish repayment and refund all initial LP\n10) Position is still exists on new address\n11) After some time the position become liquidatable\n12) Loan is liquidated and attacker is paid more LP\n13) Vault is at a deficit due to refunding LP twice\n14) Repeat until the vault is drained of target token\n\n[LiquidityManager.sol#L279-L287](https://github.com/sherlock-audit/2023-10-real-wagmi/blob/main/wagmi-leverage/contracts/abstract/LiquidityManager.sol#L279-L287)\n\n    _v3SwapExactInput(\n        v3SwapExactInputParams({\n            fee: params.fee,\n            tokenIn: cache.holdToken,\n            tokenOut: cache.saleToken,\n            amountIn: holdTokenAmountIn,\n            amountOutMinimum: (saleTokenAmountOut * params.slippageBP1000) /\n                Constants.BPS\n        })\n\nThe control transfer happens during the swap to UniV3. Here when the custom token is transferred, it gives control back to the attacker which can be used to call takeOverDebt().\n\n[LiquidityBorrowingManager.sol#L667-L672](https://github.com/sherlock-audit/2023-10-real-wagmi/blob/main/wagmi-leverage/contracts/LiquidityBorrowingManager.sol#L667-L672)\n\n        _removeKeysAndClearStorage(borrowing.borrower, params.borrowingKey, loans);\n        // Pay a profit to a msg.sender\n        _pay(borrowing.holdToken, address(this), msg.sender, holdTokenBalance);\n        _pay(borrowing.saleToken, address(this), msg.sender, saleTokenBalance);\n\n        emit Repay(borrowing.borrower, msg.sender, params.borrowingKey);\n\nThe reason the reentrancy works is because the actual borrowing storage state isn't modified until AFTER the control transfer. This means that the position state is fully intact for the takeOverDebt() call, allowing it to seamlessly transfer to another address behaving completely normally. After the repay() call resumes, _removeKeysAndClearStorage is called with the now deleted borrowKey. \n\n[Keys.sol#L31-L42](https://github.com/sherlock-audit/2023-10-real-wagmi/blob/main/wagmi-leverage/contracts/libraries/Keys.sol#L31-L42)\n\n    function removeKey(bytes32[] storage self, bytes32 key) internal {\n        uint256 length = self.length;\n        for (uint256 i; i < length; ) {\n            if (self.unsafeAccess(i).value == key) {\n                self.unsafeAccess(i).value = self.unsafeAccess(length - 1).value;\n                self.pop();\n                break;\n            }\n            unchecked {\n                ++i;\n            }\n        }\n\nThe unique characteristic of deleteKey is that it doesn't revert if the key doesn't exist. This allows \"removing\" keys from an empty array without reverting. This allows the repay call to finish successfully.\n\n[LiquidityBorrowingManager.sol#L450-L452](https://github.com/sherlock-audit/2023-10-real-wagmi/blob/main/wagmi-leverage/contracts/LiquidityBorrowingManager.sol#L450-L452)\n\n        //newBorrowing.accLoanRatePerSeconds = oldBorrowing.accLoanRatePerSeconds;\n        _pay(oldBorrowing.holdToken, msg.sender, VAULT_ADDRESS, collateralAmt + feesDebt);\n        emit TakeOverDebt(oldBorrowing.borrower, msg.sender, borrowingKey, newBorrowingKey);\n\nNow we can see how this creates a deficit in the vault. When taking over an existing debt, the user is only required to provide enough hold token to cover any fee debt and any additional collateral to pay fees for the newly transferred position. This means that the user isn't providing any hold token to back existing LP.\n\n[LiquidityBorrowingManager.sol#L632-L636](https://github.com/sherlock-audit/2023-10-real-wagmi/blob/main/wagmi-leverage/contracts/LiquidityBorrowingManager.sol#L632-L636)\n\n            Vault(VAULT_ADDRESS).transferToken(\n                borrowing.holdToken,\n                address(this),\n                borrowing.borrowedAmount + liquidationBonus\n            );\n\nOn the other hand repay transfers the LP backing funds from the vault. Since the same position is effectively liquidated twice, it will withdraw twice as much hold token as was originally deposited and no new LP funds are added when the position is taken over. This causes a deficit in the vault since other users funds are being withdrawn from the vault.\n\n## Impact\n\nVault can be drained\n\n## Code Snippet\n\n[LiquidityBorrowingManager.sol#L395-L453](https://github.com/sherlock-audit/2023-10-real-wagmi/blob/main/wagmi-leverage/contracts/LiquidityBorrowingManager.sol#L395-L453)\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nAdd the `nonReentrant` modifier to `takeOverDebt()`\n\n\n\n## Discussion\n\n**fann95**\n\nUnfortunately, during development, we lost the nonReentrant-modifier just like checkDeadline. We will fix it.\n\n**fann95**\n\nFixed: https://github.com/RealWagmi/wagmi-leverage/commit/955d742c37736192f81a20c39a82324f3d711fb4",
+    "contest_id": "118",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/118",
+    "contest_prize_txt": "27500 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 5,
+    "github_link": "https://github.com/sherlock-audit/2023-10-real-wagmi-judging/issues/76",
+    "id": "27395",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "0x52"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Reentrancy"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "1114",
+    "protocol_name": "Real Wagmi #2",
+    "protocols_protocol": {
+      "name": "Real Wagmi #2",
+      "protocols_protocolcategoryscore": []
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "h-2-adversary-can-reenter-takeoverdebt-during-liquidation-to-steal-vault-funds-sherlock-real-wagmi-2-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "",
+    "summary": "\nThis bug report is about the lack of a nonReentrant modifier on the takeOverDebt() function in the LiquidityManager.sol contract, which allows for the duplication of a liquidatable position. This results in Liquidity Providers (LPs) being repaid from the vault while the position and loans continue to be held open, effectively stealing funds from the vault and causing a deficit. An attacker can exploit this vulnerability by borrowing against their own LP to gain a profit. \n\nThe control transfer happens during the swap to UniV3, when the custom token is transferred, it gives control back to the attacker which can be used to call takeOverDebt(). The reason the reentrancy works is because the actual borrowing storage state isn't modified until AFTER the control transfer. This means that the position state is fully intact for the takeOverDebt() call, allowing it to seamlessly transfer to another address behaving completely normally. After the repay() call resumes, _removeKeysAndClearStorage is called with the now deleted borrowKey. \n\nWhen taking over an existing debt, the user is only required to provide enough hold token to cover any fee debt and any additional collateral to pay fees for the newly transferred position. This means that the user isn't providing any hold token to back existing LP. On the other hand repay transfers the LP backing funds from the vault. Since the same position is effectively liquidated twice, it will withdraw twice as much hold token as was originally deposited and no new LP funds are added when the position is taken over. This causes a deficit in the vault since other users funds are being withdrawn from the vault.\n\nThe impact of this bug is that the vault can be drained. The code snippet provided is from the LiquidityBorrowingManager.sol#L395-L453. The tool used to find this bug was manual review. The recommendation to fix this bug is to add the nonReentrant modifier to takeOverDebt(). The bug has since been fixed in the commit 955d742c37736192f81a20c39a82324f3d711fb4.",
+    "title": "H-2: Adversary can reenter takeOverDebt() during liquidation to steal vault funds"
+  }
+}

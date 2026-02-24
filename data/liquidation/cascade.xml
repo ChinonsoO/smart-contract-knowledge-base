@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="liquidation" subcategory="cascade">
+  <vulnerability category="liquidation" subcategory="cascade">
+    <pattern>Pre-borrow solvency validation ignoring origination fees causing immediate post-borrow liquidation</pattern>
+    <exploit>
+      <protocol>Sentiment</protocol>
+      <loss>Immediate account insolvency / Bad debt creation</loss>
+      <date>2022-08</date>
+      <severity>MEDIUM</severity>
+      <entry_function>borrow</entry_function>
+      <steps>
+        <step index="1">User with existing collateral initiates borrow for maximum allowable amount based on pre-check</step>
+        <step index="2">Risk engine validates solvency assuming full borrowed amount will be credited to account</step>
+        <step index="3">Protocol deducts origination fee from borrowed amount before crediting, recording full amount as debt but crediting less</step>
+        <step index="4">Account becomes immediately liquidatable as actual received assets are less than debt incurred</step>
+      </steps>
+      <code_snippet>function isBorrowAllowed(address account, address token, uint amt) external view returns (bool) {
+    uint borrowValue = _valueInWei(token, amt);
+    return _isAccountHealthy(
+        _getBalance(account) + borrowValue,
+        _getBorrows(account) + borrowValue
+    );
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">Origination fee percentage is sufficiently high to cause received amount to be less than borrowed principal</precondition>
+      <precondition type="state" level="REQUIRED">Account has existing collateral allowing it to pass initial borrow check but insufficient buffer to absorb fee deduction</precondition>
+      <precondition type="timing" level="REQUIRED">Solvency check occurs before fee deduction is applied to the account balance</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The borrow function validates account health using riskEngine.isBorrowAllowed() which simulates adding the full borrow amount to both assets and liabilities</step>
+      <step index="2">However, the actual lendTo operation deducts an origination fee, crediting the account with less than the borrowed amount while recording the full amount as debt</step>
+      <step index="3">This creates a state discrepancy where the pre-check assumes parity between added assets and liabilities, but the post-state has reduced assets relative to debt</step>
+      <step index="4">Consequently, the account becomes immediately insolvent and liquidatable despite passing the pre-borrow validation</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3372</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-08-sentiment-judging/tree/main/501-M</source_link>
+      <quality_score>5</quality_score>
+      <tags>Lending Pool, Liquidation</tags>
+      <ingested_at>2026-02-19T01:15:52.728361+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

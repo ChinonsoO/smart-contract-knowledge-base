@@ -1,0 +1,114 @@
+{
+  "assignment": {
+    "category": "vault_yield",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "vault_yield.first_depositor"
+    ],
+    "subcategory": "first_depositor"
+  },
+  "finding": {
+    "auditfirm_id": "6",
+    "auditfirms_auditfirm": {
+      "logo_square": "spearbit_square.png",
+      "name": "Spearbit"
+    },
+    "bookmarked": false,
+    "content": "## High Risk Severity Report\n\n## Context\n- **File:** pool-v2::Pool.sol\n- **Line:** #L73\n\n## Description\nThe first deposit with a `totalSupply` of zero shares will mint shares equal to the deposited amount. This makes it possible to deposit the smallest unit of a token and profit off a rounding issue in the computation for the minted shares of the next depositor:\n\n```\n(shares_ * totalAssets()) / totalSupply_\n```\n\n### Example\n- The first depositor (victim) wants to deposit **2M USDC** (`2e12`) and submits the transaction.\n- The attacker front runs the victim's transaction by calling `deposit(1)` to get 1 share. They then transfer **1M USDC** (`1e12`) to the contract, such that `totalAssets = 1e12 + 1`, `totalSupply = 1`.\n- When the victim's transaction is mined, they receive:\n\n```\n2e12 / (1e12 + 1) * totalSupply = 1 share\n```\n(rounded down from `1.9999...`).\n- The attacker withdraws their 1 share and gets:\n\n```\n3M USDC * 1 / 2 = 1.5M USDC\n```\nmaking a **0.5M profit**.\n\nDuring the migration, an `initialSupply` of shares to be airdropped are already minted at initialization and are not affected by this attack.\n\n## Recommendation\nRequire a minimum initial shares amount for the first deposit by adjusting the initial mint (when `totalSupply == 0`) such that:\n- Mint an `INITIAL_BURN_AMOUNT` of shares to a dead address like address zero.\n- Only mint `depositAmount - INITIAL_BURN_AMOUNT` to the recipient.\n\n`INITIAL_BURN_AMOUNT` needs to be chosen large enough such that the cost of the attack is not profitable for the attacker when minting low share amounts but low enough that not too many shares are stolen from the user. We recommend using an `INITIAL_BURN_AMOUNT` of **1000**.\n\n## Discussion\n**Spearbit:** Here's the script that I used to check the values for different scenarios.\n\n**Maple:** What do you guys think of this approach? #210  \nBasically, instead of stealing a small amount of assets from the first depositor to mint shares to a nonexistent address (thereby throwing those assets away forever and asymmetrically harming just the first honest depositor), this PR just \"assumes\" an amount of shares was minted backed by an equal amount of assets. This way, the starting rate is still 1 share per asset, but no real assets are locked away behind any irredeemable shares.\n\n**Spearbit:** It makes the code more complicated. You need to add this amount to assets and `totalSupply` everywhere and may not forget it. Now there's suddenly a discrepancy between `pool.totalAssets()` and `PM.totalAssets()`. It is also problematic when assets & `totalSupply` contain \"virtual\" balances that are not in the contract as it breaks invariants like:\n\n```\nasset.balanceOf(pool) + LM.assetsUnderManagement() == pool.totalAssets()\n```\n\nYou need to make sure that it's impossible to transfer out these virtual balances, as it would revert. Which is an issue in your case. \n\nLet's say you start with a virtual balance of **1000** supply / **1000** assets, then I deposit **1000** assets and get another **1000** shares. A loan is funded with my **1000** assets but they default and only **500** assets are recovered. Now I withdraw my **1000** shares and should get a transfer out of:\n\n```\nshares * (totalAssets + BOOTSTRAP_MINT) / (totalSupply + BOOTSTRAP_MINT) = 1000 * (500 + 1000 virtual) / 2000 = 750\n```\n\nYet there's only **500** in the contract. This only happens because you have a virtual balance that is not backed by actual assets. If the first depositor deposited these funds, you could get out your entire **750**.\n\nIn our opinion, it's okay to \"steal\" less than **1 cent** from the first depositor; they're already paying **$5** in gas fees. \n\nWhat you could think about is to have the `PoolDeployer` always be the first depositor, keep a small funds balance in it, and do a `funds.transferFrom + mint` for them in the pool constructor.\n\n**Maple:** This is our current working PR #219. Note there are still some comments to be addressed, but you can see the approach we are taking.  \n**Merged PR:** #219 ready for review.  \nMerged this as well to make the mint param globally configurable by the governor: #40.  \n**Spearbit:** Fixed.",
+    "contest_id": "",
+    "contest_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/MapleV2.pdf",
+    "contest_prize_txt": "",
+    "finders_count": 5,
+    "firm_logo_square": "spearbit_square.png",
+    "firm_name": "Spearbit",
+    "general_score": 4.5,
+    "github_link": "",
+    "id": "6949",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Devtooligan"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Riley Holterhus"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Jonatas Martins"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Christoph Michel"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xleastwood"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "First Depositor Issue"
+        }
+      }
+    ],
+    "kind": "PDF",
+    "pdf_link": "https://solodit-bucket.s3.amazonaws.com/storage/reports/spearbit/MapleV2.pdf",
+    "pdf_page_from": 6,
+    "protocol_id": "85",
+    "protocol_name": "Maple Finance",
+    "protocols_protocol": {
+      "name": "Maple Finance",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield Aggregator"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4.5,
+    "read": false,
+    "report_date": {},
+    "slug": "first-pool-depositor-can-be-front-run-and-have-part-of-their-deposit-stolen-spearbit-maple-finance-pdf",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/MapleV2.pdf",
+    "sponsor_link": "",
+    "sponsor_name": "",
+    "summary": "\nThis bug report is about a high risk issue in pool-v2::Pool.sol#L73, which allows the first depositor to potentially profit from a rounding issue in the computation for the minted shares of the next depositor. An example of the attack is given, where the first depositor deposits 2M USDC and the attacker front runs the victim's transaction by depositing 1M USDC, resulting in the victim receiving 1 share instead of 1.9999... shares. The recommendation is to require a minimum initial shares amount for the first deposit by adjusting the initial mint. The PR #219 was merged to make the mint param globally configurable by the governor. Finally, the issue was fixed.",
+    "title": "First pool depositor can be front-run and have part of their deposit stolen"
+  }
+}

@@ -1,0 +1,62 @@
+{
+  "entry_id": "access_control/admin_privilege_abuse#6342",
+  "category": "access_control",
+  "subcategory": "admin_privilege_abuse",
+  "vulnerability_pattern": "Privileged actor can block user exits and reconfigure critical roles/oracle inputs to drain escrowed assets, nullifying timelock protections (admin privilege abuse via withdrawal freeze + parameter/role takeover).",
+  "exploit_instance": {
+    "protocol": "Code4rena (Tigris Trade)",
+    "loss": "Theft of all user/LP funds by draining backing assets from the vault and/or minting/redeeming unbacked tokens; additionally, indefinite freeze of withdrawals/position closure.",
+    "date": "2022-12",
+    "severity": "MEDIUM",
+    "entry_function": "StableToken.setMinter() (and other owner-only administrative setters affecting vault/oracle/forwarder/asset listings)",
+    "steps": [
+      "Admin (or compromised admin) leverages control over required signed-price inputs to halt normal user actions by withholding fresh signatures, preventing withdrawals/position closes that require recent signed data.",
+      "Admin schedules a malicious change via timelock (or executes directly if permitted): replace the authorized minter/roles or list malicious assets/oracles/forwarder to gain a direct path to extract real backing assets.",
+      "While users are unable to exit (freeze), admin mints excess tokens or creates fake profit paths, then calls vault withdrawal/redemption to pull real stablecoins out of the vault, leaving remaining users with worthless claims."
+    ],
+    "code_snippet": "// Finding describes owner-controlled admin surfaces affecting minting/withdrawals/oracles.\n// Example paths referenced by report:\n// - StableToken.setMinter() -> change minter, mint, then redeem via StableVault.withdraw()\n// - Owner-controlled listings/oracle/forwarder changes can enable draining or acting on behalf of users\n// See referenced files/lines:\n// Trading.sol#L222-L230, StableVault.sol#L78-L83, StableToken.sol#L38-L46, PairsContract.sol#L48"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Attacker has owner/admin privileges (or compromises the owner/multisig/timelock executor) to call privileged configuration functions (e.g., change minter, list assets/oracles, set forwarder) and influence withdrawal/price requirements.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "System relies on a 'recently-signed price' gate for core actions (including withdrawals/position closing), and those signatures are produced by EOAs that can withhold signing.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "During the timelock delay window, users must be unable to withdraw/exit (due to signature withholding or explicit pause/freeze capability), preventing them from escaping before a malicious admin change executes.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Vault holds valuable backing assets and supports redemption/withdrawal paths that can be abused after admin reconfiguration (e.g., minting unbacked claims or swapping in fake assets/oracles).",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Core protocol actions require fresh signed price data; if signers are EOAs, the controlling party can deny service by withholding signatures, effectively freezing withdrawals and other user exits.",
+    "A timelock only protects users if they can exit before a queued malicious transaction executes; if the same admin can freeze exits, the timelock\u2019s safety property is neutralized.",
+    "With admin privileges over minting roles/asset listings/oracle wiring/forwarder configuration, the privileged actor can create unbacked value (minting or fake PnL) or redirect value flows, then redeem/withdraw real backing assets from the vault.",
+    "Therefore, a compromised or malicious admin can both prevent users from escaping and execute state changes that enable draining the vault, resulting in total loss of user/LP funds."
+  ],
+  "metadata": {
+    "solodit_id": "6342",
+    "source_link": "https://code4rena.com/reports/2022-12-tigris",
+    "quality_score": 5,
+    "tags": [
+      "Admin"
+    ],
+    "ingested_at": "2026-02-18T17:42:35.068434+00:00",
+    "title": "[M-12] Centralization risks: owner can freeze withdraws and use timelock to steal all funds",
+    "impact": "MEDIUM"
+  }
+}

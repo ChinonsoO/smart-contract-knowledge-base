@@ -1,0 +1,60 @@
+{
+  "entry_id": "price_manipulation/oracle_stale_price#6659",
+  "category": "price_manipulation",
+  "subcategory": "oracle_stale_price",
+  "vulnerability_pattern": "Missing oracle price staleness and completeness validation",
+  "exploit_instance": {
+    "protocol": "Blueberry",
+    "loss": "Prevented (Potential bad debt from incorrect collateral valuation)",
+    "date": "2023-02",
+    "severity": "MEDIUM",
+    "entry_function": "ChainlinkAdapterOracle.getPrice",
+    "steps": [
+      "Protocol queries asset price via oracle adapter calling latestRoundData()",
+      "Oracle returns round data with staleness indicators (zero answer, zero startedAt, or outdated roundId)",
+      "Adapter accepts invalid data due to missing validation on round completeness and answer positivity",
+      "Protocol uses stale/zero price for collateral valuation enabling unfair liquidations or undercollateralized borrowing"
+    ],
+    "code_snippet": "(, int256 answer, , uint256 updatedAt, ) = registry.latestRoundData(token, USD);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Oracle aggregator returns data from incomplete round (startedAt == 0) or with stale timestamp",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Round answer is zero or negative indicating invalid price feed response",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Price deviation between stale oracle price and actual market price exceeds liquidation incentive threshold",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Chainlink price feeds return multiple metadata fields (roundId, answer, startedAt, updatedAt, answeredInRound) indicating data freshness and validity",
+    "The vulnerable getPrice function only validates the time elapsed since last update but ignores round sequence and answer bounds",
+    "Missing validation on answer > 0, startedAt != 0, and roundId consistency allows acceptance of uninitialized, incomplete, or stale oracle rounds",
+    "Consumption of stale prices in lending protocols leads to incorrect collateralization ratios enabling economic manipulation attacks"
+  ],
+  "metadata": {
+    "solodit_id": "6659",
+    "source_link": "https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/94",
+    "quality_score": 5,
+    "tags": [
+      "Data Validation",
+      "Missing-Logic",
+      "Oracle",
+      "Stale Price"
+    ],
+    "ingested_at": "2026-02-19T02:05:14.712130+00:00",
+    "title": "M-12: Chainlink's latestRoundData  return stale or incorrect result",
+    "impact": "MEDIUM"
+  }
+}

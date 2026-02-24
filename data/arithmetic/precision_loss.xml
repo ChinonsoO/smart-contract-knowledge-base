@@ -1,0 +1,1098 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="arithmetic" subcategory="precision_loss">
+  <vulnerability category="arithmetic" subcategory="precision_loss">
+    <pattern>Precision loss from mixing fixed-point (1e18) pricing with token-decimal scaling in integer division, causing truncation to zero or mis-scaled amounts for non-18-decimal tokens</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Incorrect token allocation to the liquidity pool (can allocate 0 or too few tokens for non-18-decimal tokens when floor price adjustment triggers), breaking sale/pairing economics</loss>
+      <date>2022</date>
+      <severity>HIGH</severity>
+      <entry_function>LaunchEvent.createPair</entry_function>
+      <steps>
+        <step index="1">Configure a sale token with decimals != 18 and a floorPrice expressed in 1e18 fixed-point AVAX units per token.</step>
+        <step index="2">Raise an amount of WAVAX such that the computed actual price is below the floorPrice, triggering the branch that recomputes tokenAllocated to match the raised WAVAX at the floor price.</step>
+        <step index="3">Due to using 10**token.decimals() instead of 1e18 in the tokenAllocated formula, integer division truncates severely (potentially to 0), resulting in zero/too-low tokens allocated to the pool instead of the correct proportional amount.</step>
+      </steps>
+      <code_snippet>tokenAllocated = (wavaxReserve * 10**token.decimals()) / floorPrice;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">The sale token uses decimals that are not 18 (e.g., 6, 8, 9), and floorPrice is defined as AVAX per token scaled to 1e18.</precondition>
+      <precondition type="state" level="REQUIRED">The floor price is not reached, i.e., floorPrice &gt; (wavaxReserve * 1e18) / tokenAllocated, so the contract enters the branch that recalculates tokenAllocated using floorPrice.</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Raised WAVAX is low enough relative to floorPrice and token decimals such that (wavaxReserve * 10**decimals) / floorPrice truncates to an under-allocation (including zero).</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The system represents price (floorPrice) in 1e18 fixed-point units, implying computations that invert price should also use 1e18 scaling.</step>
+      <step index="2">When the floor price is not met, the contract attempts to reduce tokenAllocated so the implied pool price equals floorPrice.</step>
+      <step index="3">The implemented formula multiplies wavaxReserve by 10**token.decimals(), mixing token unit scaling with a 1e18-scaled price, which is dimensionally inconsistent for tokens with decimals != 18.</step>
+      <step index="4">Because Solidity integer division truncates, the mismatch can drive tokenAllocated to 0 or an incorrectly small value, whereas the correct computation is tokenAllocated = (wavaxReserve * 1e18) / floorPrice.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>1333</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-01-trader-joe</source_link>
+      <quality_score>4</quality_score>
+      <tags>Decimals, Wrong Math</tags>
+      <ingested_at>2026-02-18T17:59:24.997706+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="precision_loss">
+    <pattern>Integer division performed before applying fixed-point scaling in price/ratio computation, causing truncation to zero and downstream mispricing (precision loss).</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Uniswap V3 LP-NFT collateral is undervalued; healthy positions can be liquidated, causing loss of NFT collateral/value.</loss>
+      <date>2022-11</date>
+      <severity>HIGH</severity>
+      <entry_function>UniswapV3OracleWrapper.getTokenPrice(uint256)</entry_function>
+      <steps>
+        <step index="1">User deposits a concentrated-liquidity position as collateral and the system uses an oracle-derived sqrtPrice to compute underlying token amounts.</step>
+        <step index="2">Relative token prices move such that token1Price &gt; token0Price * 1e18 (with equal decimals), making the intermediate ratio (token0Price * 1e18) / token1Price truncate to 0.</step>
+        <step index="3">sqrtPriceX96 becomes 0, so liquidity math treats the position as entirely token0, ignoring token1 amounts that should be present within the tick range.</step>
+        <step index="4">Collateral value is computed far too low and a third party can liquidate the user even though the position is actually healthy.</step>
+      </steps>
+      <code_snippet>oracleData.sqrtPriceX96 = uint160(
+    (SqrtLib.sqrt(
+        ((oracleData.token0Price * (10**18)) /
+            (oracleData.token1Price))
+    ) * 2**96) / 1E9
+);
+
+(amount0, amount1) = LiquidityAmounts.getAmountsForLiquidity(
+    oracleData.sqrtPriceX96,
+    TickMath.getSqrtRatioAtTick(positionData.tickLower),
+    TickMath.getSqrtRatioAtTick(positionData.tickUpper),
+    positionData.liquidity
+);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">Price ratio condition triggers truncation: token1Price &gt; token0Price * 10^18 (for equal-decimal branch), so (token0Price * 1e18) / token1Price == 0.</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">The position's true price (per current tick) lies between tickLower and tickUpper so the position should contain token1 (or a mix), making the 'all token0' assumption materially wrong.</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">An external liquidator is permitted to call the liquidation path when the account health factor computed from the mispriced collateral falls below the threshold.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The oracle wrapper derives sqrtPriceX96 from token prices using integer arithmetic, including a division before applying the Q96 scaling factor.</step>
+      <step index="2">When the numerator is smaller than the denominator (by more than 1e18 in the equal-decimals branch), integer division truncates the ratio to 0 even though the true ratio is positive.</step>
+      <step index="3">sqrt(0) yields 0, so sqrtPriceX96 becomes 0 and is fed into liquidity amount computation.</step>
+      <step index="4">With sqrtRatioX96 == 0, the liquidity function selects the branch that returns only amount0, ignoring amount1, producing a severely understated total value when token1 should contribute.</step>
+      <step index="5">The understated collateral valuation reduces the account's computed health factor and can enable liquidation despite the user's position being economically healthy.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>15982</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-11-paraspace</source_link>
+      <quality_score>5</quality_score>
+      <tags>Precision Loss, Uniswap</tags>
+      <ingested_at>2026-02-18T17:59:53.171446+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="precision_loss">
+    <pattern>Precision loss from inconsistent fixed-point decimal scaling when applying exponential/logarithmic math, causing small inputs to be treated as near-linear and producing mispriced outputs when converting between assets with different decimal granularities</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Auctions compute incorrect quote asset quantities due to mispriced component price curves when token decimals differ (e.g., 18dp -&gt; 6dp), leading to trades at wrong prices and value leakage to counterparties.</loss>
+      <date>2023-06</date>
+      <severity>MEDIUM</severity>
+      <entry_function>AuctionRebalanceModuleV1._calculateQuoteAssetQuantity (via exponential/logarithmic adapter getPrice output)</entry_function>
+      <steps>
+        <step index="1">Configure an auction using an exponential/logarithmic price adapter where the component token has higher decimals than the quote token (e.g., 18dp component vs 6dp quote).</step>
+        <step index="2">Adapter computes a price change using `scalingFactor * expWad(expArgument) - WAD` (or logarithmic equivalent) without rescaling `scalingFactor` to 1e18 and without applying `preciseMul`.</step>
+        <step index="3">Because effective magnitudes are pushed into a lower-decimal domain, the exp/ln fixed-point functions operate in a regime where outputs approximate linear behavior for tiny WAD-relative inputs, producing a distorted curve.</step>
+        <step index="4">The adapter returns a mis-scaled `_componentPrice`, and `_calculateQuoteAssetQuantity` multiplies it into a quote amount using `preciseMul/preciseMulCeil`, resulting in incorrect quote transferred during bids.</step>
+      </steps>
+      <code_snippet>function _calculateQuoteAssetQuantity(bool isSellAuction, uint256 _componentQuantity, uint256 _componentPrice) private pure returns (uint256) {
+    return isSellAuction ? _componentQuantity.preciseMulCeil(_componentPrice) : _componentQuantity.preciseMul(_componentPrice);
+}
+
+uint256 expExpression = uint256(FixedPointMathLib.expWad(expArgument));
+if (scalingFactor &gt; type(uint256).max / expExpression) {
+    return _getBoundaryPrice(isDecreasing, maxPrice, minPrice);
+}
+uint256 priceChange = scalingFactor * expExpression - WAD;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">The priced pair must involve assets with mismatched decimals such that the adapter parameters effectively operate at lower precision (e.g., higher-dp component sold for lower-dp quote).</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">An auction must be active and using the exponential or logarithmic adapter implementation that multiplies `scalingFactor` directly (not via `preciseMul`) while relying on expWad/lnWad fixed-point math.</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">Sufficient time buckets elapse to evaluate the curve (i.e., `timeBucket = _timeElapsed / bucketSize` progresses), so exp/ln computations influence price over time.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Quote quantity is computed as `componentQuantity * componentPrice / 1e18`, so the adapter-returned price must be correctly scaled as a fixed-point value consistent with `preciseMul` usage.</step>
+      <step index="2">Exponential/logarithmic adapters compute `priceChange` by multiplying a scalar by `expWad/lnWad` results; if the scalar is not in WAD and not applied via `preciseMul`, unit/scale consistency breaks when targeting non-18dp price domains.</step>
+      <step index="3">For very small WAD-relative inputs (e.g., 1e6 vs 1e18), expWad behaves as `exp(eps) ~ 1 + eps`, which appears linear at that resolution; if parameters are incorrectly kept at low magnitude, the intended curve shape collapses toward linear.</step>
+      <step index="4">The resulting mispriced `_componentPrice` propagates into `_calculateQuoteAssetQuantity`, causing systematic over/under charging in quote asset amounts during auction execution, enabling economically adverse fills.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>20908</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Assembly, Decimals, Wrong Math</tags>
+      <ingested_at>2026-02-18T18:00:11.941632+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="precision_loss">
+    <pattern>Precision/units mismatch in oracle arithmetic where a value already denominated in the target quote currency is additionally scaled/divided by an external price feed, causing an unintended quote conversion (e.g., USD -&gt; ETH) and large mispricing due to decimal/denomination confusion.</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>LP token value is massively undervalued, leading to liquidation of otherwise healthy/over-collateralized positions (user funds lost via wrongful liquidation).</loss>
+      <date>2023-07</date>
+      <severity>HIGH</severity>
+      <entry_function>CurveTricryptoOracle#getPrice</entry_function>
+      <steps>
+        <step index="1">Oracle computes an LP price intended to be in USD via lpPrice(...) using underlying token prices and virtualPrice.</step>
+        <step index="2">Implementation mistakenly divides the computed USD LP price by the ETH/USD price (ethPrice), effectively converting the quote to ETH terms and introducing precision/denomination error.</step>
+        <step index="3">Downstream lending/health checks consume the undervalued LP price, reducing reported collateral value and triggering liquidations for positions that are actually healthy.</step>
+      </steps>
+      <code_snippet>(lpPrice(
+    virtualPrice,
+    base.getPrice(tokens[1]),
+    ethPrice,
+    base.getPrice(tokens[0])
+) * 1e18) / ethPrice;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED" inferred="true">The system must rely on this oracle price output as the source of truth for collateral valuation / health factor checks.</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">There exist open positions using the affected LP token as collateral such that an undervalued oracle price pushes them below liquidation thresholds.</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Any account capable of triggering liquidation (or any automated liquidator) can act once the oracle returns the undervalued price; no privileged access is needed.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The oracle intends to output LP price in USD, but the arithmetic applies an extra division by ethPrice after lpPrice(...) is already computed in USD.</step>
+      <step index="2">Dividing a USD-denominated value by an ETH/USD feed changes the denomination to ETH (and can introduce large scaling differences), a classic units/precision loss error.</step>
+      <step index="3">This systematic undervaluation propagates into collateral valuation, reducing users' measured collateral and making healthy positions appear under-collateralized.</step>
+      <step index="4">Once the protocol’s liquidation logic uses the faulty price, liquidations become economically rational/possible, causing user losses without any need to manipulate markets.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>24318</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Decimals, Oracle, Wrong Math</tags>
+      <ingested_at>2026-02-18T18:00:37.176364+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="precision_loss">
+    <pattern>Missing validation on token decimals causing precision/overflow assumptions to break downstream arithmetic</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Denial of service for vault settlement and reward reinvestment; user share value can become stuck due to oracle math reverting when secondary token decimals exceed expected bounds</loss>
+      <date>2022-09</date>
+      <severity>MEDIUM</severity>
+      <entry_function>TwoTokenPoolMixin.constructor(NotionalProxy notional_, AuraVaultDeploymentParams params)</entry_function>
+      <steps>
+        <step index="1">Deploy/configure a two-token vault where the secondary token has decimals &gt; 18 (or otherwise violates the intended &lt;19 constraint).</step>
+        <step index="2">Constructor mistakenly validates `primaryDecimals &lt;= 18` twice, allowing `SECONDARY_DECIMALS` to be set from an unvalidated `secondaryDecimals` value.</step>
+        <step index="3">Call any flow that requires spot pricing (e.g., settle vault or reinvest rewards) which internally calls `Stable2TokenOracleMath._getSpotPrice`.</step>
+        <step index="4">`_getSpotPrice` enforces `require(poolContext.secondaryDecimals &lt; 19)` and reverts, causing core vault operations to fail and effectively breaking/stalling the vault.</step>
+      </steps>
+      <code_snippet>uint256 secondaryDecimals = address(SECONDARY_TOKEN) ==
+    Deployments.ETH_ADDRESS
+    ? 18
+    : SECONDARY_TOKEN.decimals();
+require(primaryDecimals &lt;= 18); // typo: should validate secondaryDecimals
+SECONDARY_DECIMALS = uint8(secondaryDecimals);
+
+// Downstream
+require(poolContext.primaryDecimals &lt; 19);
+require(poolContext.secondaryDecimals &lt; 19);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">A secondary token with decimals &gt; 18 (or at least &gt;= 19 for downstream revert condition) is added/configured for the vault pool context</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Attacker or operator must be able to deploy/configure/whitelist a vault/pool using an arbitrary secondary token (or influence the selected secondary token)</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">Failure manifests when any function path calls spot price computation after deployment/configuration (e.g., settlement or reinvest operations)</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The constructor intends to cap both primary and secondary token decimals to &lt;= 18 to prevent precision/overflow issues in later math.</step>
+      <step index="2">A typo validates `primaryDecimals` twice, leaving `secondaryDecimals` unchecked while still being stored into `SECONDARY_DECIMALS`.</step>
+      <step index="3">Oracle spot price computation later assumes both decimals are &lt; 19 and explicitly reverts if `secondaryDecimals` violates this bound.</step>
+      <step index="4">Because settle and reinvest flows depend on spot price, the revert propagates to core vault operations, creating a vault-breaking/stuck-share DoS condition.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3331</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>Decimals</tags>
+      <ingested_at>2026-02-18T18:00:51.572682+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="precision_loss">
+    <pattern>Precision loss and decimal-scaling error in arithmetic when normalizing values, caused by dividing by a raw decimals count instead of 10^decimals, leading to orders-of-magnitude mispricing</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Potential drain of lender/liquidity reserves due to massively overvalued cToken collateral valuation</loss>
+      <date>2022-08</date>
+      <severity>HIGH</severity>
+      <entry_function>CTokenOracle.sol#getCErc20Price</entry_function>
+      <steps>
+        <step index="1">Identify that the oracle computes a cToken price using exchangeRateStored(), but incorrectly scales by dividing by IERC20(underlying).decimals() rather than 10 ** decimals.</step>
+        <step index="2">Supply/deposit a small amount of the affected interest-bearing token into a lending/liquidity system that relies on this oracle for collateral valuation.</step>
+        <step index="3">Because the oracle overprices the supplied token by many orders of magnitude, borrow or withdraw against the inflated collateral value.</step>
+        <step index="4">Repeat or maximize borrowing/withdrawals until available reserves across affected pools are depleted.</step>
+      </steps>
+      <code_snippet>function getCErc20Price(ICToken cToken, address underlying) internal view returns (uint) {
+    /*
+        cToken Exchange rates are scaled by 10^(18 - 8 + underlying token decimals) so to scale
+        the exchange rate to 18 decimals we must multiply it by 1e8 and then divide it by the
+        number of decimals in the underlying token. Finally to find the price of the cToken we
+        must multiply this value with the current price of the underlying token
+    */
+    return cToken.exchangeRateStored()
+        .mulDivDown(1e8 , IERC20(underlying).decimals())
+        .mulWadDown(oracle.getPrice(underlying));
+}
+
+// Recommended fix:
+// .mulDivDown(1e8 , 10 ** IERC20(underlying).decimals())</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED" inferred="true">A market/pool must use this oracle-derived cToken price for collateral valuation, borrowing limits, or share pricing</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">There must be sufficient reserves/liquidity available to borrow/withdraw so the inflated collateral can be converted into real assets</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Attacker must be able to acquire and deposit at least a minimal amount of the affected cToken</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The function attempts to normalize an exchange rate to 18 decimals using underlying token decimals, but uses the raw decimals value as a divisor.</step>
+      <step index="2">Token decimals represent an exponent for a base-10 scaling factor, so the correct divisor is 10 ** decimals, not decimals itself.</step>
+      <step index="3">Dividing by a small integer (e.g., 6 or 18) instead of a large power of ten massively increases the computed price, creating a systemic overvaluation.</step>
+      <step index="4">If downstream lending or liquidity mechanisms trust this price for collateral checks, an attacker can deposit a small amount, appear overcollateralized, and drain reserves via borrowing/withdrawal.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3351</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Decimals</tags>
+      <ingested_at>2026-02-18T18:01:05.254017+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="precision_loss">
+    <pattern>Precision loss and mis-scaling from using an ERC4626 vault's share decimals as the underlying asset decimals when normalizing amounts/prices, causing incorrect price computation when decimals differ</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Incorrect ERC4626 share price returned (underestimation when underlying decimals &gt; vault decimals; overestimation when underlying decimals &lt; vault decimals), enabling mispricing-dependent economic exploits in integrations</loss>
+      <date>2022-08</date>
+      <severity>HIGH</severity>
+      <entry_function>ERC4626Oracle.getPrice(address)</entry_function>
+      <steps>
+        <step index="1">Deploy or use an ERC4626 vault whose `decimals()` differs from its underlying asset token `decimals()`.</step>
+        <step index="2">Call the oracle `getPrice(token)` which computes `previewRedeem(10**vaultDecimals)` and then divides by `10**vaultDecimals` while multiplying by the underlying asset price.</step>
+        <step index="3">Because the divisor uses vault share decimals instead of underlying asset decimals, the normalization is off by a factor of `10**(underlyingDecimals - vaultDecimals)`.</step>
+        <step index="4">Any consumer relying on this oracle value (e.g., collateral valuation, borrowing limits, liquidations) acts on the mispriced share value, creating potential bad debt or extraction opportunities.</step>
+      </steps>
+      <code_snippet>function getPrice(address token) external view returns (uint) {
+    uint decimals = IERC4626(token).decimals();
+    return IERC4626(token).previewRedeem(
+        10 ** decimals
+    ).mulDivDown(
+        oracleFacade.getPrice(IERC4626(token).asset()),
+        10 ** decimals
+    );
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">The ERC4626 vault's `decimals()` is not equal to the underlying asset token's `decimals()`.</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">A downstream system uses the returned oracle price for value-sensitive decisions (e.g., collateralization, accounting, mint/redeem limits, liquidations), so mispricing has economic impact.</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Caller can invoke `getPrice(address)` (typically permissionless view access) or can cause a dependent protocol to query it.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">EIP-4626 does not require vault share decimals to match the underlying asset decimals, so a decimals mismatch is valid and can occur in practice.</step>
+      <step index="2">The implementation retrieves `IERC4626(token).decimals()` and uses it both to size the share amount (`10**decimals`) and to normalize the multiplication/division when combining with the underlying asset price.</step>
+      <step index="3">Normalization should be done using the underlying asset token's decimals for the asset-price scaling term; using the vault share decimals introduces a deterministic scaling error.</step>
+      <step index="4">This creates systematic underpricing or overpricing proportional to the decimals gap, which can be exploited wherever oracle price feeds into economic constraints or accounting.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3352</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Decimals, ERC4626</tags>
+      <ingested_at>2026-02-18T18:01:22.724044+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="precision_loss">
+    <pattern>Incorrect fixed-point arithmetic due to missing token-decimal normalization in price/reserve computations, causing precision loss and mis-scaled results when assets do not use 18 decimals</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Incorrect LP token price output (orders-of-magnitude under/overpricing) leading to misvaluation-dependent downstream losses (e.g., bad collateral valuation or mispriced trades)</loss>
+      <date>2022-08</date>
+      <severity>HIGH</severity>
+      <entry_function>getPrice(address pair)</entry_function>
+      <steps>
+        <step index="1">Use an LP pair whose underlying tokens have decimals != 18 (e.g., USDC with 6 decimals paired with WETH).</step>
+        <step index="2">Call the LP-pricing function that multiplies reserves with 18-decimal WAD math (e.g., mulWadDown) without first scaling reserves to a common 1e18 basis.</step>
+        <step index="3">The intermediate products are divided by 1e18 assuming 18-decimal inputs, causing precision loss/mis-scaling and returning a materially wrong LP price.</step>
+        <step index="4">Any consumer of this oracle value (valuation, collateral checks, position sizing) operates on the incorrect price, enabling faulty accounting or economic exploitation.</step>
+      </steps>
+      <code_snippet>function getPrice(address pair) external view returns (uint) {
+    (uint r0, uint r1,) = IUniswapV2Pair(pair).getReserves();
+
+    // 2 * sqrt(r0 * r1 * p0 * p1) / totalSupply
+    return FixedPointMathLib.sqrt(
+        r0
+        .mulWadDown(r1)
+        .mulWadDown(oracle.getPrice(IUniswapV2Pair(pair).token0()))
+        .mulWadDown(oracle.getPrice(IUniswapV2Pair(pair).token1()))
+    )
+    .mulDivDown(2e27, IUniswapV2Pair(pair).totalSupply());
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">At least one underlying token in the LP pair uses decimals different from 18, so reserves returned by getReserves() are not 18-decimal scaled.</precondition>
+      <precondition type="state" level="REQUIRED">The pricing logic uses 18-decimal fixed-point helpers (e.g., mulWadDown with WAD=1e18) directly on raw reserve values without normalizing by token decimals.</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">An actor (or integrated contract) can invoke the oracle price function or otherwise cause it to be used for LP valuation.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Uniswap V2 reserves are stored in each token's native decimals, so reserve0/reserve1 scales differ when token decimals differ.</step>
+      <step index="2">The implementation applies WAD-based multiplication (division by 1e18) assuming both reserve inputs are already 18-decimal fixed-point numbers.</step>
+      <step index="3">When a reserve is, for example, 6 decimals, treating it as 18 decimals introduces an implicit 1e12 scaling error, which propagates through the sqrt and final division.</step>
+      <step index="4">This produces a materially incorrect LP token price (demonstrated with USDC/WETH yielding ~0.1027 instead of ~102728 after 1e18 scaling), which can break any downstream logic relying on accurate oracle prices.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3353</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>Decimals</tags>
+      <ingested_at>2026-02-18T18:01:38.133906+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="precision_loss">
+    <pattern>Precision loss from hardcoded decimal scaling in minimum-output (slippage) calculations for tokens with differing decimals</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Users withdrawing to non-6-decimal tokens can receive far less value than intended because the min-out check is under-scaled, making slippage protection effectively non-binding</loss>
+      <date>2022-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>WithdrawPeriphery#_convertToToken</entry_function>
+      <steps>
+        <step index="1">User requests withdrawal/redemption into a token whose decimals are not 6 (e.g., 18-decimal token).</step>
+        <step index="2">Contract computes minTokenOut via price ratio math that effectively yields a 6-decimal-scaled amount rather than scaling to the output token's decimals.</step>
+        <step index="3">The external redeem call is executed with this too-small minTokenOut, so the transaction does not revert even if the user receives significantly fewer tokens than expected.</step>
+        <step index="4">User ends up with materially worse execution without the intended slippage bound.</step>
+      </steps>
+      <code_snippet>function _convertToToken(address token, address receiver) internal returns (uint256 amountOut) {
+    uint256 outputGlp = fsGlp.balanceOf(address(this));
+    uint256 glpPrice = _getGlpPrice(false);
+    uint256 tokenPrice = gmxVault.getMaxPrice(token);
+    uint256 minTokenOut = outputGlp.mulDiv(glpPrice * (MAX_BPS - slippageThreshold), tokenPrice * MAX_BPS);
+    amountOut = rewardRouter.unstakeAndRedeemGlp(address(token), outputGlp, minTokenOut, receiver);
+}
+</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">The chosen output token uses decimals different from the assumed 6-decimal scaling (e.g., 18 decimals), causing min-out underflow in human units.</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Attacker capability is not required; any user can trigger the issue by selecting a non-6-decimal token in a withdrawal path that uses this conversion.</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">There exists adverse execution (fees/spread/oracle price movement) such that receiving far less than the user expects is possible while still exceeding the under-scaled minTokenOut.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The function computes a minimum acceptable output amount (minTokenOut) intended to enforce a fixed slippage threshold.</step>
+      <step index="2">The computed minTokenOut is effectively in a 6-decimal scale, which aligns with 6-decimal tokens but not with tokens that have higher decimals.</step>
+      <step index="3">For higher-decimal tokens, the minTokenOut parameter becomes orders of magnitude too small in token base units, so the min-out check becomes non-binding.</step>
+      <step index="4">As a result, the withdrawal can succeed even when the user receives materially less value than intended, defeating the slippage protection mechanism.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3515</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>Decimals, USDC</tags>
+      <ingested_at>2026-02-18T18:02:01.572149+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="precision_loss">
+    <pattern>Decimals mismatch causes precision-loss in slippage/invariant checks by directly comparing token amounts with different decimal scales, leading to false reverts or ineffective protection</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Redeem becomes unavailable and funds can be frozen when the underlying token has fewer decimals than the principal/interest-bearing token; conversely, slippage check becomes ineffective when underlying has more decimals, enabling manipulation risk</loss>
+      <date>2022-10</date>
+      <severity>HIGH</severity>
+      <entry_function>redeem(uint8 p, address u, uint256 m, uint256 s, address a)</entry_function>
+      <steps>
+        <step index="1">User (via the system) holds principal tokens whose decimals follow an interest-bearing token (e.g., 8 decimals) rather than the underlying (e.g., 6 decimals).</step>
+        <step index="2">Call `redeem()` which transfers the principal token balance and converts through an adapter/converter into underlying.</step>
+        <step index="3">Contract computes `redeemed` as the delta of underlying balance and compares `redeemed &lt; amount` directly without normalizing decimals.</step>
+        <step index="4">If underlying decimals are smaller, the comparison incorrectly evaluates as true and reverts, preventing redemption and freezing funds; if underlying decimals are larger, the check always passes and fails to enforce slippage protection.</step>
+      </steps>
+      <code_snippet>uint256 amount = token.balanceOf(cachedLender);
+...
+uint256 starting = IERC20(u).balanceOf(address(this));
+...
+uint256 redeemed = IERC20(u).balanceOf(address(this)) - starting;
+
+// Verify that underlying are received 1:1 - cannot trust the adapter
+if (redeemed &lt; amount) {
+    revert Exception(13, 0, 0, address(0), address(0));
+}
+
+holdings[u][m] = holdings[u][m] + redeemed;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">The principal token and the underlying token use different decimals, and the principal token's decimals can be greater than the underlying's (e.g., 8 vs 6).</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Caller must be able to invoke `redeem()` for the targeted principal/underlying market and the contract must hold/receive the principal tokens to redeem.</precondition>
+      <precondition type="economic" level="AMPLIFYING">For the 'no-op slippage check' case (underlying decimals &gt; principal decimals), an attacker benefits only if there is enough trade size/liquidity for sandwich/manipulation to be profitable.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The function treats `amount` (principal token units) and `redeemed` (underlying units) as directly comparable, assuming identical decimal precision.</step>
+      <step index="2">In reality, the principal token uses the interest-bearing token's decimals, which may differ from the underlying's decimals.</step>
+      <step index="3">When underlying decimals are smaller, `redeemed` is numerically smaller than `amount` for the same economic value, triggering the revert and blocking redemption.</step>
+      <step index="4">When underlying decimals are larger, `redeemed` is numerically larger, so the check always passes and provides no effective slippage/integrity guarantee.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3715</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Decimals</tags>
+      <ingested_at>2026-02-18T18:02:31.793624+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="precision_loss">
+    <pattern>Unadjusted token decimal mismatch causing precision loss and inflated share minting</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Attacker mints ~100x excess vault shares due to decimal mismatch, capturing disproportionate pro-rata yield and diluting other users</loss>
+      <date>2022-10</date>
+      <severity>HIGH</severity>
+      <entry_function>Lender#lend (Sense path)</entry_function>
+      <steps>
+        <step index="1">Choose a market where the principal token uses more decimals than the vault share token (e.g., principal 8 decimals vs vault 6 decimals).</step>
+        <step index="2">Call the lending function to swap underlying into principal tokens; the contract computes `received` as post-swap balance minus starting balance in principal-token units.</step>
+        <step index="3">Because `received` is in higher-decimal units and is not scaled to vault decimals, the contract mints vault shares 1:1 with `received`, resulting in an inflated share amount.</step>
+        <step index="4">Hold or redeem the inflated shares to claim an outsized fraction of yield distributed pro-rata, effectively stealing yield from other share holders.</step>
+      </steps>
+      <code_snippet>uint256 starting = token.balanceOf(address(this));
+ISensePeriphery(x).swapUnderlyingForPTs(adapter, s, lent, r);
+received = token.balanceOf(address(this)) - starting;
+if (received &lt; r) {
+    revert Exception(11, 0, 0, address(0), address(0));
+}
+IERC5095(principalToken(u, m)).authMint(msg.sender, received);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">The principal token decimals differ from the vault share decimals and the implementation does not scale `received` to the vault's decimal domain before minting</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">There exists meaningful yield distributed pro-rata to share supply such that over-minting shares results in a profitable dilution of other users</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Attacker can call the lending entry function and supply the underlying asset for the affected market (no privileged role required)</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The contract measures `received` using the principal token balance delta, which is denominated in the principal token's smallest units.</step>
+      <step index="2">The mint call treats `received` as if it were already in the vault share token's decimal units, implicitly assuming decimals match.</step>
+      <step index="3">If the principal token has more decimals than the vault shares, the same economic amount corresponds to a larger integer `received`, inflating minted shares (precision/scale error).</step>
+      <step index="4">Yield distribution is pro-rata by share count, so inflated shares let the attacker capture an outsized portion of yield while diluting others' returns.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3721</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>Decimals</tags>
+      <ingested_at>2026-02-18T18:02:46.046248+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="precision_loss">
+    <pattern>Integer division rounding/truncation in time-proportional vesting arithmetic causes precision loss, producing zero vested amounts for an initial period when token units (decimals) are low relative to vesting duration, effectively delaying vesting accrual.</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>User experiences postponed/zero linear vesting for an initial window due to rounding, delaying token availability and potentially causing economic loss versus expected schedule.</loss>
+      <date>2022-09</date>
+      <severity>MEDIUM</severity>
+      <entry_function>_baseVestedAmount</entry_function>
+      <steps>
+        <step index="1">Create a vesting claim for a token with low decimals (e.g., 6) with a long linear vesting duration (e.g., 10 years).</step>
+        <step index="2">During early time elapsed, call/compute vested amount where linear vested tokens are calculated via integer division by a large duration value.</step>
+        <step index="3">Observe that `_claim.linearVestAmount * truncatedCurrentVestingDurationSecs / finalVestingDurationSecs` rounds down to 0 until enough seconds pass for the numerator to exceed the denominator, delaying any claimable vesting.</step>
+        <step index="4">After the threshold time (e.g., ~12 days in the provided example), vested amounts begin increasing in non-smooth increments rather than from day 1 as expected.</step>
+      </steps>
+      <code_snippet>uint40 finalVestingDurationSecs = _claim.endTimestamp - _claim.startTimestamp; // length of the interval
+uint112 linearVestAmount = _claim.linearVestAmount * truncatedCurrentVestingDurationSecs / finalVestingDurationSecs;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">Underlying asset uses relatively low decimal precision (e.g., 6 decimals), making per-second vesting increments small in integer units.</precondition>
+      <precondition type="timing" level="REQUIRED">Vesting duration is sufficiently long and/or total amount sufficiently small such that integer division by the full duration causes early-time vested amounts to truncate to zero until a threshold elapsed time is reached.</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">A linear vesting claim exists with `startTimestamp &lt; endTimestamp` and `truncatedCurrentVestingDurationSecs` increases from 0 over time.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The linear vesting formula multiplies an integer rate-like amount by elapsed time and divides by the full duration using integer arithmetic.</step>
+      <step index="2">When the denominator (total duration in seconds) is very large relative to the numerator early in the schedule, Solidity integer division truncates fractional results to zero.</step>
+      <step index="3">For low-decimal tokens, the smallest transferable/representable unit is larger, reducing granularity and increasing the chance that early vesting increments are below 1 unit and get rounded away.</step>
+      <step index="4">This creates an observable vesting delay where no tokens become vested/claimable until enough time passes for the computed vested amount to reach at least 1 unit, diverging from expected smooth linear accrual.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3777</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-09-vtvl</source_link>
+      <quality_score>5</quality_score>
+      <tags>Decimals</tags>
+      <ingested_at>2026-02-18T18:03:16.880694+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="precision_loss">
+    <pattern>Hardcoded Decimal Assumption in Token Amount Validation</pattern>
+    <exploit>
+      <protocol>Float Capital</protocol>
+      <loss>Functional denial of service rendering protocol unusable with non-18 decimal tokens</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>mint / addPoolToExistingMarket</entry_function>
+      <steps>
+        <step index="1">Protocol is configured to use a payment token with less than 18 decimals (e.g., USDC with 6 decimals)</step>
+        <step index="2">User attempts to mint pool tokens with a reasonable amount that fails the hardcoded 1e18 minimum check</step>
+        <step index="3">Transaction reverts due to InvalidActionAmount validation requiring 1e18 raw units (equivalent to 1e12 USDC)</step>
+        <step index="4">Market creation similarly fails when initialActualLiquidityForNewPool cannot meet the 1e12 threshold in 6-decimal denominations</step>
+      </steps>
+      <code_snippet>if (amount &lt; 1e18) revert InvalidActionAmount(amount);
+require(initialActualLiquidityForNewPool &gt;= 1e12, &quot;Insufficient market seed&quot;);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Payment token decimals must be less than 18 (e.g., USDC with 6 decimals)</precondition>
+      <precondition type="economic" level="REQUIRED">Required minimum amount (1e18) must exceed total feasible supply when interpreted with the token's decimal precision</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Protocol validation logic hardcodes 1e18 as a minimum threshold assuming standard 18-decimal ERC20 tokens</step>
+      <step index="2">When applied to 6-decimal tokens like USDC, 1e18 represents 1,000,000,000,000 (1 trillion) tokens rather than 1 token</step>
+      <step index="3">The economic cost of satisfying minimum thresholds becomes prohibitive (billions of USD value)</step>
+      <step index="4">This decimal mismatch causes precision loss in value interpretation, effectively bricking core protocol functionality for affected tokens</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5228</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>Decimals, USDC</tags>
+      <ingested_at>2026-02-18T23:11:07.006296+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="precision_loss">
+    <pattern>Precision loss from returning unscaled arithmetic values (e.g., basis points) where fixed-point decimal percentages are required, causing downstream validation failures or miscomputed payouts</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Incorrect royalty/bid share calculations due to creator share being returned in raw basis points instead of 18-decimal fixed-point percentage; can lead to invalid bidShares and wrong royalty distribution/integration failures.</loss>
+      <date>2022-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>PA1D#bidSharesForToken(uint256)</entry_function>
+      <steps>
+        <step index="1">Owner configures a royalty value in basis points via the contract's configuration (default or per-token).</step>
+        <step index="2">A marketplace/integrator queries bid shares through bidSharesForToken(tokenId) and receives bidShares.creator.value as the raw basis point integer.</step>
+        <step index="3">The integrator expects 18-decimal fixed-point percentages summing to 100 * 1e18, so the returned creator value is off by orders of magnitude and either fails validation or results in incorrect royalty math/payouts.</step>
+      </steps>
+      <code_snippet>function bidSharesForToken(uint256 tokenId) public view returns (ZoraBidShares memory bidShares) {
+    bidShares.prevOwner.value = 0;
+    bidShares.owner.value = 0;
+    if (_getReceiver(tokenId) == address(0)) {
+        bidShares.creator.value = _getDefaultBp(); // should be scaled to 18 decimals
+    } else {
+        bidShares.creator.value = _getBp(tokenId); // should be scaled to 18 decimals
+    }
+    return bidShares;
+}
+
+// Expected by integrator:
+// bidShares.creator.value + bidShares.owner.value + bidShares.prevOwner.value == 100 * 1e18</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Royalty configuration is stored/expressed in basis points (1e2 scale) and returned without conversion to the fixed-point scale expected by consumers (1e18).</precondition>
+      <precondition type="economic" level="REQUIRED">Downstream consumers compute payouts or validity checks assuming 18-decimal fixed-point percentages (e.g., total equals 100 * 1e18), so incorrect scaling directly impacts royalty distribution or bid acceptance.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The function returns bidShares.creator.value directly from basis-point getters, preserving a 1e2-style unit instead of converting to the 1e18 fixed-point unit expected by common bid share interfaces.</step>
+      <step index="2">An external validator checks that creator+owner+prevOwner equals 100 * Decimal.BASE (where Decimal.BASE is 1e18), implying each share must be expressed as an 18-decimal percentage.</step>
+      <step index="3">Because the returned value is smaller by ~1e16, sum/invariants and downstream payout computations become incorrect, leading to invalid bidShares or wrong royalties.</step>
+      <step index="4">Scaling basis points by 10^(18-2) (i.e., multiplying by 1e16) converts the unit to 18-decimal fixed-point percentages and restores expected arithmetic behavior.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5607</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-10-holograph</source_link>
+      <quality_score>4</quality_score>
+      <tags>Decimals, Wrong Math</tags>
+      <ingested_at>2026-02-18T18:04:13.024332+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="precision_loss">
+    <pattern>Decimal scaling mismatch in arithmetic formula causing precision loss and near-zero computed token amounts</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Deposit auction market-order leg becomes ineffective (sqthToSell computed with wrong decimals), causing auction malfunction (revert or materially wrong WETH/CRAB outputs) and no external liquidity intake</loss>
+      <date>2022-11</date>
+      <severity>HIGH</severity>
+      <entry_function>depositAuction(DepositAuctionParams)</entry_function>
+      <steps>
+        <step index="1">Call depositAuction with some totalDeposit and buy orders expecting a non-trivial sqthToSell.</step>
+        <step index="2">depositAuction computes sqthToSell via _debtToMint(totalDeposit).</step>
+        <step index="3">_debtToMint uses feeAdjustment from _calcFeeAdjustment that is scaled to 1e18, but treats it as unscaled in (collateral + debt * feeAdjustment), causing the division result to lose 18 decimals and sqthToSell to become insignificant/near-zero.</step>
+        <step index="4">The order-matching loop then transfers ~0 WETH for market buys, and subsequent logic either reverts due to unmet assumptions or completes with materially less WETH/CRAB than intended, effectively voiding the auction's liquidity intake.</step>
+      </steps>
+      <code_snippet>function _debtToMint(uint256 _amount) internal view returns (uint256) {
+    uint256 feeAdjustment = _calcFeeAdjustment();
+    (,, uint256 collateral, uint256 debt) = ICrabStrategyV2(crab).getVaultDetails();
+    uint256 wSqueethToMint = (_amount * debt) / (collateral + (debt * feeAdjustment));
+    return wSqueethToMint;
+}
+
+function _calcFeeAdjustment() internal view returns (uint256) {
+    uint256 feeRate = IController(sqthController).feeRate();
+    if (feeRate == 0) return 0;
+    uint256 squeethEthPrice = IOracle(oracle).getTwap(ethSqueethPool, sqth, weth, sqthTwapPeriod, true);
+    return (squeethEthPrice * feeRate) / 10000; // 1e18-scaled
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Caller must be authorized (onlyOwner) to execute the auction entrypoint.</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">feeRate must be non-zero so that _calcFeeAdjustment returns a non-zero 1e18-scaled value and the denominator scaling bug manifests materially.</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Auction relies on meaningful sqthToSell to pull external WETH via market buy orders; if sqthToSell is near-zero, external funding is not brought in and outcomes are materially wrong.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">_calcFeeAdjustment returns (price * feeRate) / 10000 where price is 1e18-scaled, so feeAdjustment is also 1e18-scaled.</step>
+      <step index="2">_debtToMint multiplies debt * feeAdjustment without dividing by 1e18, treating feeAdjustment as if it were unscaled, inflating the denominator by 1e18.</step>
+      <step index="3">With an over-inflated denominator, integer division truncation drives wSqueethToMint (used as sqthToSell) to lose 18 decimals and become insignificant/zero in practical terms.</step>
+      <step index="4">depositAuction uses sqthToSell to transfer WETH from buy orders; if sqthToSell is near-zero, order filling becomes ineffective and the auction either reverts or produces materially less WETH/CRAB than intended, constituting a system malfunction.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5646</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>Decimals</tags>
+      <ingested_at>2026-02-18T18:04:30.773261+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="precision_loss">
+    <pattern>Using a fixed, hardcoded swap input amount for pricing/validation causes precision and scale mismatches across tokens (decimals and unit price), leading to excessive slippage, reverts, and denial-of-service in collateral valuation.</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Denial-of-service on LP collateral valuation can trap user deposits, prevent liquidations, and enable risk-free borrowing by making positions unliquidatable (bad debt risk).</loss>
+      <date>2022-11</date>
+      <severity>HIGH</severity>
+      <entry_function>router.getAmountOut(HUNDRED_TOKENS, token1, USDC) (used during deposit receipt deployment/price checks and indirectly blocking Vault actions via priceLiquidity)</entry_function>
+      <steps>
+        <step index="1">Attacker deposits collateral into an LP that includes a high-value token (e.g., WBTC/USDC) while liquidity is sufficient for the protocol's fixed-size swap check.</step>
+        <step index="2">Attacker borrows against a portion of the LP position using vault actions that depend on LP pricing.</step>
+        <step index="3">Attacker removes/withdraws remaining LP liquidity (or waits for liquidity to dry up) so that swapping the fixed amount (e.g., 100 tokens) exceeds allowable slippage and makes pricing revert.</step>
+        <step index="4">Because collateral valuation reverts, liquidation and other vault actions that require pricing fail, leaving the attacker effectively safe from liquidation while keeping the borrowed funds.</step>
+      </steps>
+      <code_snippet>//check swap value of 100tokens to USDC to protect against flash loan attacks
+uint256 amountOut; //amount received by trade
+bool stablePool; //if the traded pool is stable or volatile.
+(amountOut, stablePool) = router.getAmountOut(HUNDRED_TOKENS, token1, USDC);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">The token/LP must be sufficiently high-value or low-liquidity such that swapping the fixed amount (e.g., 100 whole tokens) produces large price impact and fails slippage assumptions.</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Protocol operations (vault actions, liquidation) must depend on an on-chain pricing path that calls priceLiquidity/getAmountOut and will revert if the swap quote violates slippage/returns zero.</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">Liquidity must be available at deposit/borrow time but later reduced (by the attacker withdrawing liquidity or by market conditions) so the fixed-size swap check becomes infeasible.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Collateral pricing/validation attempts to quote a swap of a constant-sized amount (100 tokens) into USDC as a safety check.</step>
+      <step index="2">Token unit scales differ widely (decimals and per-token price); a fixed token count is not value-normalized, so the same '100 tokens' can represent vastly different notional sizes.</step>
+      <step index="3">For high-value tokens or thin liquidity pools, quoting/swapping that fixed size incurs massive slippage or fails router assumptions, causing the quote or subsequent slippage checks to revert.</step>
+      <step index="4">Because vault actions and liquidation depend on successful pricing, these reverts can freeze positions, trap deposits, and be exploited to create unliquidatable debt by intentionally reducing liquidity after borrowing.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5692</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Business Logic, Decimals</tags>
+      <ingested_at>2026-02-18T18:04:52.503486+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="precision_loss">
+    <pattern>Unsafe decimal normalization that assumes bounded decimal ranges, causing underflow/overflow and revert or incorrect scaling when combined decimals exceed an expected threshold</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Denial of service: oracle price queries revert for assets/feeds whose decimals sum exceeds the assumed limit, potentially blocking dependent functionality</loss>
+      <date>2022-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>Oracle.viewPrices / Oracle.getPrices</entry_function>
+      <steps>
+        <step index="1">Configure or query an oracle price path where tokenDecimals + feedDecimals &gt; 36 (e.g., unusual ERC20 decimals and/or nonstandard feed decimals).</step>
+        <step index="2">Call Oracle.viewPrices() or Oracle.getPrices() which computes a scaling exponent as 36 - feedDecimals - tokenDecimals.</step>
+        <step index="3">The subtraction becomes negative, triggering Solidity 0.8 checked-math underflow and reverting the entire call.</step>
+        <step index="4">Any downstream protocol component relying on these oracle reads fails due to the revert, effectively disabling price-dependent operations for that asset.</step>
+      </steps>
+      <code_snippet>uint8 decimals = 36 - feedDecimals - tokenDecimals; // reverts if feedDecimals + tokenDecimals &gt; 36
+normalizedPrice = price * (10 ** decimals);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">The queried token and price feed have decimals such that tokenDecimals + feedDecimals &gt; 36.</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">An actor (or integrated contract) can invoke viewPrices/getPrices for the affected token/feed pair.</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">There is reliance on oracle outputs for enabling operations (e.g., pricing, collateral checks), so a revert results in functional disruption.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The oracle attempts to normalize values by scaling with a power of ten derived from feedDecimals and tokenDecimals.</step>
+      <step index="2">The exponent is computed as 36 - feedDecimals - tokenDecimals, which implicitly assumes feedDecimals + tokenDecimals &lt;= 36.</step>
+      <step index="3">When the sum exceeds 36, the exponent computation underflows in Solidity 0.8 and causes an immediate revert (DoS for price reads).</step>
+      <step index="4">A robust normalization must handle both directions: multiply when the exponent is positive and divide when the exponent would be negative to avoid underflow and preserve precision bounds.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5744</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-10-inverse</source_link>
+      <quality_score>4</quality_score>
+      <tags>Decimals, Oracle</tags>
+      <ingested_at>2026-02-18T18:05:11.690793+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="precision_loss">
+    <pattern>Precision loss / decimal mis-normalization when combining oracle prices with differing decimals, causing incorrect scaling (including division-to-zero) and mispriced ratio outputs</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Incorrect oracle ratio returned (wrong magnitude or zero), which can break depeg detection / pricing logic and lead to incorrect system behavior dependent on the oracle value</loss>
+      <date>2022-09</date>
+      <severity>HIGH</severity>
+      <entry_function>PegOracle.sol (price ratio computation using pricefeed.decimals()), used by Controller.sol depeg/price checks</entry_function>
+      <steps>
+        <step index="1">Configure an oracle pair where priceFeed1.decimals() is not 8 (e.g., 18-decimal USD/ETH Chainlink feed or a 6-decimal mock feed).</step>
+        <step index="2">Call the function that computes the ratio (nowPrice) using the formula that adds (18 - decimals) then later divides by 1e6.</step>
+        <step index="3">Observe the returned oracle value is incorrectly scaled (e.g., 4 orders of magnitude off for 6 decimals) or becomes 0 due to integer division when using 18-decimal feeds.</step>
+        <step index="4">Trigger downstream logic that relies on this value (e.g., depeg checks), which then evaluates with the wrong magnitude and can misclassify peg status or fail.</step>
+      </steps>
+      <code_snippet>nowPrice = (price1 * 10000) / price2;
+nowPrice = nowPrice * int256(10**(18 - priceFeed1.decimals()));
+return nowPrice / 1000000;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">The configured oracle/feed for priceFeed1 has decimals != 8 (e.g., 6 or 18), so the implemented scaling produces an incorrect magnitude or zero due to integer truncation</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">An authorized party can add/configure a market/oracle pair that uses a non-8-decimal Chainlink feed (or the protocol later integrates such feeds)</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Downstream components rely on the oracle ratio value for decisions (pricing/depeg conditions), so mis-scaling materially affects protocol behavior</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The computation mixes multiple manual scaling factors (x10000, x10^(18-d), /1e6) without ensuring the final output decimals are invariant to d=priceFeed1.decimals().</step>
+      <step index="2">Net scaling is (16 - d) decimals, so outputs vary with d; only when d=8 does it accidentally align with the intended 8-decimal representation.</step>
+      <step index="3">For d=6 the output gains 10 decimals (4 orders of magnitude error), and for d=18 the intermediate ratio can be truncated to 0 due to integer division, returning 0.</step>
+      <step index="4">Because the oracle output feeds depeg/price checks, incorrect scaling or zero values can cause false positives/negatives or cripple integrations that use 18-decimal ETH-denominated feeds.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5773</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-09-y2k-finance</source_link>
+      <quality_score>5</quality_score>
+      <tags>Decimals, Oracle, Wrong Math</tags>
+      <ingested_at>2026-02-18T18:05:41.474797+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="precision_loss">
+    <pattern>Price/oracle arithmetic uses mismatched token decimals so a value documented as 18-decimal fixed-point is actually returned in the base token's native decimals, causing precision loss and mis-scaled prices</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Mispriced fractional token price output (scaled to base token decimals instead of 1e18), leading to incorrect valuations and downstream integrations potentially over/under-charging by orders of magnitude</loss>
+      <date>2022-12</date>
+      <severity>MEDIUM</severity>
+      <entry_function>price()</entry_function>
+      <steps>
+        <step index="1">Assume the system expects `price()` to return `baseTokensPerFractionalToken * 1e18` per the comments.</step>
+        <step index="2">Use a base token with fewer than 18 decimals (e.g., 6-decimal stablecoin) and hold reserves in both the base token and the 18-decimal fractional token.</step>
+        <step index="3">Call `price()` which computes `(_baseTokenReserves() * 1e18) / fractionalTokenReserves()`; since `fractionalTokenReserves` is 18 decimals, the `1e18` factor cancels, leaving the result scaled to the base token decimals.</step>
+        <step index="4">Consumers interpret the returned value as 18-decimal fixed-point and thus misread the price by 10^(18 - baseDecimals), producing large valuation mismatches.</step>
+      </steps>
+      <code_snippet>return (_baseTokenReserves() * ONE) / fractionalTokenReserves();</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Fractional token reserves are denominated in 18 decimals (fixed) while the base token may use a different decimals count (e.g., 6).</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">At least one downstream component or user relies on the `price()` output being 18-decimal fixed-point as documented (e.g., trading, quoting, accounting, UI, or external integrations).</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The function documentation states the return value is the price with 18 decimals of precision (multiplied by 1e18).</step>
+      <step index="2">The implemented formula multiplies base reserves by 1e18 then divides by 18-decimal fractional reserves, which cancels the 1e18 scaling if the denominator is also 1e18-based.</step>
+      <step index="3">Therefore the output inherits the base token's decimals rather than being normalized to 18 decimals, creating precision loss/mis-scaling whenever baseDecimals != 18.</step>
+      <step index="4">A concrete example with 6-decimal base token shows a 1.0 price being returned as 1e6, which is interpreted as 1e-12 when treated as 1e18 fixed-point, demonstrating an orders-of-magnitude mismatch.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6100</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-12-caviar</source_link>
+      <quality_score>5</quality_score>
+      <tags>Decimals</tags>
+      <ingested_at>2026-02-18T18:05:56.825727+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="precision_loss">
+    <pattern>Decimal normalization mismatch between internal 18-decimal accounting and external token/vault native decimals causing precision loss and incorrect transfer amounts</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Protocol funds can be lost due to over/under-withdrawals or failed operations; may also cause reverts from insufficient allowance/balance when amounts are scaled incorrectly</loss>
+      <date>2023-01</date>
+      <severity>MEDIUM</severity>
+      <entry_function>_rebalanceNegativePnlWithSwap</entry_function>
+      <steps>
+        <step index="1">Protocol computes trade amounts via an internal function that returns values normalized to 18 decimals (e.g., baseAmount and quoteAmount).</step>
+        <step index="2">The contract calls vault.withdraw(assetToken, baseAmount) and/or vault.deposit(quoteToken, quoteAmount) using these 18-decimal amounts without converting to the token's native decimals (e.g., USDC 6 decimals).</step>
+        <step index="3">The vault interprets the provided amount as native token units, leading to withdrawing/depositing an incorrect magnitude (precision loss by decimal scaling).</step>
+        <step index="4">The incorrect magnitude can cause loss of funds (wrong amount moved) or revert due to insufficient allowance/balance, breaking rebalancing flows.</step>
+      </steps>
+      <code_snippet>vault.withdraw(assetToken, baseAmount);
+...
+vault.deposit(quoteToken, quoteAmount);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">At least one involved token uses non-18 decimals (e.g., 6 or 8), while internal calculations/output amounts are 18-decimal normalized</precondition>
+      <precondition type="state" level="REQUIRED">The vault's deposit/withdraw API expects raw token-unit amounts (native decimals) and does not perform normalization internally</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Sufficient balances/allowances exist such that the mis-scaled amount can be executed; otherwise the call reverts and causes denial of service for rebalancing</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Vault deposit/withdraw functions require amounts expressed in the token's native decimals, as shown by the contract's normal deposit path using the token amount directly.</step>
+      <step index="2">The rebalancing path obtains baseAmount/quoteAmount from an internal trade placement function that returns amounts normalized to 18 decimals.</step>
+      <step index="3">Passing 18-decimal amounts into a function expecting native-decimal units creates a scale mismatch (precision loss), making the vault transfer an incorrect magnitude.</step>
+      <step index="4">Incorrect magnitude transfers can directly move too many/few tokens or cause reverts from insufficient allowance/balance, leading to fund loss or broken functionality.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6262</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>Decimals</tags>
+      <ingested_at>2026-02-18T18:06:09.282839+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="precision_loss">
+    <pattern>Precision-loss from mismatched decimal scaling in chained arithmetic: dividing/multiplying by token decimals instead of oracle output decimals causes compounded unit errors and inflated/deflated computed values.</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Incorrect price quoting and valuation; can inflate outputs by orders of magnitude (e.g., 1 USDC valued as ~1e12 USDT) leading to mispricing-dependent loss.</loss>
+      <date>unknown</date>
+      <severity>HIGH</severity>
+      <entry_function>CompositeMultiOracle.peek/get (via internal _peek/_get chaining)</entry_function>
+      <steps>
+        <step index="1">Configure/assume a multi-hop oracle path where intermediate sources have token decimals that differ (e.g., USDC 6, DAI 18) while oracle interfaces return prices with a fixed precision (e.g., 18).</step>
+        <step index="2">Call `peek(base, quote, amount)` which seeds `priceIn` with 1e18 and chains `_peek` across hops using `10 ** source.decimals` as the unit amount and then divides by `10 ** source.decimals` after multiplying.</step>
+        <step index="3">During the first hop (USDC-&gt;DAI), `priceOut` is computed using USDC token decimals (1e6) but treated as if it preserves 18-decimal oracle precision, producing an inflated intermediate (e.g., 1e30).</step>
+        <step index="4">The inflated intermediate propagates unchanged across subsequent hops, and the final consumer logic assumes 18-decimal pricing (`value = price * amount / 1e18`), yielding massively inflated output amounts.</step>
+      </steps>
+      <code_snippet>(priceOut, updateTimeOut) = IOracle(source.source).peek(base, quote, 10 ** source.decimals);
+// wrong scaling basis: uses source token decimals rather than oracle decimals
+priceOut = priceIn * priceOut / (10 ** source.decimals);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">At least one hop uses `source.decimals` that reflects a token's decimals and differs from the oracle's own output decimals/precision, so the scaling factors are inconsistent across hops.</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Downstream system uses the returned price as 18-decimal normalized (e.g., computes `value = price * amount / 1e18`), so any mis-scaling directly impacts transfers, accounting, or risk checks.</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Caller can trigger `peek/get` with a base/quote pair and path that includes mismatched-decimal assets (no special privileges assumed beyond being able to query or use the oracle output).</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The chaining logic mixes two notions of decimals: token unit size (`10 ** source.decimals`) and oracle-reported price precision (`IOracle(...).decimals()`), but only the former is used in the scaling division.</step>
+      <step index="2">When `priceIn` is multiplied by `priceOut` and divided by token decimals, the result no longer represents a consistently normalized price across hops, especially if the oracle output is already scaled to a fixed precision (e.g., 1e18).</step>
+      <step index="3">Because the intermediate `priceIn` is fed into the next hop without normalization, any scaling error compounds, producing inflated magnitudes (e.g., 1e30) rather than a stable 1e18-based quote.</step>
+      <step index="4">The final consumer assumes 18-decimal normalized pricing and divides by 1e18, turning the compounded magnitude error into a concrete over/under-valuation of amounts, enabling incorrect settlements or risk decisions.</step>
+      <step index="5">Correct normalization requires dividing by the oracle precision (`10 ** IOracle(source.source).decimals()`) so that each hop preserves a consistent decimal basis for `priceIn`.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>630</solodit_id>
+      <source_link>https://code4rena.com/reports/2021-08-yield</source_link>
+      <quality_score>5</quality_score>
+      <tags>Decimals</tags>
+      <ingested_at>2026-02-18T18:06:39.496273+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="precision_loss">
+    <pattern>Decimal normalization assumes tokenDecimals &lt;= 18; computing 10**(18 - tokenDecimals) underflows/overflows for tokenDecimals &gt; 18, causing precision conversion to revert instead of handling higher-decimal assets.</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Denial of service for deposits/withdrawals using tokens with decimals greater than 18 (transactions revert; funds/flows blocked for those assets).</loss>
+      <date>unknown</date>
+      <severity>MEDIUM</severity>
+      <entry_function>_handleDeposit / _handleWithdraw</entry_function>
+      <steps>
+        <step index="1">Configure or select an ERC20-like token with decimals set above 18 (e.g., 24).</step>
+        <step index="2">Attempt to deposit via the trading flow that calls _handleDeposit with this token.</step>
+        <step index="3">Observe the transaction reverting due to arithmetic underflow/overflow during decimal scaling (panic 0x11).</step>
+        <step index="4">Attempt to withdraw via the flow that calls _handleWithdraw with the same token and observe the same revert.</step>
+      </steps>
+      <code_snippet>// Pseudocode representative of the bug pattern
+uint8 d = token.decimals();
+uint256 scale = 10 ** (18 - uint256(d)); // reverts if d &gt; 18 (underflow/overflow)
+uint256 normalized = amount * scale;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">The asset used for deposit/withdraw has decimals strictly greater than 18.</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Caller can trigger deposit/withdraw paths that invoke the internal handlers for the chosen token (standard user access; no special privileges needed).</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The handler logic normalizes token amounts to an 18-decimal internal unit using an exponent based on (18 - tokenDecimals).</step>
+      <step index="2">When tokenDecimals &gt; 18, (18 - tokenDecimals) becomes negative; in unsigned arithmetic this underflows, or an invalid exponent causes overflow during 10**x.</step>
+      <step index="3">Solidity 0.8+ checked arithmetic triggers a panic (0x11) on underflow/overflow, reverting the entire transaction.</step>
+      <step index="4">Therefore any deposit or withdrawal involving tokens with decimals greater than 18 consistently reverts, creating a denial-of-service condition for those assets.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6349</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-12-tigris</source_link>
+      <quality_score>4</quality_score>
+      <tags>Decimals</tags>
+      <ingested_at>2026-02-18T18:07:03.009001+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="precision_loss">
+    <pattern>Integer math precision loss from performing division before multiplication in fixed-point arithmetic, causing truncation and systematically undercounted results.</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Precision loss in interest accrual and invariant scaling calculations leading to incorrect accounting (systematically truncated values; may undercharge/overcharge depending on direction of computation).</loss>
+      <date>2023-01</date>
+      <severity>MEDIUM</severity>
+      <entry_function>_accrueInterest()</entry_function>
+      <steps>
+        <step index="1">Call a function path that triggers interest accrual with non-zero totalSupply and totalLiquidityBorrowed.</step>
+        <step index="2">Compute an intermediate term with integer division early (e.g., (borrowRate * totalLiquidityBorrowed) / 1e18), truncating fractional precision.</step>
+        <step index="3">Multiply the truncated intermediate by timeElapsed and divide by 365 days, producing a smaller-than-expected dilution amount compared to doing multiplication before division.</step>
+        <step index="4">Observe downstream state updates (totalLiquidityBorrowed, rewardPerPositionStored) reflecting the truncated dilution/scale values.</step>
+      </steps>
+      <code_snippet>uint256 dilutionLPRequested = (FullMath.mulDiv(borrowRate, _totalLiquidityBorrowed, 1e18) * timeElapsed) / 365 days;
+
+uint256 scale0 = FullMath.mulDiv(amount0, 1e18, liquidity) * token0Scale;
+uint256 scale1 = FullMath.mulDiv(amount1, 1e18, liquidity) * token1Scale;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Interest accrual path requires totalSupply != 0 and totalLiquidityBorrowed != 0 (otherwise it returns early).</precondition>
+      <precondition type="timing" level="REQUIRED">Requires timeElapsed &gt; 0 (block.timestamp &gt; lastUpdate) to apply dilution calculations.</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Truncation impact is material when scaled values are small relative to divisors (e.g., large liquidity or large fixed-point denominator), potentially producing 0 or significantly reduced results.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Fixed-point computations in Solidity use integer division, which truncates toward zero and discards fractional components.</step>
+      <step index="2">When a division is performed before a later multiplication, the truncation happens earlier and the lost precision cannot be recovered by later operations.</step>
+      <step index="3">In the interest accrual formula, dividing by 1e18 inside mulDiv before applying timeElapsed and annualization can undercount the intended dilution amount.</step>
+      <step index="4">In invariant scaling, computing (amount * 1e18 / liquidity) before multiplying by token scale can truncate to 0 when liquidity is large, breaking proportionality; multiplying/normalizing before the final division preserves more precision.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6516</solodit_id>
+      <source_link>https://code4rena.com/reports/2023-01-numoen</source_link>
+      <quality_score>5</quality_score>
+      <tags>Precision Loss</tags>
+      <ingested_at>2026-02-18T18:07:14.800347+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="precision_loss">
+    <pattern>Decimal precision mismatch in reward/share arithmetic causes systematic underpayment due to wrong scaling factor</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Users receive substantially fewer reward tokens than owed (under-distribution of rewards due to 9-decimal accumulator being treated as 18-decimal amount in transfer calculation).</loss>
+      <date>2023-02</date>
+      <severity>HIGH</severity>
+      <entry_function>WIchiFarm.burn(uint256 id, uint256 amount)</entry_function>
+      <steps>
+        <step index="1">User closes a farming position by calling burn(id, amount), which burns the wrapped position tokens and triggers reward harvesting.</step>
+        <step index="2">Contract harvests rewards and converts legacy reward token units into the new reward token, then reads the current reward-per-share accumulator (stored in 9-decimal precision).</step>
+        <step index="3">Contract computes stIchi and enIchi using amount (18-decimal) but divides by 1e18, effectively leaving results in 9-decimal precision.</step>
+        <step index="4">Contract transfers (enIchi - stIchi) as if denominated in the 18-decimal reward token, causing an underpayment by a factor of 1e9.</step>
+      </steps>
+      <code_snippet>uint256 stIchi = (stIchiPerShare * amount).divCeil(1e18);
+uint256 enIchi = (enIchiPerShare * amount) / 1e18;
+if (enIchi &gt; stIchi) {
+    ICHI.safeTransfer(msg.sender, enIchi - stIchi);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Reward-per-share accumulator values are maintained in 9-decimal precision while the reward token uses 18 decimals.</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">The burn path must harvest/settle rewards and attempt to transfer the new reward token to the user based on per-share deltas.</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Caller must hold a positive balance of the wrapped position token id (or pass max to burn full balance) to trigger reward settlement.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The reward-per-share accumulator used for pending reward computation is scaled to 9 decimals (common for MasterChef-style accPerShare values), otherwise pending reward transfers would overflow/overpay.</step>
+      <step index="2">The burn function multiplies these 9-decimal accumulator values by an 18-decimal amount and then divides by 1e18, producing a value that still has 9-decimal precision.</step>
+      <step index="3">The contract then transfers that computed delta as the 18-decimal reward token amount, so the numeric value is 1e9 times smaller than the correct 18-decimal-denominated payout.</step>
+      <step index="4">Because the mismatch is deterministic and on the main settlement path, every user withdrawal underpays rewards proportionally, leading to systematic loss for users.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6638</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Configuration, Decimals, Deposit/Reward tokens</tags>
+      <ingested_at>2026-02-18T18:07:41.938286+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="precision_loss">
+    <pattern>Precision loss and overflow risk from scaled-accumulator arithmetic stored in truncated (e.g., 128-bit) fields, where large per-interval increments and unchecked wraparound can cause multiple overflows between withdrawals and permanently make proceeds unclaimable in imbalanced decimal/price pools.</pattern>
+    <exploit>
+      <protocol>Spearbit</protocol>
+      <loss>Long-term swap proceeds become partially/fully unclaimable and effectively locked in the contract when the packed 128-bit scaled proceeds accumulator overflows multiple times between a user's withdrawals.</loss>
+      <date>unknown</date>
+      <severity>HIGH</severity>
+      <entry_function>VirtualOrders.sol#L166</entry_function>
+      <steps>
+        <step index="1">Create or use a pool whose token decimals and/or relative prices are highly imbalanced, causing the per-OBI purchased-amount magnitude to be very large in raw units.</step>
+        <step index="2">Place a long-term order with a sufficiently high salesRate and allow it to run across multiple order block intervals (OBIs) without withdrawing proceeds.</step>
+        <step index="3">Let the packed 128-bit scaled proceeds accumulator wrap around at least twice before the next withdrawal/claim for that order.</step>
+        <step index="4">Attempt to withdraw proceeds; computation based on (scaledProceeds[last] - scaledProceeds[prev]) now reflects only modulo-2^128 differences across multiple wraps, making some proceeds unrecoverable.</step>
+      </steps>
+      <code_snippet>last := min(currentBlock, orderExpiryBlock)
+prev := block of last proceeds collection, or block order was placed in if this is the first withdrawal
+LT swap proceeds = (scaledProceeds[last] - scaledProceeds[prev]) * (order.salesRate) / 2^64
+
+increment per OBI ~ (quantityPurchasedDuringOBI) * 2^64 = (salesRateDuringOBI)</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Scaled proceeds for each token are stored in a truncated accumulator (e.g., 128 bits via packing), and arithmetic for updating and/or differencing is performed unchecked modulo 2^128.</precondition>
+      <precondition type="economic" level="REQUIRED">Token decimals and/or relative prices are sufficiently imbalanced (and/or salesRate is high enough) such that the per-OBI increment to scaled proceeds is large enough to overflow a 128-bit value quickly.</precondition>
+      <precondition type="timing" level="REQUIRED" inferred="true">The user does not withdraw/claim often enough; at least two accumulator overflows occur between successive proceeds-collection events for the same order.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The design uses a scaled accumulator (scaled proceeds) and later derives per-order proceeds from the difference between two accumulator snapshots, multiplied by salesRate and divided by the scaling factor.</step>
+      <step index="2">Unchecked modular arithmetic is only safe if, between two snapshots for a given order, the accumulator wraps at most once; otherwise the true increase cannot be reconstructed from a single modular difference.</step>
+      <step index="3">Packing scaled proceeds into 128-bit fields materially reduces the overflow threshold, making multiple wraps realistic over long durations.</step>
+      <step index="4">In pools with large decimal/price disparities, the raw-unit purchased quantities per interval become huge, making the per-OBI scaled increment large enough to overflow within hours, so proceeds can be lost unless users withdraw frequently.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7114</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/CronFinance-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Decimals, Overflow/Underflow</tags>
+      <ingested_at>2026-02-18T18:08:15.540605+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="precision_loss">
+    <pattern>Precision loss in minimum-output (slippage) calculation due to missing decimal normalization between input and output token units</pattern>
+    <exploit>
+      <protocol>Spearbit</protocol>
+      <loss>User funds exposed to excessive slippage (sandwich risk) or swaps reverting/stalling when token decimals differ</loss>
+      <date>unknown</date>
+      <severity>MEDIUM</severity>
+      <entry_function>AssetLogic._swapAsset</entry_function>
+      <steps>
+        <step index="1">User submits a swap/transfer specifying `_amount` and a percentage-based `_slippageTol` expecting `minReceived` to reflect the output token units.</step>
+        <step index="2">Contract computes `minReceived = (_amount * _slippageTol) / LIQUIDITY_FEE_DENOMINATOR` using the input token amount without adjusting for `assetIn` vs `assetOut` decimal differences.</step>
+        <step index="3">If `assetOut` has more decimals than `assetIn`, `minReceived` becomes too small, allowing an attacker or adverse routing to deliver far fewer effective output units while still passing the minimum check.</step>
+        <step index="4">If `assetOut` has fewer decimals than `assetIn`, `minReceived` becomes too large, causing the swap to revert or the transfer flow to get stuck due to an unattainable minimum output.</step>
+      </steps>
+      <code_snippet>uint256 minReceived = (_amount * _slippageTol) / s.LIQUIDITY_FEE_DENOMINATOR;
+...
+return (pool.swapExact(_amount, _assetIn, _assetOut, minReceived), _assetOut);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">The swap path involves two assets with differing decimals (e.g., 6 vs 18), and the implementation does not normalize `_amount` into the output token's precision before setting `minReceived`.</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">There is sufficient price impact/MEV opportunity such that receiving an amount far below the user's intended minimum is profitable (when `minReceived` is under-scaled).</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">An adversary can observe the transaction in-flight and manipulate execution conditions (e.g., sandwich) before inclusion when `minReceived` is too low.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The minimum received check is derived directly from `_amount` and a tolerance ratio, which implicitly assumes input and output assets share the same base unit scale.</step>
+      <step index="2">When `assetIn.decimals != assetOut.decimals`, the computed `minReceived` is expressed in the wrong magnitude for `assetOut`, leading to a systematic over- or under-estimate by 10^(decimal difference).</step>
+      <step index="3">Under-estimated `minReceived` weakens slippage protection and can allow materially worse execution to pass, increasing susceptibility to value extraction (e.g., sandwiching).</step>
+      <step index="4">Over-estimated `minReceived` makes the minimum unattainable, causing swap failure and potentially stalling downstream flows that depend on successful execution.</step>
+      <step index="5">Normalizing by token precision multipliers or `decimals()` aligns the minimum-output computation with the output asset's units and restores intended slippage guarantees.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7237</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Connext-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Decimals, Wrong Math</tags>
+      <ingested_at>2026-02-18T18:08:44.995452+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="precision_loss">
+    <pattern>Precision loss and unit mismatch from mixing normalized (18-decimal) amounts with raw token-decimal amounts in arithmetic comparisons/subtractions, causing inflated withdrawals for low-decimal tokens</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Attacker can withdraw an inflated amount of low-decimal output tokens (e.g., USDC/USDT) by exploiting 18-decimal normalized math against raw balances, draining vault funds</loss>
+      <date>unknown</date>
+      <severity>HIGH</severity>
+      <entry_function>Vault.withdraw</entry_function>
+      <steps>
+        <step index="1">Choose an output token with fewer than 18 decimals (e.g., 6-decimal stablecoin) and ensure the vault supports withdrawing it.</step>
+        <step index="2">Call withdraw for a small share amount such that the computed internal `_amount` is in 18-decimal normalized units.</step>
+        <step index="3">Trigger the branch where the raw on-chain token balance `_balance = balanceOf(vault)` (token decimals) is compared against normalized `_amount`, making `_balance &lt; _amount` evaluate true unexpectedly.</step>
+        <step index="4">The contract computes `_toWithdraw = _amount - _balance` using mismatched units, producing an oversized `_toWithdraw` and attempting to pull an inflated amount from strategies/controller.</step>
+        <step index="5">Receive more output tokens than warranted by the burned shares, effectively stealing value from the vault.</step>
+      </steps>
+      <code_snippet>if (_balance &lt; _amount) {
+    IController _controller = IController(manager.controllers(address(this)));
+    uint256 _toWithdraw = _amount.sub(_balance);
+    if (_controller.strategies() &gt; 0) {
+        _controller.withdraw(_output, _toWithdraw);
+    }
+    uint256 _after = IERC20(_output).balanceOf(address(this));
+    uint256 _diff = _after.sub(_balance);
+    if (_diff &lt; _toWithdraw) {
+        _amount = _balance.add(_diff);
+    }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Withdrawal output token has decimals &lt; 18 (or otherwise differs from the normalization base), so normalized `_amount` and raw `balanceOf` are in different units</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Vault/controller/strategies hold sufficient liquidity of the chosen output token so the inflated `_toWithdraw` can be (partially) satisfied</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Attacker can call the withdraw function (i.e., it is publicly accessible to share holders)</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Some internal accounting normalizes token balances to 18 decimals, producing values in a synthetic unit rather than the token's native decimals.</step>
+      <step index="2">Withdraw computes `_amount` using normalized accounting, but later reads `_balance` using `IERC20(_output).balanceOf`, which is in raw token units.</step>
+      <step index="3">The code compares and subtracts these mismatched-unit quantities, so for low-decimal tokens the normalized `_amount` appears much larger than the raw `_balance`.</step>
+      <step index="4">This yields an oversized `_toWithdraw` request to the controller/strategy, allowing a user to redeem a small share amount for an inflated amount of output tokens if liquidity exists.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>769</solodit_id>
+      <source_link>https://code4rena.com/reports/2021-09-yaxis</source_link>
+      <quality_score>5</quality_score>
+      <tags>Decimals, Wrong Math</tags>
+      <ingested_at>2026-02-18T18:09:14.121620+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

@@ -1,0 +1,59 @@
+{
+  "entry_id": "reentrancy/cross_function_reentrancy#3759",
+  "category": "reentrancy",
+  "subcategory": "cross_function_reentrancy",
+  "vulnerability_pattern": "State inconsistency via ERC1155 receiver callback before supply update (read-only reentrancy)",
+  "exploit_instance": {
+    "protocol": "Bond Protocol",
+    "loss": "None direct; potential price manipulation in integrating protocols",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "_handlePayout or create",
+    "steps": [
+      "User initiates bond creation or payout receiving ERC1155 tokens",
+      "Contract executes _mint triggering onERC1155Received callback to recipient",
+      "Recipient contract calls external integrating protocol during callback",
+      "Integrating protocol queries tokenMetadata supply and reads stale unupdated value",
+      "Callback returns and contract finally increments total supply"
+    ],
+    "code_snippet": "_mint(to_, tokenId_, amount_, bytes(''));\ntokenMetadata[tokenId_].supply += amount_;"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Total supply is updated after the external mint callback completes",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Recipient implements ERC1155TokenReceiver interface to receive callback",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Integrating protocols use total supply for price calculations",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "ERC1155 standard mandates callbacks to receiver contracts upon minting",
+    "The vulnerable contract updates storage state after the mint operation completes",
+    "During the callback execution window, token balance exists but supply counter remains stale",
+    "External observers querying supply during this transient state receive incorrect values",
+    "Dependent protocols relying on supply for pricing formulas calculate manipulated rates"
+  ],
+  "metadata": {
+    "solodit_id": "3759",
+    "source_link": "https://github.com/sherlock-audit/2022-11-bond-judging/issues/23",
+    "quality_score": 5,
+    "tags": [
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:52:21.424077+00:00",
+    "title": "M-3: Read-only reentrancy in BondFixedTermTeller",
+    "impact": "MEDIUM"
+  }
+}

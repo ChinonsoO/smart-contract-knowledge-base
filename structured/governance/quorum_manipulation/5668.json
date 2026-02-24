@@ -1,0 +1,58 @@
+{
+  "entry_id": "governance/quorum_manipulation#5668",
+  "category": "governance",
+  "subcategory": "quorum_manipulation",
+  "vulnerability_pattern": "Missing validation of voter eligibility in governance voting allowing zero-weight vote casting",
+  "exploit_instance": {
+    "protocol": "FrankenDAO",
+    "loss": "Economic drain of voting refund vault via gas refund exhaustion",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "castVote",
+    "steps": [
+      "Attacker identifies that castVote accepts calls from addresses with zero voting power",
+      "Attacker calls castVote from multiple addresses that have no staked tokens or delegated votes",
+      "Each call succeeds and records a vote with zero weight, incrementing vote counters and user statistics",
+      "Attacker claims voting refund for each address, draining the refund vault through sybil attack"
+    ],
+    "code_snippet": "function _castVote(address _voter, uint256 _proposalId, uint8 _support) internal returns (uint) {\n    if (state(_proposalId) != ProposalState.Active) revert InvalidStatus();\n    if (_support > 2) revert InvalidInput();\n    Proposal storage proposal = proposals[_proposalId];\n    Receipt storage receipt = proposal.receipts[_voter];\n    if (receipt.hasVoted) revert AlreadyVoted();\n    uint24 votes = (staking.getVotes(_voter)).toUint24();\n    // Missing check: if (votes == 0) revert NoVotes();\n    if (_support == 0) {\n        proposal.againstVotes = proposal.againstVotes + votes;\n    } else if (_support == 1) {\n        proposal.forVotes = proposal.forVotes + votes;\n    } else if (_support == 2) {\n        proposal.abstainVotes = proposal.abstainVotes + votes;\n    }\n    receipt.hasVoted = true;\n    receipt.support = _support;\n    receipt.votes = votes;\n    ++totalCommunityScoreData.votes;\n    ++userCommunityScoreData[_voter].votes;\n    return votes;\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Proposal state must be Active",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Voter has not already voted on this proposal",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Protocol implements per-address voting refunds or gas subsidies",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The governance voting function fails to validate that the voter possesses non-zero voting power before processing the vote",
+    "When votes are calculated as zero, the function continues execution without reverting, recording the zero-weight vote and updating state variables",
+    "Per-address economic incentives (gas refunds) are triggered regardless of vote weight, creating a positive payoff for zero-vote transactions",
+    "An adversary can exploit this by distributing the attack across numerous addresses to drain the refund mechanism while possessing no governance stake"
+  ],
+  "metadata": {
+    "solodit_id": "5668",
+    "source_link": "https://github.com/sherlock-audit/2022-11-frankendao-judging/issues/25",
+    "quality_score": 4,
+    "tags": [
+      "Business Logic",
+      "Vote"
+    ],
+    "ingested_at": "2026-02-19T00:52:25.392461+00:00",
+    "title": "M-7: castVote can be called by anyone even those without votes",
+    "impact": "MEDIUM"
+  }
+}

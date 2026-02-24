@@ -1,0 +1,63 @@
+{
+  "entry_id": "access_control/admin_privilege_abuse#5748",
+  "category": "access_control",
+  "subcategory": "admin_privilege_abuse",
+  "vulnerability_pattern": "Timelock-bypassable admin upgrade due to mutable execution parameters and missing binding between proposal and execution",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Unauthorized/malicious contract upgrade execution by abusing a pre-committed upgrade and swapping init calldata at execution, potentially leading to full system compromise (logic replacement, fund loss, or permanent control takeover).",
+    "date": "2022-10",
+    "severity": "MEDIUM",
+    "entry_function": "diamondCut",
+    "steps": [
+      "An authorized upgrade is proposed/committed without binding the init calldata to the proposal, leaving execution-time freedom to change `_calldata`.",
+      "The required notice period elapses (or an equivalent gate condition becomes satisfied), making the committed upgrade executable by anyone who can call the execution path.",
+      "An attacker who has obtained the admin key monitors for the governor's execution transaction and front-runs it, executing the upgrade first while supplying malicious `_calldata`.",
+      "The system is upgraded with attacker-controlled initialization logic, enabling arbitrary state changes or control transfer during the upgrade initialization."
+    ],
+    "code_snippet": "require(approvedBySecurityCouncil || upgradeNoticePeriodPassed, \"a6\"); // notice period should expire\nrequire(approvedBySecurityCouncil || !diamondStorage.isFrozen, \"f3\");"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must obtain/use the administrative (governor) authority required to execute the upgrade path.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "The committed upgrade must be executable (e.g., the notice period has passed or an approval-based bypass condition is satisfied).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The system must not be frozen (unless the bypass approval is present), otherwise execution is blocked.",
+      "required": false,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attacker must be able to front-run the legitimate execution transaction to ensure their malicious calldata is applied first.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The upgrade process separates proposing/committing an upgrade from executing it, and execution-time parameters (init calldata) are not bound to what was proposed.",
+    "A timelock/notice period reduces risk only if the executed payload is fixed; mutable calldata allows a last-moment payload swap after the delay.",
+    "With compromised admin credentials, an attacker can wait until the upgrade becomes executable and then submit an execution transaction with malicious calldata.",
+    "By front-running the legitimate admin execution, the attacker ensures the malicious calldata is used, effectively bypassing the intended protection of the notice period."
+  ],
+  "metadata": {
+    "solodit_id": "5748",
+    "source_link": "https://code4rena.com/reports/2022-10-zksync",
+    "quality_score": 4,
+    "tags": [
+      "Admin"
+    ],
+    "ingested_at": "2026-02-18T17:41:49.983445+00:00",
+    "title": "[M-01] `diamondCut` is not protected in case of governor's key leakage",
+    "impact": "MEDIUM"
+  }
+}

@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="randomness" subcategory="weak_randomness">
+  <vulnerability category="randomness" subcategory="weak_randomness">
+    <pattern>cross_chain_timestamp_comparison_failure</pattern>
+    <exploit>
+      <protocol>Renzo</protocol>
+      <loss>Denial of service on price feed updates preventing legitimate price propagation from L1 to L2</loss>
+      <date>2024-04</date>
+      <severity>MEDIUM</severity>
+      <entry_function>_updatePrice</entry_function>
+      <steps>
+        <step index="1">Price sender invokes sendPrice on L1 bridge which encodes the current L1 block.timestamp with the exchange rate data</step>
+        <step index="2">Cross-chain messaging protocol relays the encoded data from L1 to L2 bridge contract</step>
+        <step index="3">L2 bridge receives message and calls _updatePrice to validate the encoded timestamp against local L2 block.timestamp</step>
+        <step index="4">If L2 sequencer clock lags behind L1 (due to downtime or batch posting delays), the L1 timestamp exceeds L2 block.timestamp causing transaction revert</step>
+      </steps>
+      <code_snippet>if (_timestamp &gt; block.timestamp) {
+    revert InvalidTimestamp(_timestamp);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">L2 block.timestamp is less than the L1 block.timestamp encoded in the cross-chain message</precondition>
+      <precondition type="state" level="REQUIRED">Cross-chain message successfully delivered to L2 but pending execution</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">L2 sequencer experiences downtime or delayed batch posting to parent chain creating clock skew</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The protocol encodes L1 block.timestamp to prevent acceptance of future-dated price updates on L2</step>
+      <step index="2">L2 block timestamps are maintained independently by the sequencer and not synchronized with L1 timestamps</step>
+      <step index="3">Sequencer downtime or delayed batch posting can cause L2 timestamps to lag behind L1 by hours (up to 24 hours on certain L2s)</step>
+      <step index="4">When L2 timestamp lags behind the encoded L1 timestamp, the validation check incorrectly treats legitimate current prices as future-dated</step>
+      <step index="5">This results in systematic rejection of valid price updates during periods of L2 sequencer delays, breaking oracle functionality</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>33501</solodit_id>
+      <source_link>https://code4rena.com/reports/2024-04-renzo</source_link>
+      <quality_score>5</quality_score>
+      <tags>Timing, block.number vs block.timestamp</tags>
+      <ingested_at>2026-02-19T02:13:51.934699+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="randomness" subcategory="weak_randomness">
+    <pattern>WeakRandomnessViaBlockAttributes</pattern>
+    <exploit>
+      <protocol>Holograph</protocol>
+      <loss>Manipulation of operator selection and potential unfair profit extraction via biased randomness</loss>
+      <date>2022-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>crossChainMessage</entry_function>
+      <steps>
+        <step index="1">Attacker observes pending bridge request payload and determines target operator/pod indices for favorable outcome</step>
+        <step index="2">Attacker repeatedly simulates the randomness calculation using current block.number and block.timestamp until desired indices match</step>
+        <step index="3">Attacker submits crossChainMessage transaction only when block conditions produce the favorable random output</step>
+        <step index="4">Compromised or malicious operator gains selection priority for executing the cross-chain message</step>
+      </steps>
+      <code_snippet>uint256 random = uint256(keccak256(abi.encodePacked(jobHash, currentNonce, block.number, block.timestamp)));</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Compromised LayerZero endpoint or ability to revert and retry transaction submission until favorable outcome</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">Miner or validator capability to manipulate block.timestamp or block.number within protocol-defined bounds</precondition>
+      <precondition type="timing" level="REQUIRED">Ability to atomically check randomness output against desired values before finalizing transaction</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Block attributes (block.number, block.timestamp) are deterministic and publicly visible before transaction confirmation</step>
+      <step index="2">Randomness derived solely from predictable on-chain sources lacks cryptographic entropy and can be pre-calculated</step>
+      <step index="3">An attacker with retry capabilities can grind the randomness by reverting transactions until block conditions yield a favorable result</step>
+      <step index="4">Successful bias of the randomness allows an attacker to control operator selection, compromising fair distribution of bridge operations</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5599</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-10-holograph</source_link>
+      <quality_score>4</quality_score>
+      <tags>VRF</tags>
+      <ingested_at>2026-02-19T02:14:40.031593+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

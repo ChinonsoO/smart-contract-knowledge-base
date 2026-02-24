@@ -1,0 +1,67 @@
+{
+  "entry_id": "price_manipulation/donation_attack#6639",
+  "category": "price_manipulation",
+  "subcategory": "donation_attack",
+  "vulnerability_pattern": "unclaimed_reward_donation_attack",
+  "exploit_instance": {
+    "protocol": "Blueberry",
+    "loss": "Accrued ICHI farming rewards",
+    "date": "2023-02",
+    "severity": "HIGH",
+    "entry_function": "openPositionFarm",
+    "steps": [
+      "User with existing farming position accrues ICHI rewards over time in the ICHI farm",
+      "User deposits additional funds via openPositionFarm which triggers wIchiFarm.burn() to harvest pending rewards to the Spell contract",
+      "Contract fails to distribute harvested rewards to the depositor via doRefund(ICHI), leaving them as unowned balance",
+      "Subsequent user or MEV bot invokes closePositionFarm which executes doRefund(ICHI) sweeping all contract balance including the orphaned rewards",
+      "Original user permanently loses their accrued rewards to the unintended recipient who called closePositionFarm"
+    ],
+    "code_snippet": "// In openPositionFarm() - missing reward distribution\nif (collSize > 0) {\n    bank.takeCollateral(collSize);\n    wIchiFarm.burn(collId, collSize);\n    // Missing: doRefund(ICHI); - rewards sit in contract\n}\n\n// vs closePositionFarm() - correct handling\nwIchiFarm.burn(collId, amount);\ndoRefund(ICHI); // Rewards sent to user"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Target position must have existing collateral to trigger the burn-and-remint flow",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Accrued ICHI rewards must be greater than zero at time of additional deposit",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must invoke closePositionFarm before original user claims rewards through other means",
+      "required": false,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Value of stolen rewards must exceed gas costs for the attack transaction",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Analyze the openPositionFarm flow for existing positions: it detects existing collateral and calls wIchiFarm.burn() to close the old position before opening a new one",
+    "Examine wIchiFarm.burn() implementation: it calls ichiFarm.harvest() which transfers pending ICHI rewards to the contract address, then converts to ICHI v2",
+    "Compare with closePositionFarm implementation: the latter explicitly calls doRefund(ICHI) to forward all ICHI balance to the user, but openPositionFarm lacks this step",
+    "Identify that harvested rewards accumulate in the Spell contract as unclaimed donations and are subsequently swept by any caller of closePositionFarm",
+    "Conclude this creates a donation attack vector where rewards are orphaned in the contract and stolen by subsequent users exercising the legitimate withdrawal function"
+  ],
+  "metadata": {
+    "solodit_id": "6639",
+    "source_link": "https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/158",
+    "quality_score": 5,
+    "tags": [
+      "Configuration",
+      "Deposit/Reward tokens",
+      "Missing-Logic"
+    ],
+    "ingested_at": "2026-02-19T01:34:14.926240+00:00",
+    "title": "H-2: Users who deposit extra funds into their Ichi farming positions will lose all their ICHI rewards",
+    "impact": "HIGH"
+  }
+}

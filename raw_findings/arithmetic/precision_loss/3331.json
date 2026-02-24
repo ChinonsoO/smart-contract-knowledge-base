@@ -1,0 +1,109 @@
+{
+  "assignment": {
+    "category": "arithmetic",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "arithmetic.precision_loss"
+    ],
+    "subcategory": "precision_loss"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2022-09-notional-judging/issues/88 \n\n## Found by \nak1, xiaoming90, 0x52, Jeiwan\n\n## Summary\n\nThere is no validation check against the decimal of the secondary token due to a typo. Thus, this will cause the vault to be broken entirely or the value of the shares to be stuck if a secondary token with more than 18 decimals is added.\n\n## Vulnerability Detail\n\nThere is a typo in Line 65 within the `TwoTokenPoolMixin` contract. The validation at Line 65 should perform a check against the `secondaryDecimals` instead of the `primaryDecimals`. As such, no validation was performed against the secondary token.\n\nhttps://github.com/sherlock-audit/2022-09-notional/blob/main/leveraged-vaults/contracts/vaults/balancer/mixins/TwoTokenPoolMixin.sol#L65\n\n```solidity\nFile: TwoTokenPoolMixin.sol\n23:     constructor(\n24:         NotionalProxy notional_, \n25:         AuraVaultDeploymentParams memory params\n26:     ) PoolMixin(notional_, params) {\n..SNIP..\n55:         // If the underlying is ETH, primaryBorrowToken will be rewritten as WETH\n56:         uint256 primaryDecimals = IERC20(primaryAddress).decimals();\n57:         // Do not allow decimal places greater than 18\n58:         require(primaryDecimals <= 18);\n59:         PRIMARY_DECIMALS = uint8(primaryDecimals);\n60: \n61:         uint256 secondaryDecimals = address(SECONDARY_TOKEN) ==\n62:             Deployments.ETH_ADDRESS\n63:             ? 18\n64:             : SECONDARY_TOKEN.decimals();\n65:         require(primaryDecimals <= 18);\n66:         SECONDARY_DECIMALS = uint8(secondaryDecimals);\n67:     }\n```\n\nIf the decimal of the secondary tokens is more than 18, the `Stable2TokenOracleMath._getSpotPrice` will stop working as the code will revert in Line 24 below because the decimal of secondary tokens is more than 18.\n\nWhen the `Stable2TokenOracleMath._getSpotPrice` function stop working, the vaults will be broken entirely because the settle vault and reinvest rewards functions will stop working too. This is because the settle vault and reinvest rewards functions will call the `Stable2TokenOracleMath._getSpotPrice` function internally, resulting in a revert.\n\nhttps://github.com/sherlock-audit/2022-09-notional/blob/main/leveraged-vaults/contracts/vaults/balancer/internal/math/Stable2TokenOracleMath.sol#L16\n\n```solidity\nFile: Stable2TokenOracleMath.sol\n16:     function _getSpotPrice(\n17:         StableOracleContext memory oracleContext, \n18:         TwoTokenPoolContext memory poolContext, \n19:         uint256 tokenIndex\n20:     ) internal view returns (uint256 spotPrice) {\n21:         // Prevents overflows, we don't expect tokens to be greater than 18 decimals, don't use\n22:         // equal sign for minor gas optimization\n23:         require(poolContext.primaryDecimals < 19); /// @dev primaryDecimals overflow\n24:         require(poolContext.secondaryDecimals < 19); /// @dev secondaryDecimals overflow\n25:         require(tokenIndex < 2); /// @dev invalid token index\n```\n\n## Impact\n\nThe `Stable2TokenOracleMath._getSpotPrice` will stop working, which will in turn cause the settle vault and reinvest rewards functions to stop working too. Since a vault cannot be settled, the vault is considered broken. If the reinvest rewards function cannot work, the value of users' shares will be stuck as the vault relies on reinvesting rewards to buy more BPT tokens from the market.\n\nIn addition, there might be some issues when calculating the price of the tokens since the vault assumes that both primary and secondary tokens have a decimal equal to or less than 18 OR some overflow might occur when processing the token value.\n\n## Code Snippet\n\nhttps://github.com/sherlock-audit/2022-09-notional/blob/main/leveraged-vaults/contracts/vaults/balancer/mixins/TwoTokenPoolMixin.sol#L65\nhttps://github.com/sherlock-audit/2022-09-notional/blob/main/leveraged-vaults/contracts/vaults/balancer/internal/math/Stable2TokenOracleMath.sol#L16\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nUpdate the code to perform the validation against the `secondaryDecimals` state variable.\n\n```diff\nconstructor(\n    NotionalProxy notional_, \n    AuraVaultDeploymentParams memory params\n) PoolMixin(notional_, params) {\n    ..SNIP..\n    // If the underlying is ETH, primaryBorrowToken will be rewritten as WETH\n    uint256 primaryDecimals = IERC20(primaryAddress).decimals();\n    // Do not allow decimal places greater than 18\n    require(primaryDecimals <= 18);\n    PRIMARY_DECIMALS = uint8(primaryDecimals);\n\n    uint256 secondaryDecimals = address(SECONDARY_TOKEN) ==\n        Deployments.ETH_ADDRESS\n        ? 18\n        : SECONDARY_TOKEN.decimals();\n-   require(primaryDecimals <= 18);\n+   require(secondaryDecimals <= 18);\n    SECONDARY_DECIMALS = uint8(secondaryDecimals);\n}\n```\n\n## Discussion\n\n**jeffywu**\n\n@weitianjie2000\n\nValid issue, although I'm struggling to think of a token with more than 18 decimals.\n\n**jeffywu**\n\nConfirmed, although I would disagree with the severity here to Low. While in theory this would be an issue there are no TwoTokenPools we would really consider with 18+ decimals and these vaults get white listed on a case by case basis.",
+    "contest_id": "2",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/2",
+    "contest_prize_txt": "100000 USDC",
+    "finders_count": 4,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 4,
+    "github_link": "https://github.com/sherlock-audit/2022-09-notional-judging/issues/88",
+    "id": "3331",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Jeiwan"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0x52"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "xiaoming90"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ak1"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Decimals"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "137",
+    "protocol_name": "Notional",
+    "protocols_protocol": {
+      "name": "Notional",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Bridge"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield Aggregator"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "m-6-no-validation-check-against-decimal-of-secondary-token-sherlock-notional-notional-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Notional",
+    "summary": "\nA bug was found in the `TwoTokenPoolMixin` contract which causes no validation check against the decimal of the secondary token. This typo in Line 65 within the contract should perform a check against the `secondaryDecimals` instead of the `primaryDecimals`. If the decimal of the secondary token is more than 18, the `Stable2TokenOracleMath._getSpotPrice` will stop working, resulting in the vault being broken or the value of users' shares being stuck. This is because the settle vault and reinvest rewards functions will call the `Stable2TokenOracleMath._getSpotPrice` function internally, resulting in a revert. The code should be updated to perform the validation against the `secondaryDecimals` state variable. It was confirmed that while this would be an issue in theory, there are no TwoTokenPools with 18+ decimals and these vaults get white listed on a case by case basis.",
+    "title": "M-6: No Validation Check Against Decimal Of Secondary Token"
+  }
+}

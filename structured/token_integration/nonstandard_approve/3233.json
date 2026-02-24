@@ -1,0 +1,58 @@
+{
+  "entry_id": "token_integration/nonstandard_approve#3233",
+  "category": "token_integration",
+  "subcategory": "nonstandard_approve",
+  "vulnerability_pattern": "Conflated Approval Mapping for Distinct Operations",
+  "exploit_instance": {
+    "protocol": "Olympus DAO",
+    "loss": "Unauthorized withdrawal without loan bookkeeping (accounting discrepancy)",
+    "date": "2022-08",
+    "severity": "MEDIUM",
+    "entry_function": "withdrawReserves()",
+    "steps": [
+      "Policy obtains loan approval via setApprovalFor() which sets withdrawApproval mapping",
+      "Policy invokes withdrawReserves() rather than getLoan() to extract funds",
+      "_checkApproval() validates the withdrawal against the shared approval mapping without operation-type verification",
+      "Funds transfer succeeds without registering the transaction as an outstanding loan in treasury bookkeeping"
+    ],
+    "code_snippet": "withdrawApproval mapping shared between withdrawReserves() and getLoan(); _checkApproval() subtracts amount without distinguishing operation type"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Target policy has active loan approval balance in withdrawApproval mapping",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Caller is a registered policy with treasury access permissions",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Treasury holds sufficient token reserves to fulfill the withdrawal amount",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The treasury contract utilizes a singular withdrawApproval state variable to govern both loan and withdrawal operations",
+    "The internal _checkApproval function validates spending limits and decrements allowance without inspecting the operation context or call path",
+    "Because loan and withdrawal approvals share the same state namespace, a policy authorized for loans can invoke withdrawal functions which bypass loan registration logic",
+    "This architectural conflation allows policies to extract funds while circumventing debt tracking mechanisms, creating accounting inconsistencies"
+  ],
+  "metadata": {
+    "solodit_id": "3233",
+    "source_link": "https://code4rena.com/reports/2022-08-olympus",
+    "quality_score": 4,
+    "tags": [
+      "Approve",
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-19T03:40:01.860353+00:00",
+    "title": "[M-29] TRSRY susceptible to loan / withdraw confusion",
+    "impact": "MEDIUM"
+  }
+}

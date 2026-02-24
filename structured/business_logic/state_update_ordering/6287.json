@@ -1,0 +1,65 @@
+{
+  "entry_id": "business_logic/state_update_ordering#6287",
+  "category": "business_logic",
+  "subcategory": "state_update_ordering",
+  "vulnerability_pattern": "Deleting a parent struct does not clear nested mapping entries, leaving stale per-key snapshots that can be later reused when state-dependent loops read mapping values for keys that reappear, causing incorrect reward/interest accounting due to improper state cleanup and update ordering.",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Excess rewards paid to an informed staker at the expense of other stakers due to inflated interestEarned from stale snapshot values (rateAtStakeTime/lpsAtStakeTime) being reused.",
+    "date": "2023-01",
+    "severity": "HIGH",
+    "entry_function": "unstake(uint256)",
+    "steps": [
+      "Attacker stakes an NFT so snapshot[bucketId] entries are written for the then-current set of bucket indexes.",
+      "Attacker unstakes; contract executes `delete stakes[tokenId_]` but nested `snapshot` mapping entries for previously used bucketIds remain in storage.",
+      "Attacker re-stakes the same tokenId when their current bucket set differs, so only the new current bucketIds are overwritten in snapshot; old bucketIds not currently present keep prior values.",
+      "After re-stake, attacker changes positions (e.g., moves liquidity) such that bucketIds used in the first stake reappear in `getPositionIndexes(tokenId_)` without having been overwritten during the second stake.",
+      "When claiming rewards, reward calculation iterates current positionIndexes and reads stale snapshot values for reappearing bucketIds, treating them as if they were recorded at the earlier stake time and overcounting accrued interest."
+    ],
+    "code_snippet": "function unstake(uint256 tokenId_) external override {\n    if (msg.sender != stakes[tokenId_].owner) revert NotOwnerOfDeposit();\n\n    address ajnaPool = stakes[tokenId_].ajnaPool;\n\n    // claim rewards, if any\n    _claimRewards(tokenId_, IPool(ajnaPool).currentBurnEpoch());\n\n    delete stakes[tokenId_];\n\n    emit Unstake(msg.sender, ajnaPool, tokenId_);\n\n    // transfer LP NFT from contract to sender\n    IERC721(address(positionManager)).safeTransferFrom(address(this), msg.sender, tokenId_);\n}\n\n// StakeInfo contains a nested mapping that is not cleared by deleting the struct:\nstruct StakeInfo {\n    address ajnaPool;\n    uint96  lastInteractionBurnEpoch;\n    address owner;\n    uint96  stakingEpoch;\n    mapping(uint256 => BucketState) snapshot;\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Caller must be the recorded owner of the stake (must pass `msg.sender == stakes[tokenId_].owner`).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The staker must reuse the same tokenId across unstake/re-stake so that stale nested mapping entries can be read again.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "STATE",
+      "condition": "At least one bucketId must be present in the first stake's snapshot, absent during the second stake (so not overwritten), and later reintroduced into `getPositionIndexes(tokenId_)` before claiming.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Rewards/interest computation must use snapshot values keyed by current positionIndexes without independently validating they correspond to the latest stake, enabling over-accrual when stale values persist.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "`unstake()` uses `delete stakes[tokenId_]` to clear stake state, but Solidity delete does not traverse/clear nested mappings inside a struct.",
+    "The nested `snapshot` mapping retains BucketState values for bucketIds written during previous stakes, even after unstake.",
+    "`stake()` only overwrites snapshot entries for the bucketIds returned by `getPositionIndexes(tokenId_)` at staking time, leaving other previously-written keys unchanged.",
+    "Reward calculation later iterates the current `positionIndexes` and reads `stakeInfo.snapshot[bucketId]`; if bucketIds reappear that were not overwritten in the latest stake, stale `lpsAtStakeTime`/`rateAtStakeTime` from an older stake are used.",
+    "Using older snapshot values makes the contract treat some positions as if they were staked earlier (or with different LP/rate), inflating `interestEarned` and resulting in excess rewards."
+  ],
+  "metadata": {
+    "solodit_id": "6287",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 4,
+    "tags": [
+      "Don't update state"
+    ],
+    "ingested_at": "2026-02-18T18:49:40.543537+00:00",
+    "title": "H-1: RewardsManager doesn't delete old bucket snapshot info on unstaking",
+    "impact": "HIGH"
+  }
+}

@@ -1,0 +1,64 @@
+{
+  "entry_id": "business_logic/incorrect_accounting#24316",
+  "category": "business_logic",
+  "subcategory": "incorrect_accounting",
+  "vulnerability_pattern": "Incorrect LP token valuation due to flawed oracle math that derives price from the minimum constituent asset price times a pool rate, leading to systematic overvaluation and excessive borrowing capacity",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Potential protocol insolvency / bad debt from overborrowing against overvalued collateral",
+    "date": "2023-07",
+    "severity": "HIGH",
+    "entry_function": "StableBPTOracle.getPrice (via base.getPrice(...) and pool.getRate())",
+    "steps": [
+      "Identify a stable-style LP/BPT pool where the oracle's min-asset-price * getRate formula overvalues the LP relative to its true redeemable value.",
+      "Deposit the overvalued LP token as collateral in the lending protocol that relies on this oracle for collateral valuation.",
+      "Borrow the maximum allowed amount based on the inflated oracle price, exceeding the real liquidation value of the collateral.",
+      "If the position becomes undercollateralized in real terms, allow liquidation to fail to fully cover debt (or withdraw/bridge borrowed assets), leaving the protocol with bad debt."
+    ],
+    "code_snippet": "uint256 minPrice = base.getPrice(tokens[0]);\nfor(uint256 i = 1; i != length; ++i) {\n    uint256 price = base.getPrice(tokens[i]);\n    minPrice = (price < minPrice) ? price : minPrice;\n}\nreturn minPrice.mulWadDown(pool.getRate());"
+  },
+  "constraints": [
+    {
+      "type": "ECONOMIC",
+      "condition": "The protocol must accept the LP/BPT as collateral and determine borrowing power using the oracle output for this asset.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "There must exist at least one supported pool where the min-constituent-price * poolRate method materially overprices the LP versus its actual fair/redeemable value.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker can acquire the LP/BPT tokens and interact with collateral deposit and borrowing functions (permissionless user actions).",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "STATE",
+      "condition": "Underlying token spot prices returned by base.getPrice are not themselves manipulated; the exploit relies on deterministic mispricing from the valuation formula.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The oracle computes LP price by taking the minimum priced pool token and multiplying by the pool's getRate, which is an approximation that does not hold for this LP design.",
+    "For some pools, this formula produces a significant overvaluation versus the LP's actual value (example cited ~12% overpricing), inflating collateral value.",
+    "Inflated collateral value increases borrow limits, enabling an attacker to borrow more than what the collateral can cover upon liquidation based on real market value.",
+    "When liquidation occurs, collateral proceeds are insufficient to repay the debt, creating residual bad debt and risking protocol insolvency."
+  ],
+  "metadata": {
+    "solodit_id": "24316",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Oracle",
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T18:17:12.321531+00:00",
+    "title": "H-1: Stable BPT valuation is incorrect and can be exploited to cause protocol insolvency",
+    "impact": "HIGH"
+  }
+}

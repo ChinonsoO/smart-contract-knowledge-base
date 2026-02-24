@@ -1,0 +1,63 @@
+{
+  "entry_id": "business_logic/incorrect_accounting#3771",
+  "category": "business_logic",
+  "subcategory": "incorrect_accounting",
+  "vulnerability_pattern": "Revocation logic incorrectly accounts for already-vested but unwithdrawn balances, causing vested entitlements to be forfeited and creating order-dependent outcomes between revoke and withdraw.",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "User loses already vested but not yet withdrawn tokens when an admin revokes the claim before the user withdraws; vesting becomes order-dependent (withdraw-before-revoke succeeds, revoke-before-withdraw blocks withdrawal and effectively confiscates vested value).",
+    "date": "2022-09",
+    "severity": "HIGH",
+    "entry_function": "revokeClaim(address)",
+    "steps": [
+      "Admin creates a vesting claim with a start time, end time, cliff, and release interval for a recipient.",
+      "Time advances so that some portion (cliff and/or linear vest) is already vested but the recipient has not withdrawn yet.",
+      "Admin calls revokeClaim(recipient) before the recipient calls withdraw(), deactivating the claim without preserving the vested-but-unwithdrawn portion.",
+      "Recipient calls withdraw() and the call reverts due to no active claim, preventing recovery of already vested tokens."
+    ],
+    "code_snippet": "function revokeClaim(address _recipient) external onlyAdmin hasActiveClaim(_recipient) {\n    Claim storage _claim = claims[_recipient];\n    uint112 finalVestAmt = finalVestedAmount(_recipient);\n    require(_claim.amountWithdrawn < finalVestAmt, \"NO_UNVESTED_AMOUNT\");\n    _claim.isActive = false;\n    // ... reserves adjusted, claim revoked\n}\n\n// withdraw path rejects inactive claims\nrequire(_claim.isActive == true, \"NO_ACTIVE_CLAIM\");"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "An authorized administrator can call the claim revocation function for a recipient at any time.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Revocation occurs after some vesting has accrued (cliff and/or linear) but before the recipient withdraws those vested tokens.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Withdrawal is disallowed when the claim is inactive (e.g., withdraw reverts with NO_ACTIVE_CLAIM once isActive is set false).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "There exists a positive vested-but-unwithdrawn amount at the moment of revocation, so the recipient has value at risk.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Vesting systems must preserve the recipient's entitlement to amounts already vested, regardless of whether they have been withdrawn yet.",
+    "The revocation function deactivates the claim without recording a vesting cutoff that preserves vested-but-unwithdrawn tokens for later withdrawal.",
+    "The withdrawal function requires an active claim; after revocation it reverts, blocking any recovery of previously vested amounts.",
+    "This creates order-dependent accounting: withdraw-then-revoke pays vested tokens, revoke-then-withdraw confiscates them, enabling loss of vested balances and inconsistent outcomes."
+  ],
+  "metadata": {
+    "solodit_id": "3771",
+    "source_link": "https://code4rena.com/reports/2022-09-vtvl",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T18:19:37.378988+00:00",
+    "title": "[H-01] Loss of vested amounts",
+    "impact": "HIGH"
+  }
+}

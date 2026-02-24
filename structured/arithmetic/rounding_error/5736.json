@@ -1,0 +1,59 @@
+{
+  "entry_id": "arithmetic/rounding_error#5736",
+  "category": "arithmetic",
+  "subcategory": "rounding_error",
+  "vulnerability_pattern": "Timestamp bucketization with integer division causes rounding-based boundary bypass of time-window guards",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Bypass of intended 2-day anti-manipulation window; attacker can satisfy the 'two-day' requirement with ~2 blocks of oracle manipulation instead of sustained manipulation",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "Oracle update/read path that derives `day` from `block.timestamp / 1 days` (e.g., Oracle.sol around L124)",
+    "steps": [
+      "Identify that the oracle's 'two-day feature' relies on `uint day = block.timestamp / 1 days`, which truncates toward zero and bins timestamps into whole-day buckets.",
+      "Manipulate the oracle in the last block of day X (e.g., ~23:59:50) so the oracle records/uses day X while reflecting attacker-controlled pricing.",
+      "Manipulate the oracle again in the first block of day X+1 (e.g., ~00:00:02) so the oracle records/uses day X+1 while still reflecting attacker-controlled pricing.",
+      "Leverage the day-boundary crossing to appear as if the oracle has satisfied a multi-day spacing rule, thereby bypassing the intended two-day protection with only two brief manipulations."
+    ],
+    "code_snippet": "uint day = block.timestamp / 1 days;"
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "Attacker must execute manipulations in blocks that straddle a UTC day boundary (end of day X and start of day X+1) to exploit integer-division truncation.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must have sufficient capability/capital/control to influence the oracle value for at least two blocks (even if only briefly).",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "STATE",
+      "condition": "The protocol's two-day protection must be implemented in terms of the computed `day` bucket (or deltas between such buckets), rather than an exact seconds-based interval.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The oracle converts `block.timestamp` to a day index via integer division by 86400, which truncates and discards intra-day time.",
+    "Truncation creates a discontinuity at the day boundary: timestamps seconds apart can map to different `day` values (X vs X+1).",
+    "If the two-day feature relies on day buckets, an attacker can force state transitions across buckets with minimal real time elapsed by acting in two blocks around midnight.",
+    "Therefore the intended requirement of sustained manipulation over a long interval can be reduced to ~2 blocks, defeating the protection through a rounding/bucket-boundary bypass."
+  ],
+  "metadata": {
+    "solodit_id": "5736",
+    "source_link": "https://code4rena.com/reports/2022-10-inverse",
+    "quality_score": 5,
+    "tags": [
+      "Bypass limit",
+      "Oracle",
+      "Rounding"
+    ],
+    "ingested_at": "2026-02-18T18:12:17.517242+00:00",
+    "title": "[M-07] Oracle\u2019s two-day feature can be gamed",
+    "impact": "MEDIUM"
+  }
+}

@@ -1,0 +1,64 @@
+{
+  "entry_id": "initialization/reinitialization#5808",
+  "category": "initialization",
+  "subcategory": "reinitialization",
+  "vulnerability_pattern": "Missing Zero-Address Validation for Critical Dependencies in Initialization",
+  "exploit_instance": {
+    "protocol": "Juicebox",
+    "loss": "State manipulation (arbitrary creditsOf assignment), potential unauthorized minting privileges",
+    "date": "2022-10",
+    "severity": "MEDIUM",
+    "entry_function": "initialize",
+    "steps": [
+      "Attacker calls initialize with _store=address(0) and empty/default parameters (empty strings, zero address, empty arrays, false flags) to bypass all conditional storage write operations",
+      "Attacker gains contract ownership via _transferOwnership executed at the end of initialization",
+      "Attacker invokes didPay with crafted data to arbitrarily increase creditsOf mapping for target addresses without interacting with the zero-address store",
+      "Attacker re-initializes the contract with a valid non-zero _store address to restore normal functionality and conceal the state manipulation"
+    ],
+    "code_snippet": "function initialize(\n    uint256 _projectId,\n    IJBDirectory _directory,\n    string memory _name,\n    string memory _symbol,\n    IJBFundingCycleStore _fundingCycleStore,\n    string memory _baseUri,\n    IJBTokenUriResolver _tokenUriResolver,\n    string memory _contractUri,\n    JB721PricingParams memory _pricing,\n    IJBTiered721DelegateStore _store,\n    JBTiered721Flags memory _flags\n  ) public override {\n    require(address(this) != codeOrigin);\n    require(address(store) == address(0));\n    JB721Delegate._initialize(_projectId, _directory, _name, _symbol);\n    fundingCycleStore = _fundingCycleStore;\n    store = _store;\n    // ... conditional store calls skipped when _store is zero address\n    _transferOwnership(msg.sender);\n  }"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Contract must be in uninitialized state (existing store address equals zero)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must execute initialize transaction before legitimate deployer/owner",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Initialization function lacks explicit validation that _store parameter is not zero address",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Target state variables (creditsOf) are modifiable through functions that do not depend on the store contract",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The initialization function contains a guard (require(address(store) == address(0))) to prevent re-initialization but fails to validate that the input _store parameter is non-zero",
+    "By passing address(0) as _store alongside empty/default values for other parameters, all conditional store interactions (recordSetBaseUri, recordAddTiers, etc.) are bypassed without reverting",
+    "Ownership transfer executes unconditionally at the end of initialization, granting the attacker administrative privileges over the contract",
+    "The attacker can manipulate isolated storage variables like creditsOf through entry points such as didPay that operate independently of the uninitialized store dependency",
+    "The contract permits subsequent re-initialization with a valid _store address, allowing the attacker to restore normal operation while retaining the manipulated state"
+  ],
+  "metadata": {
+    "solodit_id": "5808",
+    "source_link": "https://code4rena.com/reports/2022-10-juicebox",
+    "quality_score": 4,
+    "tags": [
+      "Initialization"
+    ],
+    "ingested_at": "2026-02-19T01:00:03.922386+00:00",
+    "title": "[M-01] Multiples initializations of `JBTiered721Delegate`",
+    "impact": "MEDIUM"
+  }
+}

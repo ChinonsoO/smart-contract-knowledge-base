@@ -1,0 +1,59 @@
+{
+  "entry_id": "liquidation/bad_debt#6103",
+  "category": "liquidation",
+  "subcategory": "bad_debt",
+  "vulnerability_pattern": "oracle_price_manipulation_via_balance_donation",
+  "exploit_instance": {
+    "protocol": "Caviar",
+    "loss": "Potential bad debt and wrongful liquidations in integrating lending protocols",
+    "date": "2022-12",
+    "severity": "MEDIUM",
+    "entry_function": "price(), baseTokenReserves(), fractionalTokenReserves()",
+    "steps": [
+      "Attacker directly transfers base or fractional tokens to the Pair contract, artificially inflating the reserve balance without executing a swap",
+      "The price function calculates the exchange rate using the manipulated raw token balances, bypassing the K constant invariant check",
+      "An external lending protocol queries the Pair's price function to value collateral or determine liquidation eligibility",
+      "The protocol acts on the skewed oracle price, either initiating wrongful liquidations or allowing over-borrowing against mispriced collateral",
+      "Attacker realizes profit from the resulting price discrepancy or forces the protocol to absorb bad debt"
+    ],
+    "code_snippet": "function _baseTokenReserves() internal view returns (uint256) {\n    return baseToken == address(0)\n        ? address(this).balance - msg.value\n        : ERC20(baseToken).balanceOf(address(this));\n}\n\nfunction fractionalTokenReserves() public view returns (uint256) {\n    return balanceOf[address(this)];\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Contract calculates price using raw token balances (balanceOf/address.balance) rather than internally tracked reserve state variables",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Pair contract serves as a price oracle for external protocols (e.g., lending pools using price() for collateral valuation)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker can acquire sufficient token liquidity to meaningfully shift the price ratio in the target pool",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The Pair contract exposes a price function that derives exchange rates from current token balances rather than cached reserves",
+    "Direct token transfers to the contract alter these balances without triggering the swap logic that enforces the constant product invariant (K)",
+    "External integrations relying on this price function receive oracle data that does not reflect the true market price of the pool",
+    "In lending pool contexts, this price discrepancy can be exploited to trigger unjustified liquidations or inflate collateral values beyond actual worth",
+    "The resulting manipulation creates conditions for bad debt formation as the protocol acts on falsified price signals"
+  ],
+  "metadata": {
+    "solodit_id": "6103",
+    "source_link": "https://code4rena.com/reports/2022-12-caviar",
+    "quality_score": 5,
+    "tags": [
+      "Lending Pool"
+    ],
+    "ingested_at": "2026-02-19T01:11:44.325686+00:00",
+    "title": "[M-05] Pair price may be manipulated by direct transfers",
+    "impact": "MEDIUM"
+  }
+}

@@ -1,0 +1,66 @@
+{
+  "entry_id": "frontrunning_mev/tx_ordering_dependence#7364",
+  "category": "frontrunning_mev",
+  "subcategory": "tx_ordering_dependence",
+  "vulnerability_pattern": "frontrunning_to_invalidate_liquidation_parameters",
+  "exploit_instance": {
+    "protocol": "Taurus",
+    "loss": "Temporary prevention of liquidation, potential accumulation of bad debt",
+    "date": "2023-03",
+    "severity": "MEDIUM",
+    "entry_function": "liquidate",
+    "steps": [
+      "Liquidator identifies an underwater position and calculates the maximum liquidatable debt amount based on current collateralization ratio",
+      "Liquidator submits a liquidation transaction specifying a debt amount parameter intended to maximize liquidation proceeds",
+      "Borrower observes the pending liquidation transaction in the mempool and frontruns it by adding a small amount of collateral or repaying a small amount of debt",
+      "The liquidator's transaction executes, but the _calcLiquidation function reverts because the specified debt amount now exceeds the newly calculated maximum allowed liquidation amount",
+      "Liquidation is temporarily prevented, allowing the borrower to remain in a risky position without being fully liquidated"
+    ],
+    "code_snippet": "function _calcLiquidation(\n    uint256 _accountCollateral,\n    uint256 _accountDebt,\n    uint256 _debtToLiquidate\n) internal view returns (uint256 collateralToLiquidate, uint256 liquidationSurcharge) {\n    // ...\n    if (\n        _debtToLiquidate >\n        _getMaxLiquidation(_accountCollateral, _accountDebt, price, decimals, totalLiquidationDiscount)\n    ) revert wrongLiquidationAmount();\n    // ...\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Target position must be liquidatable (undercollateralized)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Liquidation transaction must be visible in the mempool before execution",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Borrower must retain ability to modify position state (add collateral or repay debt)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Cost of collateral addition or debt repayment must be less than the liquidation penalty avoided",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Liquidation mechanisms often require the caller to specify an exact debt amount to liquidate, which is validated against the maximum allowed based on the current collateralization ratio",
+    "The maximum liquidatable amount is calculated dynamically using state variables (collateral balance and debt) that can be modified by the borrower through standard protocol interactions",
+    "Liquidators typically calculate and submit the maximum possible liquidation amount to maximize profit, creating a precise target value",
+    "By frontrunning the liquidation transaction with a minimal collateral deposit or debt repayment, the borrower slightly improves their collateralization ratio",
+    "This state change reduces the mathematical maximum allowed liquidation amount below the specific value encoded in the liquidator's pending transaction",
+    "When the liquidator's transaction executes, the validation check fails (debt amount > max allowed), causing a revert and temporarily preventing liquidation without requiring the position to return to a healthy state"
+  ],
+  "metadata": {
+    "solodit_id": "7364",
+    "source_link": "https://github.com/sherlock-audit/2023-03-taurus-judging/issues/12",
+    "quality_score": 4,
+    "tags": [
+      "Front-Running"
+    ],
+    "ingested_at": "2026-02-19T00:43:56.938144+00:00",
+    "title": "M-6: User can prevent liquidations by frontrunning the tx and slightly increasing their collateral",
+    "impact": "MEDIUM"
+  }
+}

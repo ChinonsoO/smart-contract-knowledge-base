@@ -1,0 +1,66 @@
+{
+  "entry_id": "dos/unbounded_loop#192",
+  "category": "dos",
+  "subcategory": "unbounded_loop",
+  "vulnerability_pattern": "Unbounded Loop with Permissionless State Growth",
+  "exploit_instance": {
+    "protocol": "Visor",
+    "loss": "Denial of Service via Gas Exhaustion",
+    "date": "2021-05",
+    "severity": "HIGH",
+    "entry_function": "onERC721Received",
+    "steps": [
+      "Attacker deploys malicious NFT contract that reverts on all transfer attempts (safeTransferFrom)",
+      "Attacker mints and sends numerous NFTs to the vault via the permissionless onERC721Received callback, inflating the nfts storage array",
+      "The malicious NFTs cannot be removed via transferERC721 or timeUnlockERC721 because transfer attempts revert, permanently bloating the array",
+      "A legitimate user attempts to unlock or transfer their NFT, triggering _removeNft which performs a linear search through the entire bloated array",
+      "The gas required to iterate through the malicious entries exceeds the block gas limit or becomes economically prohibitive, causing the transaction to revert"
+    ],
+    "code_snippet": "function _removeNft(address nftContract, uint256 tokenId) internal {\n    for (uint256 i; i < nfts.length; i++) {\n        if (nfts[i].nftContract == nftContract && nfts[i].tokenId == tokenId) {\n            nfts[i] = nfts[nfts.length - 1];\n            nfts.pop();\n            break;\n        }\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "onERC721Received function must be callable by any address without authorization or rate limiting",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Storage array must grow unboundedly without maximum size checks or automatic pruning mechanisms",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Malicious NFTs must be non-transferable (revert on transfer) to prevent their removal from the array",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Cost of iterating the entire array must exceed block gas limit or economic viability threshold",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The _removeNft function implements a linear search algorithm with O(n) complexity over the nfts storage array to locate and remove a specific NFT",
+    "The onERC721Received callback allows arbitrary external actors to append unlimited entries to this array without authentication or cost barriers",
+    "Malicious NFT contracts can permanently bloat the array by reverting on transfer attempts, preventing the removal of their entries via normal vault functions",
+    "When legitimate users trigger NFT removal operations, the function must iterate through all preceding malicious entries in the worst-case scenario",
+    "This unbounded iteration causes the transaction to exceed gas limits, resulting in a denial of service for all subsequent vault operations involving NFT removal"
+  ],
+  "metadata": {
+    "solodit_id": "192",
+    "source_link": "https://code4rena.com/reports/2021-05-visorfinance",
+    "quality_score": 5,
+    "tags": [
+      "Broken Loop",
+      "DOS"
+    ],
+    "ingested_at": "2026-02-18T23:53:32.770983+00:00",
+    "title": "[H-04] Unbounded loop in _removeNft could lead to a griefing/DOS attack",
+    "impact": "HIGH"
+  }
+}

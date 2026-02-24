@@ -1,0 +1,64 @@
+{
+  "entry_id": "reentrancy/cross_function_reentrancy#20692",
+  "category": "reentrancy",
+  "subcategory": "cross_function_reentrancy",
+  "vulnerability_pattern": "Cross-Function Reentrancy with Queue State Expansion",
+  "exploit_instance": {
+    "protocol": "Hubble Exchange",
+    "loss": "Denial of Service via gas exhaustion and queue bloating; operational griefing with no direct fund theft",
+    "date": "2023-04",
+    "severity": "Medium",
+    "entry_function": "processWithdrawals",
+    "steps": [
+      "Attacker deploys malicious contract implementing a receive function that reenters the target contract via deposit and withdraw functions",
+      "Attacker initiates a standard withdrawal specifying the malicious contract as the recipient, creating a queue entry",
+      "processWithdrawals iterates the FIFO queue and executes an external call transferring native tokens to the attacker contract",
+      "Attacker's receive function reenters during the external call, invoking unprotected functions to append new withdrawal entries to the queue",
+      "Queue length increases during the ongoing iteration, forcing subsequent legitimate users to process the attacker-generated entries and waste gas"
+    ],
+    "code_snippet": "while (i < withdrawals.length && (i - start) < maxWithdrawalProcesses) {\n    Withdrawal memory withdrawal = withdrawals[i];\n    if (reserve < withdrawal.amount) {\n        break;\n    }\n    (bool success, bytes memory data) = withdrawal.usr.call{value: withdrawal.amount}(\"\");\n    if (success) {\n        reserve -= withdrawal.amount;\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Contract maintains a FIFO queue data structure that is dynamically sized and modifiable during iteration",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "External call transfers native tokens to attacker-controlled contract triggering receive/fallback execution",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Entry functions (deposit/withdraw) lack reentrancy guards while processing function performs external calls",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker possesses sufficient capital to perform minimum deposit/withdraw amounts for queue manipulation",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "External call in withdrawal processing transfers execution control to user contract via low-level call with value transfer",
+    "Absence of reentrancy modifiers on deposit and withdraw functions permits cross-function state mutation during external call execution",
+    "Queue length condition is evaluated dynamically in the while loop (withdrawals.length), allowing the iteration scope to expand with new entries",
+    "Attacker exploits FIFO ordering to force subsequent users to process the inflated queue, achieving griefing via mandatory gas expenditure"
+  ],
+  "metadata": {
+    "solodit_id": "20692",
+    "source_link": "https://github.com/sherlock-audit/2023-04-hubble-exchange-judging/issues/153",
+    "quality_score": 5,
+    "tags": [
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:45:55.801391+00:00",
+    "title": "M-7: Malicious user can grief withdrawing users via VUSD reentrancy",
+    "impact": "MEDIUM"
+  }
+}

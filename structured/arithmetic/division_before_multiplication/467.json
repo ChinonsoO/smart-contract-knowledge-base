@@ -1,0 +1,58 @@
+{
+  "entry_id": "arithmetic/division_before_multiplication#467",
+  "category": "arithmetic",
+  "subcategory": "division_before_multiplication",
+  "vulnerability_pattern": "Reward distribution uses stale account/total indexes due to ordering (distribute-before-accrue), causing incorrect proportional calculations and value leakage over time",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Misallocated reward emissions: some users can receive more than their fair share while others receive less; overall distribution deviates from intended proportions (value leakage via accounting error).",
+    "date": "2021-07",
+    "severity": "HIGH",
+    "entry_function": "LendingPair.accrueAccount(address)",
+    "steps": [
+      "Two users deposit equal amounts in the same block, receiving equal share of supply tokens; total supply reflects both deposits.",
+      "After many blocks, one user calls the account accrual function; rewards are distributed using the pre-accrual total supply and pre-updated user balance/index, so the payout fraction is computed on stale state.",
+      "The function then accrues interest and updates the caller's balance (minting additional supply/debt tokens), increasing total supply after rewards were already computed.",
+      "On a later call, rewards are again distributed before accrual; now the caller's larger balance is used against a total that was updated after prior distributions, leading to a payout fraction that exceeds the original equal-share proportion.",
+      "The other user, who did not trigger the same sequence, receives a correspondingly reduced fraction of rewards despite identical initial deposits and timing."
+    ],
+    "code_snippet": "function accrueAccount(address _account) public {\n  // distributes before updating accrual state\n  _distributeReward(_account);\n  accrue();\n  _accrueAccountInterest(_account);\n\n  if (_account != feeRecipient()) {\n    _accrueAccountInterest(feeRecipient());\n  }\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Reward calculation depends on user balance/index and global totals (e.g., total supply/total debt) that can change when interest is accrued/minted.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "At least one account must call the accrual function in a sequence where reward distribution occurs before global/user index updates, and calls can be separated by enough blocks for rewards/interest to accumulate.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Rewards are emitted proportionally to balance/total (share-of-pool) over time; mis-ordering changes the computed fraction and thus the economic payout.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The entry function distributes rewards before calling global accrual and per-account interest updates, so reward math uses stale indexes and stale balances/totals.",
+    "When interest accrual mints additional supply/debt to the caller after distribution, the caller's share of the pool changes but the earlier reward payout was computed as if it had not.",
+    "Repeating the same ordering over multiple calls lets a caller receive rewards based on a mix of old totals and newly increased personal balances, deviating from the intended proportional distribution.",
+    "A concrete two-user example with equal deposits shows the first caller can receive >50% of rewards over time while the second receives <50%, demonstrating systematic misallocation/value leakage even without deposits/withdrawals."
+  ],
+  "metadata": {
+    "solodit_id": "467",
+    "source_link": "https://code4rena.com/reports/2021-07-wildcredit",
+    "quality_score": 5,
+    "tags": [
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T17:55:34.562663+00:00",
+    "title": "[H-01] Reward computation is wrong",
+    "impact": "HIGH"
+  }
+}

@@ -1,0 +1,481 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="frontrunning_mev" subcategory="slippage_protection_failure">
+  <vulnerability category="frontrunning_mev" subcategory="slippage_protection_failure">
+    <pattern>Price_Boundary_Partial_Execution_without_Output_Validation</pattern>
+    <exploit>
+      <protocol>Blueberry Update</protocol>
+      <loss>Partial swap execution resulting in residual token accumulation and unauthorized extraction</loss>
+      <date>2023-04</date>
+      <severity>HIGH</severity>
+      <entry_function>IchiSpell.closePosition</entry_function>
+      <steps>
+        <step index="1">User initiates position closure triggering token swap with exact input amount</step>
+        <step index="2">Swap executes against DEX using sqrtRatioLimit as price boundary without minimum output check</step>
+        <step index="3">Price limit reached mid-execution causing partial fulfillment with unswapped input remaining in contract</step>
+        <step index="4">Attacker monitors contract balance and extracts residual tokens via available transfer mechanisms</step>
+      </steps>
+      <code_snippet>if (amountToSwap &gt; 0) {
+    SWAP_POOL = IUniswapV3Pool(vault.pool());
+    uint160 deltaSqrt = (param.sqrtRatioLimit *
+        uint160(param.sellSlippage)) / uint160(Constants.DENOMINATOR);
+    SWAP_POOL.swap(
+        address(this),
+        !isTokenA,
+        amountToSwap.toInt256(),
+        isTokenA
+            ? param.sqrtRatioLimit + deltaSqrt
+            : param.sqrtRatioLimit - deltaSqrt,
+        abi.encode(address(this))
+    );
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Swap execution reaches configured price boundary before exhausting input amount</precondition>
+      <precondition type="state" level="REQUIRED">Contract holds residual input tokens in balance after partial swap completion</precondition>
+      <precondition type="access" level="REQUIRED">Residual tokens are retrievable by arbitrary external callers via public functions</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Value of residual tokens exceeds gas costs for extraction transaction</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Price limit parameters in DEX swaps terminate execution when reached rather than reverting the transaction</step>
+      <step index="2">Reliance on price boundaries without output amount validation permits partial swap fulfillment</step>
+      <step index="3">Partial swaps leave unspent input tokens in the contract rather than returning them to the user</step>
+      <step index="4">Accumulated residual tokens lack access controls enabling theft by monitoring third parties</step>
+      <step index="5">Absence of minimum output amount check violates expected slippage protection guarantees</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>18489</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-04-blueberry-judging/issues/132</source_link>
+      <quality_score>5</quality_score>
+      <tags>Configuration, Missing-Logic, Slippage, Swap, Uniswap</tags>
+      <ingested_at>2026-02-19T00:17:24.983146+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="slippage_protection_failure">
+    <pattern>Static slippage limit overriding dynamic tolerance parameter</pattern>
+    <exploit>
+      <protocol>Notional Leveraged Vaults</protocol>
+      <loss>Denial of service, funds temporarily locked due to impossible settlement</loss>
+      <date>2022-09</date>
+      <severity>HIGH</severity>
+      <entry_function>_executeSettlement</entry_function>
+      <steps>
+        <step index="1">User initiates settlement with DynamicTradeParams specifying acceptable oracle slippage tolerance</step>
+        <step index="2">Contract calculates minimum primary tokens using time-weighted oracle balance</step>
+        <step index="3">Contract applies hardcoded balancerPoolSlippageLimitPercent (1%) instead of provided dynamic oracleSlippagePercent</step>
+        <step index="4">If market volatility exceeds the static 1% limit, the slippage check fails causing transaction revert</step>
+        <step index="5">Settlement becomes impossible until governance updates the static parameter or market conditions improve</step>
+      </steps>
+      <code_snippet>params.minPrimary = poolContext._getTimeWeightedPrimaryBalance(oracleContext, strategyContext, bptToSettle);
+params.minPrimary = params.minPrimary * strategyContext.vaultSettings.balancerPoolSlippageLimitPercent / uint256(BalancerConstants.VAULT_PERCENT_BASIS);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">balancerPoolSlippageLimitPercent is configured to a restrictive value (e.g., 1%)</precondition>
+      <precondition type="economic" level="REQUIRED">Market volatility causes actual slippage to exceed the hardcoded static limit but remain within the intended dynamic oracle tolerance</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Settlement function is triggered when vault positions require settling</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The settlement function receives dynamic slippage parameters (oracleSlippagePercent) encoded in secondaryTradeParams</step>
+      <step index="2">The function calculates minPrimary based on time-weighted oracle price but fails to decode or apply the dynamic oracleSlippagePercent</step>
+      <step index="3">Instead, it strictly applies the static balancerPoolSlippageLimitPercent to determine minimum acceptable output</step>
+      <step index="4">This creates an immutable slippage ceiling regardless of transaction context or user-specified tolerances</step>
+      <step index="5">When market volatility exceeds the static limit, all settlement transactions revert causing protocol denial of service</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3325</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-09-notional-judging/issues/42</source_link>
+      <quality_score>5</quality_score>
+      <tags>Slippage</tags>
+      <ingested_at>2026-02-19T00:18:20.515355+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="slippage_protection_failure">
+    <pattern>missing_minimum_amount_out_check</pattern>
+    <exploit>
+      <protocol>Spartan Protocol</protocol>
+      <loss>Potential 100% slippage loss of swap value</loss>
+      <date>2021-07</date>
+      <severity>HIGH</severity>
+      <entry_function>swap</entry_function>
+      <steps>
+        <step index="1">Attacker monitors mempool for pending swap transactions without slippage protection</step>
+        <step index="2">Attacker frontruns victim with large trade to manipulate pool price and worsen exchange rate</step>
+        <step index="3">Victim's swap executes at the manipulated price, receiving significantly fewer tokens than expected due to absence of minimum amount checks</step>
+        <step index="4">Attacker backruns with reverse trade to profit from price restoration, extracting value from the victim</step>
+      </steps>
+      <code_snippet/>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">Attacker must possess sufficient capital to significantly manipulate the AMM pool price</precondition>
+      <precondition type="timing" level="REQUIRED">Victim transaction must be visible in mempool prior to execution to enable frontrunning</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Swap functions execute without validating minimum output amounts against user expectations</step>
+      <step index="2">AMM pool prices are directly manipulatable through large trades that alter reserve ratios</step>
+      <step index="3">Without slippage checks, price manipulation immediately before victim transaction results in significant value loss for the victim</step>
+      <step index="4">This enables profitable sandwich attacks where attackers extract value through frontrunning and backrunning price movements</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>492</solodit_id>
+      <source_link>https://code4rena.com/reports/2021-07-spartan</source_link>
+      <quality_score>5</quality_score>
+      <tags>Slippage, Swap</tags>
+      <ingested_at>2026-02-19T00:18:57.770950+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="slippage_protection_failure">
+    <pattern>unprotected_slippage_parameters_in_public_compound_function</pattern>
+    <exploit>
+      <protocol>Redacted Cartel</protocol>
+      <loss>Compounded assets extracted via MEV sandwich attacks due to ineffective slippage protection</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>compound</entry_function>
+      <steps>
+        <step index="1">Attacker monitors mempool for compound transactions with caller-specified minimum amounts set to near-zero values</step>
+        <step index="2">Attacker front-runs to manipulate GMX price oracle or pool liquidity, inflating USDG/GLP price unfavorably</step>
+        <step index="3">Compound transaction executes minting GLP at the manipulated rate, receiving far fewer tokens than market value</step>
+        <step index="4">Attacker back-runs to restore oracle price and captures the value difference as profit</step>
+      </steps>
+      <code_snippet>function compound(uint256 minUsdg, uint256 minGlp, bool optOutIncentive) external {
+    // minUsdg and minGlp are caller-controlled with only non-zero check
+    depositGlp(..., minUsdg, minGlp);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">compound function must be publicly callable without authorization checks</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">Price oracle or liquidity pool must be manipulable to affect GLP minting exchange rate</precondition>
+      <precondition type="economic" level="REQUIRED">Value of assets being compounded must exceed attacker's gas costs and manipulation overhead</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The compound function is publicly accessible, allowing any caller to trigger reward compounding with arbitrary slippage parameters</step>
+      <step index="2">Minimum output amounts (minUsdg, minGlp) are specified by the caller and only validated to be non-zero, allowing effectively zero slippage protection (e.g., 1 wei for 18-decimal tokens)</step>
+      <step index="3">GLP minting relies on GMX price feeds and liquidity pools that can be manipulated or experience volatility during market turbulence</step>
+      <step index="4">Without enforced minimum output amounts derived from reliable price oracles, MEV bots can sandwich the transaction to extract value, resulting in direct loss of compounded assets for the vault depositors</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6043</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-11-redactedcartel</source_link>
+      <quality_score>5</quality_score>
+      <tags>Slippage</tags>
+      <ingested_at>2026-02-19T00:19:29.753442+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="slippage_protection_failure">
+    <pattern>missing_minimum_output_protection_with_partial_fill_exposure</pattern>
+    <exploit>
+      <protocol>UXD Protocol</protocol>
+      <loss>User funds locked in external vault due to partial order execution without refund mechanism</loss>
+      <date>2023-01</date>
+      <severity>MEDIUM</severity>
+      <entry_function>rebalanceLite</entry_function>
+      <steps>
+        <step index="1">User calls rebalanceLite with input amount and sqrtPriceLimitX96 but no minimum output parameter</step>
+        <step index="2">Contract transfers full input token amount from user to external vault before order execution</step>
+        <step index="3">External protocol partially fills the order due to price limit constraints</step>
+        <step index="4">Unfilled input token portion remains locked in external vault instead of being returned to user</step>
+      </steps>
+      <code_snippet>function _rebalanceNegativePnlLite(uint256 amount, uint160 sqrtPriceLimitX96, address account) private returns (uint256, uint256) { IERC20(quoteToken).transferFrom(account, address(this), amount); IERC20(quoteToken).approve(address(vault), amount); vault.deposit(quoteToken, amount); (uint256 baseAmount, uint256 quoteAmount) = _placePerpOrder(normalizedAmount, isShort, amountIsInput, sqrtPriceLimitX96); vault.withdraw(assetToken, baseAmount); IERC20(assetToken).transfer(account, baseAmount); }</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">External protocol must support partial order fulfillment when price limits are specified</precondition>
+      <precondition type="timing" level="REQUIRED">User funds must be transferred to external vault prior to order execution</precondition>
+      <precondition type="state" level="REQUIRED">Function lacks minimum output amount parameter validation</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The rebalanceLite function accepts an input amount but does not include a minimum output amount parameter for slippage protection</step>
+      <step index="2">When a price limit is specified via sqrtPriceLimitX96, the external protocol may execute a partial fill rather than reverting the transaction</step>
+      <step index="3">The contract transfers the full input amount from the user to the external vault before placing the order, establishing the user's exposure</step>
+      <step index="4">If partial execution occurs, the contract only withdraws and returns the output tokens, leaving the unused input portion trapped in the external vault</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6259</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-01-uxd-judging/issues/429</source_link>
+      <quality_score>4</quality_score>
+      <tags>Slippage</tags>
+      <ingested_at>2026-02-19T00:20:14.775394+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="slippage_protection_failure">
+    <pattern>absence_of_slippage_protection_and_transaction_deadline</pattern>
+    <exploit>
+      <protocol>Ajna</protocol>
+      <loss>Potential economic loss from execution at sub-optimal prices and temporary fund lockup due to state changes</loss>
+      <date>2023</date>
+      <severity>HIGH</severity>
+      <entry_function>removeQuoteToken</entry_function>
+      <steps>
+        <step index="1">User submits transaction to remove liquidity or deposit tokens without specifying deadline or minimum output amount</step>
+        <step index="2">Transaction remains pending in mempool due to gas price volatility or network congestion</step>
+        <step index="3">Pool state changes significantly (utilization shifts, price movements) while transaction is pending</step>
+        <step index="4">Transaction executes after delay at degraded state, returning fewer tokens than expected or depositing into unfavorable position</step>
+      </steps>
+      <code_snippet>function removeQuoteToken(
+    uint256 maxAmount_,
+    uint256 index_
+) external override nonReentrant returns (uint256 removedAmount_, uint256 redeemedLPs_) {
+    // No deadline check
+    // No minimum output/slippage protection
+    (removedAmount_, redeemedLPs_, newLup) = LenderActions.removeQuoteToken(...);
+    _transferQuoteToken(msg.sender, removedAmount_);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">Transaction remains pending in mempool for extended period allowing block timestamp to exceed reasonable execution window</precondition>
+      <precondition type="state" level="REQUIRED">Pool liquidity utilization or price state changes between transaction submission and execution</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Price volatility affects exchange rate of assets being deposited or withdrawn</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Deadline parameters ensure transactions revert if not included within a user-specified timeframe, preventing execution during stale market conditions</step>
+      <step index="2">Slippage protection via minimum output parameters ensures users receive at least expected amounts despite price movements during pending state</step>
+      <step index="3">Without these protections, validators can delay transaction inclusion until conditions favor MEV extraction or market movements harm the user</step>
+      <step index="4">In automated market maker and lending contexts, delayed execution can result in reduced output amounts, failed price expectations, or changed position eligibility</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6297</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-01-ajna-judging/issues/39</source_link>
+      <quality_score>4</quality_score>
+      <tags>Deadline, Slippage</tags>
+      <ingested_at>2026-02-19T00:20:55.209321+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="slippage_protection_failure">
+    <pattern>Delegated Access Slippage Bypass</pattern>
+    <exploit>
+      <protocol>UXD Protocol</protocol>
+      <loss>Value extraction via sandwich attack due to zero slippage tolerance on victim-approved funds</loss>
+      <date>2023-01</date>
+      <severity>HIGH</severity>
+      <entry_function>rebalance</entry_function>
+      <steps>
+        <step index="1">Victim grants token approval to the depositor contract allowing fund movement</step>
+        <step index="2">Attacker detects pending rebalance transaction in mempool targeting victim's account</step>
+        <step index="3">Attacker frontruns by duplicating transaction with higher gas and setting amountOutMinimum to zero</step>
+        <step index="4">Attacker executes sandwich attack on the resulting DEX swap to extract profit</step>
+        <step index="5">Victim receives fewer output tokens than market rate due to removed slippage protection</step>
+      </steps>
+      <code_snippet>https://github.com/sherlock-audit/2023-01-uxd/blob/main/contracts/integrations/perp/PerpDepository.sol#L446</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Function accepts arbitrary account parameter instead of restricting to msg.sender</precondition>
+      <precondition type="economic" level="REQUIRED">Target account has non-zero token approval for the contract</precondition>
+      <precondition type="timing" level="REQUIRED">Transaction is visible in mempool enabling frontrunning</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Slippage parameters are caller-specified rather than derived from user-signed intent</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The rebalance function permits any caller to specify an arbitrary account address as the source of funds, decoupling msg.sender from the asset provider</step>
+      <step index="2">This delegated execution pattern relies on pre-existing token approvals rather than direct ownership verification</step>
+      <step index="3">Because slippage protection values (amountOutMinimum) are passed as function arguments rather than enforced constraints, a malicious caller can set them to zero</step>
+      <step index="4">The combination of arbitrary account selection and modifiable slippage allows attackers to frontrun legitimate operations with zero-slippage parameters</step>
+      <step index="5">The attacker sandwiches the resulting decentralized exchange swap to extract maximal value from the victim's approved balance</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6593</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-01-uxd-judging/issues/192</source_link>
+      <quality_score>4</quality_score>
+      <tags>Front-Running, Slippage</tags>
+      <ingested_at>2026-02-19T00:21:34.987335+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="slippage_protection_failure">
+    <pattern>Missing Slippage Protection in DEX Swaps</pattern>
+    <exploit>
+      <protocol>Blueberry</protocol>
+      <loss>Majority of user withdrawal funds stolen via sandwich attack</loss>
+      <date>2023-02</date>
+      <severity>MEDIUM</severity>
+      <entry_function>closePosition</entry_function>
+      <steps>
+        <step index="1">User initiates position withdrawal via closePosition or closePositionFarm, triggering a Uniswap V3 swap to convert collateral to debt tokens</step>
+        <step index="2">Contract executes swap with sqrtPriceLimitX96 set to boundary values (MAX_SQRT_RATIO-1 or MIN_SQRT_RATIO+1), accepting any execution price</step>
+        <step index="3">MEV bot observes transaction in mempool and executes front-running trade to push pool price to extreme values</step>
+        <step index="4">Victim's swap executes at manipulated unfavorable rate, receiving minimal tokens</step>
+        <step index="5">MEV bot back-runs to restore price and captures the profit from the price differential</step>
+      </steps>
+      <code_snippet>swapPool.swap(
+    address(this),
+    !isTokenA,
+    int256(amountToSwap),
+    isTokenA
+        ? UniV3WrappedLibMockup.MAX_SQRT_RATIO - 1 
+        : UniV3WrappedLibMockup.MIN_SQRT_RATIO + 1, 
+    abi.encode(address(this))
+);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">Low liquidity in the DEX pool to allow meaningful price manipulation by attacker</precondition>
+      <precondition type="timing" level="REQUIRED">Transaction visible in public mempool before execution enabling sandwich attack</precondition>
+      <precondition type="state" level="REQUIRED">User has an active leveraged position requiring token swap during withdrawal</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">User withdrawal from leveraged position requires swapping returned collateral for debt token on Uniswap V3 to repay loans</step>
+      <step index="2">The swap function parameter sqrtPriceLimitX96 is hardcoded to boundary values instead of a user-defined slippage tolerance</step>
+      <step index="3">This configuration accepts any execution price, effectively removing slippage protection normally enforced by Uniswap V3</step>
+      <step index="4">MEV searchers can sandwich the transaction by pushing the pool price to extremes before the swap and reversing after execution</step>
+      <step index="5">The price manipulation causes the user to receive near-zero tokens from the swap while the attacker captures the value difference as profit</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6658</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/130</source_link>
+      <quality_score>5</quality_score>
+      <tags>Front-Running, Slippage</tags>
+      <ingested_at>2026-02-19T00:22:07.045572+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="slippage_protection_failure">
+    <pattern>missing_price_bounds_on_amm_liquidity_operations</pattern>
+    <exploit>
+      <protocol>Gauntlet</protocol>
+      <loss>0.33k DAI (MEV extraction)</loss>
+      <date>N/A</date>
+      <severity>HIGH</severity>
+      <entry_function>deposit() and withdraw()</entry_function>
+      <steps>
+        <step index="1">Attacker front-runs victim's transaction by executing a large swap to manipulate AMM spot price (e.g., swapping 3k DAI for 0.5 WETH, inflating WETH price from 3k to 12k DAI)</step>
+        <step index="2">Victim executes deposit or withdraw at the manipulated price, receiving unfavorable rates due to distorted pool reserves and weights</step>
+        <step index="3">Attacker back-runs by reversing the initial swap to restore the original price, extracting the price difference as profit (e.g., swapping 0.5 WETH back for 3.33k DAI)</step>
+      </steps>
+      <code_snippet>AeraVaultV1.sol#L402-L453, AeraVaultV1.sol#L456-L514</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">AMM pool must have sufficient liquidity depth to allow significant price manipulation while remaining profitable</precondition>
+      <precondition type="economic" level="REQUIRED">Value extractable from victim must exceed attacker's gas costs and swap fees</precondition>
+      <precondition type="timing" level="AMPLIFYING">Victim transaction must be visible in public mempool to enable front-running</precondition>
+      <precondition type="access" level="REQUIRED">Deposit and withdraw functions must be publicly callable without access controls</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Liquidity provision functions interact with AMM pools without validating current spot prices against acceptable bounds or expected ratios</step>
+      <step index="2">AMM spot prices are determined by reserve balances and can be temporarily manipulated through large swaps that alter the pool's invariant</step>
+      <step index="3">Attacker observes pending deposit/withdraw transaction in mempool and calculates profitable price manipulation</step>
+      <step index="4">Front-running swap creates artificial slippage that causes victim to deposit at unfavorable rates or receive fewer tokens than fair value</step>
+      <step index="5">Back-running swap restores pool equilibrium and realizes arbitrage profit from the price difference induced by the attack</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7088</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Gauntlet-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Sandwich Attack, Slippage</tags>
+      <ingested_at>2026-02-19T00:22:45.993375+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="slippage_protection_failure">
+    <pattern>Asymmetric Slippage Protection Failure on Liquidity Provision</pattern>
+    <exploit>
+      <protocol>Cron Finance</protocol>
+      <loss>Approximately 61.5% of deposit value (615,324 tokens in demonstrated scenario)</loss>
+      <date>N/A</date>
+      <severity>HIGH</severity>
+      <entry_function>onJoinPool</entry_function>
+      <steps>
+        <step index="1">Attacker monitors mempool for incoming liquidity addition transactions with significant token amounts</step>
+        <step index="2">Attacker executes front-running swap to manipulate pool reserve ratio and distort the effective price</step>
+        <step index="3">Victim's transaction executes, minting LP tokens based on the minimum of two input values relative to manipulated reserves, resulting in overpayment of one token</step>
+        <step index="4">Attacker executes back-running swap to restore the original price ratio and extract the surplus value from the victim's imbalanced deposit</step>
+      </steps>
+      <code_snippet>amountLP = Math.min(
+    _token0InU112.mul(supplyLP).divDown(_token0ReserveU112),
+    _token1InU112.mul(supplyLP).divDown(_token1ReserveU112)
+);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Pool liquidity reserves must be small enough relative to attacker capital to allow meaningful price manipulation</precondition>
+      <precondition type="timing" level="REQUIRED">Victim transaction must be pending in public mempool to allow sandwiching</precondition>
+      <precondition type="economic" level="REQUIRED">Cost of price manipulation (swap fees, slippage) must be less than profit extracted from victim's overpayment</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The pool calculates LP token mint amount using the minimum of the two token inputs relative to current reserves, assuming proportional contribution from the liquidity provider</step>
+      <step index="2">When the price ratio shifts between transaction submission and execution, the user's deposit becomes non-proportional to the current reserves, but the contract accepts the full amounts without validation</step>
+      <step index="3">An attacker can force this price movement by sandwiching the transaction with large swaps to temporarily distort the reserve ratio before and after the victim's deposit</step>
+      <step index="4">The victim receives LP tokens calculated on the depreciated value of one side of their deposit, effectively donating excess tokens to the pool that become claimable by the attacker</step>
+      <step index="5">The attacker captures this excess value by reversing their initial swap after the victim's deposit executes, realizing a net profit from the victim's loss</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7113</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/CronFinance-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Slippage</tags>
+      <ingested_at>2026-02-19T00:23:18.228301+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="slippage_protection_failure">
+    <pattern>inability to adjust slippage tolerance on destination chain before execution leading to stale parameter usage and MEV exposure</pattern>
+    <exploit>
+      <protocol>Connext</protocol>
+      <loss>User funds extracted via MEV sandwich attacks due to excessive slippage tolerance on destination chain swaps</loss>
+      <date>N/A</date>
+      <severity>Medium</severity>
+      <entry_function>BridgeFacet.execute()</entry_function>
+      <steps>
+        <step index="1">User initiates cross-chain transfer via xcall() specifying slippage parameters optimized for source chain conditions</step>
+        <step index="2">Transfer message arrives at destination chain where market conditions differ significantly from source chain</step>
+        <step index="3">Relayer or executor calls execute() on destination before user can invoke forceUpdateSlippage() to adjust parameters</step>
+        <step index="4">Swap executes with source-chain slippage tolerance on destination DEX, allowing MEV bots to sandwich the trade</step>
+      </steps>
+      <code_snippet>BridgeFacet.sol#L741-L746</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">execute() must be called before forceUpdateSlippage() on destination chain</precondition>
+      <precondition type="state" level="REQUIRED">Slippage parameters are immutable once propagated from source chain and cannot be updated atomically with execution</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Destination chain market conditions require different slippage tolerance than source chain</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Cross-chain protocols propagate transaction parameters from source to destination domains</step>
+      <step index="2">Slippage requirements are environment-specific and vary based on destination chain liquidity and volatility conditions</step>
+      <step index="3">The protocol design creates a race condition between user slippage updates and permissionless execution</step>
+      <step index="4">When execution precedes the slippage update, the transaction executes with stale parameters inappropriate for destination market conditions</step>
+      <step index="5">Excessive slippage tolerance on the destination chain enables MEV extraction via sandwich attacks, resulting in user losses</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7146</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/ConnextNxtp-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Slippage</tags>
+      <ingested_at>2026-02-19T00:24:14.788845+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="slippage_protection_failure">
+    <pattern>Slippage Protection Failure via State-Dependent Input/Output Divergence</pattern>
+    <exploit>
+      <protocol>Connext</protocol>
+      <loss>Router insolvency via value extraction through slippage</loss>
+      <date>N/A</date>
+      <severity>HIGH</severity>
+      <entry_function>swapFromLocalAssetIfNeededForExactOut</entry_function>
+      <steps>
+        <step index="1">Router partially repays protocol debt before reconciliation, creating state divergence</step>
+        <step index="2">Reconciliation triggers asset swap using output amount to derive input slippage limits</step>
+        <step index="3">Partial payment state causes _maxIn parameter to diverge from actual required input</step>
+        <step index="4">Swap executes with excessive slippage due to ineffective protection limits</step>
+        <step index="5">Router receives fewer local tokens than originally provided, realizing capital loss</step>
+      </steps>
+      <code_snippet>function swapFromLocalAssetIfNeededForExactOut(
+    uint256 _amount, // exact output needed
+    uint256 _maxIn   // slippage protection limit
+) internal {
+    // Vulnerability: _maxIn derived from _amount without accounting
+    // for partial repayment state, causing divergence
+    uint256 actualMaxIn = calculateMaxInput(_amount);
+    swap(exactOut: _amount, maxIn: actualMaxIn);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Partial debt repayment must exist before reconciliation</precondition>
+      <precondition type="economic" level="REQUIRED">Exchange rate between local and adopted assets must permit slippage extraction</precondition>
+      <precondition type="timing" level="REQUIRED">Reconciliation must occur after partial payment but before debt reset</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Caller must be able to trigger reconciliation process</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Protocol performs swaps to convert local assets to adopted assets when reconciling liquidity providers</step>
+      <step index="2">Slippage protection relies on _maxIn parameter to limit input tokens spent for exact output amounts</step>
+      <step index="3">When partial debt payments exist, the correlation between required input and desired output breaks down</step>
+      <step index="4">Using output amounts to calculate input limits fails to account for intermediate state changes and price impact</step>
+      <step index="5">This allows swaps to execute beyond intended slippage bounds, extracting value from liquidity providers</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7218</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Connext-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Business Logic, Slippage</tags>
+      <ingested_at>2026-02-19T00:24:51.692357+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

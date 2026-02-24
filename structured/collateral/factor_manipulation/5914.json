@@ -1,0 +1,64 @@
+{
+  "entry_id": "collateral/factor_manipulation#5914",
+  "category": "collateral",
+  "subcategory": "factor_manipulation",
+  "vulnerability_pattern": "Unverified asset redemption allows withdrawing attacker-supplied worthless tokens by burning valuable pool shares (asset substitution via unvalidated collateral factor)",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Victim burns valuable pool-share tokens redeemable 1:1 for underlying value and receives worthless attacker-minted LP tokens; results in direct loss of funds and can also create stuck/unrecoverable tokens due to broken accounting ratio.",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "GiantPoolBase.withdrawLPTokens",
+    "steps": [
+      "Attacker deploys a malicious/valueless LP token contract and mints a large supply.",
+      "Attacker transfers these attacker-minted LP tokens into the pool contract so they appear as withdrawable inventory and can satisfy balance-based checks.",
+      "Attacker tricks a victim into calling the withdrawal function selecting the attacker LP token address as the token to withdraw.",
+      "Protocol burns the victim's pool-share (GiantLP) tokens and transfers the attacker LP tokens to the victim, leaving the victim with worthless tokens."
+    ],
+    "code_snippet": "function withdrawLPTokens(address _lpToken, uint256 _amount) external {\n    _assertUserHasEnoughGiantLPToClaimVaultLP(_amount);\n    giantLPToken.burn(msg.sender, _amount);\n    IERC20(_lpToken).transfer(msg.sender, _amount);\n}\n// Missing: verify _lpToken is an authorized/earned LP token received via staking ETH, not arbitrary attacker-supplied inventory."
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Pool contract holds a balance of the attacker-chosen LP token address (attacker can pre-seed by transferring tokens to the pool).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Victim can call the withdrawal function and is allowed to specify the LP token address to withdraw (or can be influenced to do so).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Victim holds sufficient pool-share tokens that will be burned during withdrawal, and those shares represent real underlying value (e.g., mapped 1:1 to ETH).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "There is no allowlist/accounting linkage that restricts withdrawals to LP tokens actually obtained via staking deposits (i.e., the contract treats any ERC20 balance as redeemable inventory).",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The withdrawal path burns valuable pool shares and transfers an arbitrary ERC20 chosen by the caller, with no validation that the ERC20 represents legitimate, value-bearing LP tokens earned by the pool.",
+    "Because ERC20 balances can be increased by anyone via direct transfer, an attacker can seed the pool with attacker-minted tokens so they appear withdrawable.",
+    "A victim withdrawing the attacker token burns shares that correspond to real underlying value, but receives worthless tokens instead, producing an asset-substitution loss.",
+    "This same missing linkage between deposited/earned assets and redeemable inventory can also break invariant accounting (pool may hold tokens not backed by corresponding shares), leaving some tokens effectively stuck."
+  ],
+  "metadata": {
+    "solodit_id": "5914",
+    "source_link": "https://code4rena.com/reports/2022-11-stakehouse",
+    "quality_score": 4,
+    "tags": [
+      "Lending Pool",
+      "Validation"
+    ],
+    "ingested_at": "2026-02-18T18:54:10.353328+00:00",
+    "title": "[M-06] Withdrawing wrong LPToken from GiantPool leads to loss of funds",
+    "impact": "MEDIUM"
+  }
+}

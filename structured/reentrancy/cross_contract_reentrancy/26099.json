@@ -1,0 +1,63 @@
+{
+  "entry_id": "reentrancy/cross_contract_reentrancy#26099",
+  "category": "reentrancy",
+  "subcategory": "cross_contract_reentrancy",
+  "vulnerability_pattern": "cross-contract reentrancy with storage-based accounting corruption",
+  "exploit_instance": {
+    "protocol": "Maia DAO Ecosystem",
+    "loss": "Gas fee evasion (unpaid transaction execution)",
+    "date": "2023",
+    "severity": "Medium",
+    "entry_function": "anyExecute",
+    "steps": [
+      "Attacker initiates cross-chain message from branch chain using Virtual Account capability",
+      "During root chain execution, Virtual Account performs external call triggering reentrancy into anyExecute",
+      "Reentrant execution invokes _payExecutionGas which deletes shared storage variables initialGas and userFeeInfo",
+      "Original execution resumes with zeroed gas accounting state, causing _payExecutionGas to skip gas charging"
+    ],
+    "code_snippet": "function anyExecute(bytes calldata data) external virtual requiresExecutor returns (bool success, bytes memory result) {\n    uint256 _initialGas = gasleft();\n    // ...\n    if (initialGas > 0) {\n        _payExecutionGas(userFeeInfo.depositedGas, userFeeInfo.gasToBridgeOut, _initialGas, fromChainId);\n    }\n}\n\nfunction _payExecutionGas(uint128 _depositedGas, uint128 _gasToBridgeOut, uint256 _initialGas, uint24 _fromChain) internal {\n    delete(initialGas);\n    delete(userFeeInfo);\n    if (_fromChain == localChainId) return;\n    // ...\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Gas accounting variables stored in contract storage rather than local memory",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Ability to perform external calls during execution context enabling reentrancy",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "initialGas storage variable must be non-zero to trigger gas payment logic",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Cross-chain message execution allows reentrancy from branch chain interactions",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Identify that Virtual Account enables arbitrary external calls during root chain message processing",
+    "Recognize that anyExecute uses storage variables (initialGas, userFeeInfo) for gas accounting instead of local variables",
+    "Observe that _payExecutionGas deletes these storage variables when called during reentrancy",
+    "Conclude that original execution flow skips gas payment when initialGas is zeroed by reentrant call"
+  ],
+  "metadata": {
+    "solodit_id": "26099",
+    "source_link": "https://code4rena.com/reports/2023-05-maia",
+    "quality_score": 5,
+    "tags": [
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:21:20.396441+00:00",
+    "title": "[M-30] A user can call `callOutSigned` without paying for gas by reentering `anyExecute` with Virtual Account",
+    "impact": "MEDIUM"
+  }
+}

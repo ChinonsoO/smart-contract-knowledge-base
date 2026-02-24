@@ -1,0 +1,99 @@
+{
+  "assignment": {
+    "category": "business_logic",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "business_logic.incorrect_state_transition"
+    ],
+    "subcategory": "incorrect_state_transition"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2023-01-ajna-judging/issues/13 \n\n## Found by \nMalfurionWhitehat\n\n## Summary\n\nMemorializing a position as an NFT on the same bucket of an existing memorialized position will not allow any of the owners to directly redeem it back later.\n\n## Vulnerability Detail\n\nThis issue happens because, after a position is memorialized on the `PositionManager`, this contract will centralize LP positions from different users, but these will be mapped to the same address from the point of view of Ajna pools (different users will be mapped as the same `lender` from the point of view of a `Pool`). \n\nIf more than one user has memorialized a position to the same bucket index, when attempting to `PositionManager.redeemPositions`, the call to [`pool.transferLPs`](https://github.com/sherlock-audit/2023-01-ajna/blob/main/contracts/src/PositionManager.sol#L311) will revert with [`NoAllowance`](https://github.com/sherlock-audit/2023-01-ajna/blob/main/contracts/src/libraries/external/LenderActions.sol#L538), as `LenderActions` does not allow a transfer with value lower than the total `lenderLpBalance`.\n\nBecause of that, any of the users' that share a bucket `redeemPositions` calls will fail.\n\n## Impact\n\nAlthough users that share a bucket with memorialized positions are not able to direct redeem their positions, they can eventually get their LPs back with a specific set of actions.\n\nBy first calling `PositionManager.moveLiquidity` to a bucket _without any other LPs_ managed by `PositionsManager` (since `LenderActions.moveQuoteToken` accepts moving less liquidity than the total a LP balance for a specific bucket), and then calling `PositionManager.redeemPositions`, LP-ers will be able to redeem their positions back. Because of this possibility, this is a Medium-severity issue.\n\n## Code Snippet\n\n```diff\ndiff --git a/contracts/tests/forge/PositionManager.t.sol b/contracts/tests/forge/PositionManager.t.sol\nindex 5e691fc..5d5e822 100644\n--- a/contracts/tests/forge/PositionManager.t.sol\n+++ b/contracts/tests/forge/PositionManager.t.sol\n@@ -186,6 +186,91 @@ contract PositionManagerERC20PoolTest is PositionManagerERC20PoolHelperContract\n         assertTrue(_positionManager.isIndexInPosition(tokenId, 2552));\n     }\n \n+    function testMemorializePositionsTwoAccountsSameBucket() external {\n+        address alice = makeAddr(\"alice\");\n+        address bob = makeAddr(\"bob\");\n+        uint256 mintAmount  = 10_000 * 1e18;\n+\n+        uint256 lpBalance;\n+        uint256 depositTime;\n+\n+        _mintQuoteAndApproveManagerTokens(alice, mintAmount);\n+        _mintQuoteAndApproveManagerTokens(bob, mintAmount);\n+\n+        // call pool contract directly to add quote tokens\n+        uint256[] memory indexes = new uint256[](1);\n+        indexes[0] = 2550;\n+\n+        // alice adds liquidity now\n+        _addInitialLiquidity(\n+            {\n+                from:   alice,\n+                amount: 3_000 * 1e18,\n+                index:  indexes[0]\n+            }\n+        );\n+        (lpBalance, depositTime) = _pool.lenderInfo(indexes[0], alice);\n+        uint256 aliceDepositTime = block.timestamp;\n+        assertEq(lpBalance, 3_000 * 1e27);\n+        assertEq(depositTime, aliceDepositTime);\n+\n+        // bob adds liquidity later\n+        skip(1 hours);\n+        _addInitialLiquidity(\n+            {\n+                from:   bob,\n+                amount: 3_000 * 1e18,\n+                index:  indexes[0]\n+            }\n+        );\n+        (lpBalance, depositTime) = _pool.lenderInfo(indexes[0], bob);\n+        assertEq(lpBalance, 3_000 * 1e27);\n+        assertEq(depositTime, aliceDepositTime + 1 hours);\n+\n+\n+        // bob memorializes first, alice memorializes second\n+        address[] memory addresses = new address[](2);\n+        addresses[0] = bob;\n+        addresses[1] = alice;\n+        uint256[] memory tokenIds = new uint256[](2);\n+\n+        // bob and alice mint an NFT to later memorialize existing positions into\n+        tokenIds[0] = _mintNFT(bob, bob, address(_pool));\n+        assertFalse(_positionManager.isIndexInPosition(tokenIds[0], 2550));\n+        tokenIds[1] = _mintNFT(alice, alice, address(_pool));\n+        assertFalse(_positionManager.isIndexInPosition(tokenIds[1], 2550));\n+\n+        for(uint256 i = 0; i < addresses.length; ++i) {\n+            // construct memorialize params struct\n+            IPositionManagerOwnerActions.MemorializePositionsParams memory memorializeParams = IPositionManagerOwnerActions.MemorializePositionsParams(\n+                tokenIds[i], indexes\n+            );\n+\n+            // allow position manager to take ownership of the position\n+            changePrank(addresses[i]);\n+            _pool.approveLpOwnership(address(_positionManager), indexes[0], 3_000 * 1e27);\n+\n+            // memorialize quote tokens into minted NFT\n+            vm.expectEmit(true, true, true, true);\n+            emit MemorializePosition(addresses[i], tokenIds[i]);\n+            vm.expectEmit(true, true, true, true);\n+            emit TransferLPTokens(addresses[i], address(_positionManager), indexes, 3_000 * 1e27);\n+\n+            _positionManager.memorializePositions(memorializeParams);\n+        }\n+\n+        // now both redeem\n+        // will revert\n+        for(uint256 i = 0; i < addresses.length; ++i) {\n+            // construct memorialize params struct\n+            IPositionManagerOwnerActions.RedeemPositionsParams memory params = IPositionManagerOwnerActions.RedeemPositionsParams(\n+                tokenIds[i], address(_pool), indexes\n+            );\n+            changePrank(addresses[i]);\n+            _positionManager.reedemPositions(params);\n+        }\n+    }\n+\n     function testRememorializePositions() external {\n         address testAddress = makeAddr(\"testAddress\");\n         uint256 mintAmount  = 50_000 * 1e18;\n\n```\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nThere are some possible alternatives to solving this issue.\n\n1. Allow `LenderActions.transferLPs` to transfer an amount different than the total LP balance. Appropriate care must be taken with [`approve/transfer` attack vectors](https://docs.google.com/document/d/1YLPtQxZu1UAvO9cZ1O2RPXBbT0mooh4DYKjA_jp-RLM/edit#), that do not exist now as approvals are always exact and cleared after every transfer, but they may become important if the this flow is refactored.\n2. Reconsider the `PositionsManager` architecture and the way the LP balances are stored on the Ajna protocol. Since positions are not tokenized by default, but instead are stored on state variables on each pool, it is arguably more complex to reason about transferring positions between two users. Conversely, the ERC-20 and ERC-721 standards already provide straightforward methods for minting/burning/sending tokens for accounts. A suggestion is, for example, to remove the optionality of NFT minting through another independent contract (the `PositionManager.sol`), and instead to refactor the Ajna pools so that every position is an ERC-721 NFT minted directly by the `Pool.sol`.",
+    "contest_id": "32",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/32",
+    "contest_prize_txt": "75000 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 4,
+    "github_link": "https://github.com/sherlock-audit/2023-01-ajna-judging/issues/13",
+    "id": "6319",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "MalfurionWhitehat"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Business Logic"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Mapping"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "46",
+    "protocol_name": "Ajna",
+    "protocols_protocol": {
+      "name": "Ajna",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Launchpad"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Synthetics"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-22-memorializing-an-nft-position-on-the-same-bucket-of-a-previously-memorialized-nft-locks-redemption-sherlock-ajna-ajna-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Ajna",
+    "summary": "\nThis bug report is about an issue M-22 which was found by MalfurionWhitehat. It occurs when a position is memorialized on the `PositionManager` and two users have memorialized a position to the same bucket index. When attempting to `PositionManager.redeemPositions`, the call to `pool.transferLPs` will revert with `NoAllowance` as `LenderActions` does not allow a transfer with value lower than the total `lenderLpBalance`. This means that any of the users' that share a bucket `redeemPositions` calls will fail.\n\nAlthough users that share a bucket with memorialized positions are not able to direct redeem their positions, they can eventually get their LPs back with a specific set of actions.\n\nThe tool used to find this bug was Manual Review. There are two possible alternatives to solve this issue. Firstly, allowing `LenderActions.transferLPs` to transfer an amount different than the total LP balance, taking care with `approve/transfer` attack vectors. Secondly, reconsidering the `PositionsManager` architecture and the way the LP balances are stored on the Ajna protocol, so that every position is an ERC-721 NFT minted directly by the `Pool.sol`.",
+    "title": "M-22: Memorializing an NFT position on the same bucket of a previously memorialized NFT locks redemption"
+  }
+}

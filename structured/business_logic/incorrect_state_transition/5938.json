@@ -1,0 +1,64 @@
+{
+  "entry_id": "business_logic/incorrect_state_transition#5938",
+  "category": "business_logic",
+  "subcategory": "incorrect_state_transition",
+  "vulnerability_pattern": "Incorrect state transition authorization allows arbitrary users to trigger repeated asset-rotation state changes, keeping funds in a non-finalized/operational state and blocking intended downstream actions (griefing via unprivileged state transitions).",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Denial-of-service / griefing: pooled holdings repeatedly rotated so they are not available for intended staking operations; no direct theft required.",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "batchRotateLPTokens(address[],LPToken[][],LPToken[][],uint256[][])",
+    "steps": [
+      "Attacker temporarily acquires the minimal gating balance (>= 0.5 ether equivalent) of the required LP token by depositing and can later redeem it back.",
+      "Attacker calls the public batch rotation function with chosen vaults and LP token pairs to force rotations of pooled positions.",
+      "Attacker repeats rotations to continually churn the pool's internal allocation/state, preventing inventory from remaining in the correct state long enough for the manager to perform actual staking.",
+      "Attacker can maintain the attack at low cost by cycling deposit/withdraw as needed, since the gate does not bind the caller to the affected vault funds."
+    ],
+    "code_snippet": "function batchRotateLPTokens(\n    address[] calldata _stakingFundsVaults,\n    LPToken[][] calldata _oldLPTokens,\n    LPToken[][] calldata _newLPTokens,\n    uint256[][] calldata _amounts\n) external {\n    uint256 numOfRotations = _stakingFundsVaults.length;\n    require(numOfRotations > 0, \"Empty arrays\");\n    require(numOfRotations == _oldLPTokens.length, \"Inconsistent arrays\");\n    require(numOfRotations == _newLPTokens.length, \"Inconsistent arrays\");\n    require(numOfRotations == _amounts.length, \"Inconsistent arrays\");\n    require(lpTokenETH.balanceOf(msg.sender) >= 0.5 ether, \"No common interest\");\n    for (uint256 i; i < numOfRotations; ++i) {\n        StakingFundsVault(payable(_stakingFundsVaults[i])).batchRotateLPTokens(\n            _oldLPTokens[i], _newLPTokens[i], _amounts[i]\n        );\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "The rotation entrypoint is externally callable by any address (no role/owner/DAO restriction).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Caller must hold at least 0.5 ether worth of the gating LP token at call time; this balance can be obtained and later redeemed with little or no lasting cost.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Rotations performed by the called vault function are accepted without verifying that the rotation is 'logical' or necessary for the vault's current staking lifecycle (i.e., state transition not validated against expected progression).",
+      "required": false,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "The griefing effect depends on repeatedly performing rotations within the operational window before funds are consumed by the downstream staking action; any imposed cooldown (e.g., fixed utilization window) can limit but not eliminate churn pressure.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The function performs a state-changing operation (batch rotation of LP token positions) across multiple vaults and exposes it to arbitrary callers.",
+    "The only anti-griefing gate is a caller balance threshold in a common LP token, which is not economically binding to the rotated vault positions and can be satisfied transiently.",
+    "Because the caller is not required to be an authorized operator or to prove a valid state transition, an attacker can induce repeated rotations that keep pooled assets from staying in the stable state required for intended staking consumption.",
+    "This creates an incorrect state transition scenario: unprivileged parties can continually move the system between intermediate states, causing a denial-of-service on downstream staking rather than direct fund loss."
+  ],
+  "metadata": {
+    "solodit_id": "5938",
+    "source_link": "https://code4rena.com/reports/2022-11-stakehouse",
+    "quality_score": 5,
+    "tags": [
+      "Admin",
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T18:29:59.260473+00:00",
+    "title": "[M-30] Giant pools are prone to user griefing, preventing their holdings from being staked",
+    "impact": "MEDIUM"
+  }
+}

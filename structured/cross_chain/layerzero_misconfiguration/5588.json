@@ -1,0 +1,64 @@
+{
+  "entry_id": "cross_chain/layerzero_misconfiguration#5588",
+  "category": "cross_chain",
+  "subcategory": "layerzero_misconfiguration",
+  "vulnerability_pattern": "Cross-chain messaging misconfiguration where destination execution gas parameters (e.g., base gas and per-byte gas) are derived from source/global settings instead of destination chain-specific configuration, leading to underfunded delivery, message execution reverts, and assets stuck in an intermediate state.",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "NFT/asset transfer can become permanently stuck (limbo) due to LayerZero delivery underpricing causing destination receive handler to revert; may also stall the messaging channel.",
+    "date": "2022-10",
+    "severity": "HIGH",
+    "entry_function": "LayerZeroModule.send(uint256,uint256,uint32,address,uint256,bytes)",
+    "steps": [
+      "Configure or encounter differing destination-chain gas requirements versus source/global parameters (baseGas and gasPerByte differ across chains).",
+      "Initiate a cross-chain message/NFT bridge that uses LayerZero; the sender encodes adapter parameters using global `_baseGas()` + `payload.length * _gasPerByte()` instead of destination-specific values.",
+      "LayerZero relayer quotes/charges insufficient delivery gas for the destination chain due to the miscomputed adapter parameter.",
+      "On the destination chain, the LayerZero receive path (`lzReceive`/triggered handler) runs out of gas or reverts; the protocol does not handle this failure path to emit an event or recover, leaving the NFT stuck and potentially blocking the channel."
+    ],
+    "code_snippet": "function send(\n  uint256, /* gasLimit*/\n  uint256, /* gasPrice*/\n  uint32 toChain,\n  address msgSender,\n  uint256 msgValue,\n  bytes calldata crossChainPayload\n) external payable {\n  require(msg.sender == address(_operator()), \"HOLOGRAPH: operator only call\");\n  LayerZeroOverrides lZEndpoint;\n  assembly {\n    lZEndpoint := sload(_lZEndpointSlot)\n  }\n  // need to recalculate the gas amounts for LZ to deliver message\n  lZEndpoint.send{value: msgValue}(\n    uint16(_interfaces().getChainId(ChainIdType.HOLOGRAPH, uint256(toChain), ChainIdType.LAYERZERO)),\n    abi.encodePacked(address(this), address(this)),\n    crossChainPayload,\n    payable(msgSender),\n    address(this),\n    abi.encodePacked(uint16(1), uint256(_baseGas() + (crossChainPayload.length * _gasPerByte())))\n  );\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Source/global gas parameters (`_baseGas`, `_gasPerByte`) are not maintained per-destination chain (or are stale/mismatched) while destination chain actual costs differ.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "The message is sent with fees based on the miscomputed adapter parameter; delivery is underpriced so the relayer provides insufficient gas on the destination.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "Destination chain opcode/gas schedule or LayerZero relayer config differs at the time of execution (e.g., EVM differences or config changes), making previously valid global parameters invalid.",
+      "required": false,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Only the operator can call `send`, but any normal bridging flow that routes through the operator can still trigger the faulty gas encoding.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The adapter parameter encodes a gas amount computed as `_baseGas() + payloadLength * _gasPerByte()`.",
+    "These getters are described as global, while LayerZero destination configuration is chain-specific (DstConfig keyed by chain ID).",
+    "If destination gas constants differ from the global/source values, the encoded gas can be too low or excessively high.",
+    "Too-low gas causes the destination receive handler to revert, and the finding states the code does not handle failed `lzReceive` to emit a failure event or recover, leaving assets stuck and potentially stalling the channel."
+  ],
+  "metadata": {
+    "solodit_id": "5588",
+    "source_link": "https://code4rena.com/reports/2022-10-holograph",
+    "quality_score": 5,
+    "tags": [
+      "Gas Limit",
+      "LayerZero"
+    ],
+    "ingested_at": "2026-02-18T18:57:40.102543+00:00",
+    "title": "[H-03]  LayerZeroModule miscalculates gas, risking loss of assets",
+    "impact": "HIGH"
+  }
+}

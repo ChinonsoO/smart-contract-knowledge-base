@@ -1,0 +1,68 @@
+{
+  "entry_id": "vault_yield/share_inflation#8826",
+  "category": "vault_yield",
+  "subcategory": "share_inflation",
+  "vulnerability_pattern": "ERC-4626 Yield Vault Share Inflation via Direct Asset Transfer",
+  "exploit_instance": {
+    "protocol": "GoGoPool",
+    "loss": "Direct theft of 25% of victim deposit (500 AVAX stolen from 2000 AVAX deposit) and denial of service for deposits below inflation threshold",
+    "date": "2022-12",
+    "severity": "HIGH",
+    "entry_function": "depositAVAX",
+    "steps": [
+      "Deposit 1 wei of underlying asset when vault totalSupply is zero to mint exactly 1 share",
+      "Directly transfer (donate) large amount of underlying asset to vault contract to inflate totalAssets without minting new shares",
+      "Call syncRewards to update reward cycle and lock the artificially inflated exchange rate",
+      "Wait for minimal reward cycle duration (1 second in edge case via timestamp rounding exploitation)",
+      "Victim deposits assets but receives zero or significantly fewer shares due to division rounding against inflated totalAssets",
+      "Attacker redeems 1 share at inflated rate, withdrawing initial donation plus stolen portion of victim's deposit"
+    ],
+    "code_snippet": "function convertToShares(uint256 assets) public view virtual returns (uint256) {\n    uint256 supply = totalSupply;\n    return supply == 0 ? assets : assets.mulDivDown(supply, totalAssets());\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Vault totalSupply must be zero or minimal (first deposit condition)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Reward synchronization function (syncRewards) must be callable by attacker to trigger accounting update",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must possess sufficient capital to donate and maintain inflated asset balance relative to victim deposits",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attack must be executed before legitimate deposits or via front-running of vault initialization",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "ERC-4626 vaults calculate shares using assets.mulDivDown(supply, totalAssets()), making share price dependent on the ratio of totalSupply to totalAssets",
+    "When supply is zero, the first depositor receives shares equal to assets deposited, establishing a 1:1 ratio where 1 wei equals 1 share",
+    "Direct transfers of underlying assets increase totalAssets but not totalSupply, artificially inflating the exchange rate without diluting the attacker's share",
+    "Subsequent deposits calculate shares against the inflated totalAssets denominator, causing severe rounding errors or zero shares for deposits smaller than the inflation amount",
+    "The attacker redeems their single share at the manipulated rate, extracting the donated amount plus a percentage of subsequent deposits, resulting in net profit from stolen funds"
+  ],
+  "metadata": {
+    "solodit_id": "8826",
+    "source_link": "https://code4rena.com/reports/2022-12-gogopool",
+    "quality_score": 5,
+    "tags": [
+      "First Depositor Issue",
+      "Front-Running",
+      "Share Inflation"
+    ],
+    "ingested_at": "2026-02-19T05:20:18.155429+00:00",
+    "title": "[H-05] Inflation of ggAVAX share price by first depositor",
+    "impact": "HIGH"
+  }
+}

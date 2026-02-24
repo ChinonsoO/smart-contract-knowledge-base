@@ -1,0 +1,64 @@
+{
+  "entry_id": "staking_rewards/reward_rate_manipulation#1127",
+  "category": "staking_rewards",
+  "subcategory": "reward_rate_manipulation",
+  "vulnerability_pattern": "double_recovery_via_shared_token_address_in_segregated_accounting",
+  "exploit_instance": {
+    "protocol": "Streaming Protocol",
+    "loss": "All reward tokens and equivalent value of deposit tokens (double recovery of contract balance)",
+    "date": "",
+    "severity": "HIGH",
+    "entry_function": "recoverTokens",
+    "steps": [
+      "Configure stream such that depositToken and rewardToken point to the same token address",
+      "Fund stream with reward tokens and accumulate user deposits to create a combined contract balance tracked by separate internal accounting variables",
+      "After lock periods expire, call recoverTokens with the shared token address to execute deposit recovery branch, calculating excess as total_balance - deposit_obligations (erroneously including reward funds)",
+      "Call recoverTokens again with the same token address to execute reward recovery branch, calculating excess against remaining balance and reward_obligations (erroneously capturing deposit funds)"
+    ],
+    "code_snippet": "function recoverTokens(address token, address recipient) public lock {\n    require(msg.sender == streamCreator, \"!creator\");\n    if (token == depositToken) {\n        require(block.timestamp > endDepositLock, \"time\");\n        uint256 excess = ERC20(token).balanceOf(address(this)) - (depositTokenAmount - redeemedDepositTokens);\n        ERC20(token).safeTransfer(recipient, excess);\n        return;\n    }\n    if (token == rewardToken) {\n        require(block.timestamp > endRewardLock, \"time\");\n        uint256 excess = ERC20(token).balanceOf(address(this)) - (rewardTokenAmount + rewardTokenFeeAmount);\n        ERC20(token).safeTransfer(recipient, excess);\n        return;\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "depositToken address equals rewardToken address (same underlying asset)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "block.timestamp exceeds endDepositLock and endRewardLock time constraints",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "msg.sender is streamCreator",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "contract holds non-zero balances for both deposits and rewards",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The contract permits depositToken and rewardToken to be identical, creating a single underlying asset pool with dual logical accounting (depositTokenAmount vs rewardTokenAmount)",
+    "When recoverTokens is called with the shared token address, the deposit branch calculates excess using balanceOf (total combined balance) minus only deposit obligations, effectively capturing reward funds as 'excess deposit'",
+    "After the first transfer removes reward funds, the second invocation (or branch execution) calculates reward excess using the new balance minus reward obligations, capturing deposit funds that should be reserved for users",
+    "The aggregate effect allows the stream creator to recover both reward and deposit balances in excess of legitimate recoverable amounts, constituting theft of user funds"
+  ],
+  "metadata": {
+    "solodit_id": "1127",
+    "source_link": "https://code4rena.com/reports/2021-11-streaming",
+    "quality_score": 4,
+    "tags": [
+      "Business Logic",
+      "Deposit/Reward tokens"
+    ],
+    "ingested_at": "2026-02-19T03:18:25.997926+00:00",
+    "title": "[H-02] Tokens can be stolen when depositToken == rewardToken",
+    "impact": "HIGH"
+  }
+}

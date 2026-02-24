@@ -1,0 +1,60 @@
+{
+  "entry_id": "token_integration/weird_erc20_general#3375",
+  "category": "token_integration",
+  "subcategory": "weird_erc20_general",
+  "vulnerability_pattern": "Internal Accounting Mismatch for Fee-on-Transfer Tokens",
+  "exploit_instance": {
+    "protocol": "Harpie",
+    "loss": "Vault insolvency preventing later users from withdrawing deposits",
+    "date": "2022-09",
+    "severity": "MEDIUM",
+    "entry_function": "Transfer.transferERC20",
+    "steps": [
+      "Users transfer fee-on-transfer tokens to the Vault via transferERC20(), which deducts a percentage fee during the transfer",
+      "Contract records the pre-fee transfer amount in logIncomingERC20() without verifying the actual received balance",
+      "Vault receives less than the recorded liability due to the fee deduction, creating an accounting deficit",
+      "First user withdraws their full recorded balance, causing the Vault to transfer more tokens than it actually received for that deposit",
+      "Vault becomes insolvent with remaining balance insufficient to satisfy other users' recorded withdrawal rights"
+    ],
+    "code_snippet": "safeTransferFrom(token, from, address(this), amount);\nlogIncomingERC20(token, from, amount);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "ERC20 token must implement fee-on-transfer or deflationary mechanics where transfer amount != received amount",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Contract records pre-transfer amount parameter rather than calculating balance difference before/after transfer",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Users must be able to withdraw based on internal recorded balances rather than pro-rata shares",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Fee-on-transfer tokens deduct a fee from the transfer amount, causing the recipient to receive less than the sender specified",
+    "The vulnerable code records the input amount parameter as the user's deposit without querying the contract's actual balance change",
+    "This creates a liability (recorded user balance) that exceeds the asset (actual token balance held by the contract)",
+    "When withdrawal is initiated, the contract transfers the full recorded amount, effectively paying the fee from the pool of other users' deposits",
+    "Sequential withdrawals progressively drain the contract's actual balance until it cannot satisfy the remaining recorded liabilities"
+  ],
+  "metadata": {
+    "solodit_id": "3375",
+    "source_link": "https://github.com/sherlock-audit/2022-09-harpie-judging/tree/main/005-M",
+    "quality_score": 5,
+    "tags": [
+      "Fee On Transfer",
+      "Weird ERC20"
+    ],
+    "ingested_at": "2026-02-19T04:50:52.838593+00:00",
+    "title": "M-3: Incompatability with deflationary / fee-on-transfer tokens",
+    "impact": "MEDIUM"
+  }
+}

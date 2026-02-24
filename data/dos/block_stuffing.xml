@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="dos" subcategory="block_stuffing">
+  <vulnerability category="dos" subcategory="block_stuffing">
+    <pattern>Block-stuffing / MEV bundle bribery to bypass in-protocol gas-spike protections that compare a stored threshold against the current transaction's gas price, enabling forced execution within a slot despite unfavorable network conditions</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Honest operator's bond amount is taken and transferred to the attacker despite a real gas spike during the honest operator's slot</loss>
+      <date>2022-10</date>
+      <severity>HIGH</severity>
+      <entry_function>executeJob()</entry_function>
+      <steps>
+        <step index="1">Wait for a primary operator's allocated execution slot where network conditions are unfavorable (gas spike) such that the primary operator would rationally delay execution.</step>
+        <step index="2">Craft a private MEV bundle containing (1) an executeJob() call from the attacker submitted with a low tx.gasprice and (2) a separate bribe transaction paying the block producer via a direct coinbase transfer.</step>
+        <step index="3">Submit the bundle to a private relay so the block producer evaluates total bundle profit rather than only the executeJob() gas price.</step>
+        <step index="4">Block producer includes the bundle; executeJob() passes the gas-spike check because it compares the stored threshold against the low tx.gasprice, and the protocol transfers the primary operator's bond to the attacker for executing in the slot.</step>
+      </steps>
+      <code_snippet>require(gasPrice &gt;= tx.gasprice, &quot;HOLOGRAPH: gas spike detected&quot;);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">Attacker can offer sufficient out-of-band value (e.g., coinbase transfer) so block producer prefers the bundle even if executeJob() uses a low tx.gasprice.</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Attacker is able to call the job execution entry point as a valid operator (or otherwise meets the function's caller requirements).</precondition>
+      <precondition type="timing" level="REQUIRED" inferred="true">Attack must be executed during/after the primary operator's slot such that the protocol considers the primary operator to have missed execution and allows bond transfer to the executing party.</precondition>
+      <precondition type="state" level="AMPLIFYING">The chain's fee rules allow the attacker transaction to be included with an apparent low effective gas price relative to the protocol's threshold, or the protocol is deployed on chains where EIP-1559 constraints do not prevent the intended tx.gasprice manipulation.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The protocol attempts to detect gas spikes by comparing a stored/expected gasPrice against the current transaction's tx.gasprice at execution time.</step>
+      <step index="2">MEV/private bundles allow block producers to accept transactions that are individually low-fee when accompanied by an explicit bribe that increases total bundle profitability.</step>
+      <step index="3">Because the check keys off tx.gasprice rather than an objective per-block gas metric for the missed slot, an attacker can make tx.gasprice appear acceptable while still compensating the miner separately.</step>
+      <step index="4">Once included, the attacker executes the job and triggers the protocol's penalty path, transferring the honest operator's bond to the attacker despite the real-world gas spike conditions the check intended to protect against.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5590</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-10-holograph</source_link>
+      <quality_score>5</quality_score>
+      <tags>Flashbot, Gas Price</tags>
+      <ingested_at>2026-02-18T19:00:29.676163+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="dos" subcategory="block_stuffing">
+    <pattern>Misconfigured block-time constant causes block-based expiration math to drift, leading to premature expiry/timeout of queued operations (block stuffing / DoS via shortened deadlines).</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Legitimate priority-queued transactions can be treated as expired ~5.5 hours earlier than intended, enabling denial-of-service against users relying on the full expiration window (forced re-submission, liveness degradation).</loss>
+      <date>2022-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>N/A (configuration constant used in expiration calculation for priority queue processing)</entry_function>
+      <steps>
+        <step index="1">Protocol config sets a block period constant that does not match the chain's actual fixed slot time.</step>
+        <step index="2">Expiration-in-blocks is derived by dividing a wall-clock duration by this incorrect block period, producing a smaller block-count threshold than intended.</step>
+        <step index="3">When the system compares current block number to the queued item's creation block number, the item crosses the (too-small) threshold earlier and is marked expired prematurely.</step>
+        <step index="4">An adversary or adverse conditions can leverage the shortened window to cause more queued items to lapse before being processed, reducing availability for users.</step>
+      </steps>
+      <code_snippet>uint256 constant BLOCK_PERIOD = 13 seconds;
+
+uint256 constant PRIORITY_EXPIRATION_PERIOD = 3 days;
+/// @dev Expiration delta for priority request to be satisfied (in ETH blocks)
+uint256 constant PRIORITY_EXPIRATION = PRIORITY_EXPIRATION_PERIOD/BLOCK_PERIOD;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">The chain's actual block/slot time differs from the hardcoded BLOCK_PERIOD used to convert wall-clock time to blocks.</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">A priority-queue item must exist with an expiration check based on (current block - creation block) &gt; PRIORITY_EXPIRATION.</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Users incur operational cost or service degradation from premature expiry (e.g., needing to re-submit or losing guaranteed processing window).</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">A wall-clock expiration period is converted into a block-count threshold by dividing by a constant block period.</step>
+      <step index="2">If the constant block period is larger than the real block/slot time, the computed number of blocks for a given duration is smaller than it should be.</step>
+      <step index="3">Using a smaller block threshold makes the system declare queued transactions expired earlier in real time than intended.</step>
+      <step index="4">Earlier-than-intended expiry reduces the effective time window for processing, which can be used to block or disrupt fulfillment of queued operations (DoS/liveness impact).</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5749</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-10-zksync</source_link>
+      <quality_score>5</quality_score>
+      <tags>Block Period</tags>
+      <ingested_at>2026-02-18T19:00:52.927765+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

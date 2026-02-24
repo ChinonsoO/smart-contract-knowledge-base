@@ -1,0 +1,67 @@
+{
+  "entry_id": "business_logic/missing_logic#21189",
+  "category": "business_logic",
+  "subcategory": "missing_logic",
+  "vulnerability_pattern": "Withdrawal flow missing queue-accounting logic causes assets to be pulled from user but not fully returned unless a periodic distribution/update runs, temporarily locking funds in the contract",
+  "exploit_instance": {
+    "protocol": "Cyfrin",
+    "loss": "Temporary lock of user's LSD tokens inside the withdrawal/queue contract until a distribution update executes; user cannot immediately retrieve the locked portion",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "PriorityPool::withdraw(uint256)",
+    "steps": [
+      "User deposits exceeding current capacity so a portion is placed into a withdrawal/deposit queue and tracked as queued.",
+      "User calls withdraw(amount); contract first transfers LSD tokens from the user to itself, then processes withdrawal logic.",
+      "Withdrawal logic services part of the request from the queue by decrementing global queued totals, but does not reconcile per-user queued accounting and leaves the queued portion of LSD tokens sitting in the contract.",
+      "User observes their queued balance still positive but cannot unqueue/withdraw the locked tokens because global queued totals are now zero; recovery only happens after an external update/distribution function is called."
+    ],
+    "code_snippet": "function withdraw(uint256 _amount) external {\n    if (_amount == 0) revert InvalidAmount();\n    IERC20Upgradeable(address(stakingPool)).safeTransferFrom(msg.sender, address(this), _amount);\n    _withdraw(msg.sender, _amount);\n}\n\nfunction _withdraw(address _account, uint256 _amount) internal {\n    if (poolStatus == PoolStatus.CLOSED) revert WithdrawalsDisabled();\n\n    uint256 toWithdrawFromQueue = _amount <= totalQueued ? _amount : totalQueued;\n    uint256 toWithdrawFromPool = _amount - toWithdrawFromQueue;\n\n    if (toWithdrawFromQueue != 0) {\n        totalQueued -= toWithdrawFromQueue;\n        depositsSinceLastUpdate += toWithdrawFromQueue;\n    }\n\n    if (toWithdrawFromPool != 0) {\n        stakingPool.withdraw(address(this), address(this), toWithdrawFromPool);\n    }\n\n    token.safeTransfer(_account, _amount);\n    emit Withdraw(_account, toWithdrawFromPool, toWithdrawFromQueue);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Pool status must allow withdrawals (poolStatus != CLOSED) for the vulnerable flow to proceed",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "There must be a non-zero queued amount (totalQueued > 0) so that toWithdrawFromQueue is non-zero and the mismatch/lock manifests",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Funds remain locked until a periodic distribution/update function is executed (e.g., updateDistribution called on a schedule such as every 1-2 days)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "User must have approved the contract to transfer their LSD tokens for withdraw() to pull tokens before processing",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The withdraw entrypoint transfers the requested token amount from the user to the contract before executing internal withdrawal logic.",
+    "Internal withdrawal logic splits the request into a queued portion and a pool-withdrawn portion; only the pool portion triggers an actual withdrawal from the staking pool.",
+    "The queued portion reduces the global queued counter but leaves an equivalent amount of tokens sitting in the contract and does not correctly reconcile the user's queued accounting, creating an accounting mismatch.",
+    "Because the user's queued balance can remain positive while totalQueued is zero, unqueue operations revert and the user cannot retrieve the stranded tokens through normal flows.",
+    "A later distribution/update call re-credits or processes the stranded amount, meaning the issue results in temporary fund lock rather than permanent loss."
+  ],
+  "metadata": {
+    "solodit_id": "21189",
+    "source_link": "https://github.com/solodit/solodit_content/blob/main/reports/Cyfrin/2023-08-25-cyfrin-stake-link.md",
+    "quality_score": 5,
+    "tags": [
+      "Configuration",
+      "Fund Lock",
+      "Missing-Logic",
+      "Withdraw Pattern"
+    ],
+    "ingested_at": "2026-02-18T18:35:55.532386+00:00",
+    "title": "User's funds are locked temporarily in the PriorityPool contract",
+    "impact": "MEDIUM"
+  }
+}

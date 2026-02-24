@@ -1,0 +1,65 @@
+{
+  "entry_id": "business_logic/incorrect_state_transition#6319",
+  "category": "business_logic",
+  "subcategory": "incorrect_state_transition",
+  "vulnerability_pattern": "Incorrect state transition when aggregating multiple users' positions into a single internal owner, causing withdrawals/redemptions to require transferring the full aggregated balance and revert for partial claims",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Users cannot directly redeem their memorialized positions (redemption reverts/locks) when multiple NFTs are memorialized into the same bucket under a shared internal owner; requires workaround flow to recover funds",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "PositionManager.redeemPositions",
+    "steps": [
+      "User A deposits liquidity into a specific bucket index and later memorializes that bucket position into an NFT via the position manager, transferring LP ownership to the manager.",
+      "User B also deposits liquidity into the same bucket index and memorializes into a different NFT; from the pool's perspective both users are mapped to the same internal lender (the position manager address).",
+      "Either user attempts to redeem their NFT position via redeemPositions; the manager calls the pool to transfer LPs back, but the transfer amount is less than the total aggregated lender LP balance for that bucket, so the pool-side transfer reverts (NoAllowance).",
+      "As a result, both users' direct redeemPositions calls fail (positions effectively locked) unless they first move liquidity to an empty bucket and then redeem."
+    ],
+    "code_snippet": "When multiple users memorialize positions in the same bucket, PositionManager.redeemPositions triggers pool.transferLPs which reverts with NoAllowance because the transfer amount is lower than the total lenderLpBalance tracked for the shared internal lender (the position manager).\n\nTest reproduction (excerpt):\n- Two accounts add liquidity to the same bucket index (2550).\n- Each approves LP ownership to the position manager and calls memorializePositions into separate NFTs.\n- Both then call redeemPositions and the calls revert.\n\nRelevant references:\n- PositionManager.sol: pool.transferLPs in redeem flow (linked at L311 in report)\n- LenderActions.sol: NoAllowance revert condition (linked at L538 in report)"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "At least two distinct users have memorialized LP positions into NFTs that reference the same bucket index, resulting in a shared internal lender identity at the pool level",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Each user must have sufficient rights to memorialize and later redeem their NFT position (owns the NFT and has completed LP ownership approval to the manager)",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "STATE",
+      "condition": "Pool-side LP transfer logic requires transfer amount to match the entire tracked LP balance for the lender in that bucket (partial transfer disallowed), otherwise it reverts with NoAllowance",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Deposits can occur at different times (different depositTime), but timing is not necessary beyond enabling multiple independent deposits before redemption",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Memorialization centralizes multiple users' LP positions under a single contract address from the pool's perspective, collapsing distinct user state into one lender identity.",
+    "When two users memorialize into the same bucket index, the pool tracks an aggregated lender LP balance for that bucket under the shared lender identity.",
+    "Redeeming one NFT attempts to transfer back only that NFT's share, which is a partial amount relative to the aggregated lender LP balance.",
+    "The pool-side transfer routine rejects partial transfers (reverting with NoAllowance), so redeemPositions fails for any user sharing that bucket.",
+    "Funds are not strictly lost but the intended direct redemption state transition (NFT -> underlying LP back to user) becomes impossible without an alternate sequence (move to an empty bucket, then redeem), making this a business-logic state transition bug."
+  ],
+  "metadata": {
+    "solodit_id": "6319",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic",
+      "Mapping"
+    ],
+    "ingested_at": "2026-02-18T18:31:52.556624+00:00",
+    "title": "M-22: Memorializing an NFT position on the same bucket of a previously memorialized NFT locks redemption",
+    "impact": "MEDIUM"
+  }
+}

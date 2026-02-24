@@ -1,0 +1,114 @@
+{
+  "assignment": {
+    "category": "token_integration",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "token_integration.fee_on_transfer"
+    ],
+    "subcategory": "fee_on_transfer"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\nIn Numoen, it does not specifically restrict the type of ERC20 collateral used for borrowing.\n\nIf fee on transfer token(s) is/are entailed, it will specifically make `mint()` revert in Lendgine.sol when checking if `balanceAfter < balanceBefore + collateral`.\n\n### Proof of Concept\n\n[File: Lendgine.sol#L71-L102](https://github.com/code-423n4/2023-01-numoen/blob/main/src/core/Lendgine.sol#L71-L102)\n\n```solidity\n  function mint(\n    address to,\n    uint256 collateral,\n    bytes calldata data\n  )\n    external\n    override\n    nonReentrant\n    returns (uint256 shares)\n  {\n    _accrueInterest();\n\n    uint256 liquidity = convertCollateralToLiquidity(collateral);\n    shares = convertLiquidityToShare(liquidity);\n\n    if (collateral == 0 || liquidity == 0 || shares == 0) revert InputError();\n    if (liquidity > totalLiquidity) revert CompleteUtilizationError();\n    // next check is for the case when liquidity is borrowed but then was completely accrued\n    if (totalSupply > 0 && totalLiquidityBorrowed == 0) revert CompleteUtilizationError();\n\n    totalLiquidityBorrowed += liquidity;\n    (uint256 amount0, uint256 amount1) = burn(to, liquidity);\n    _mint(to, shares);\n\n    uint256 balanceBefore = Balance.balance(token1);\n    IMintCallback(msg.sender).mintCallback(collateral, amount0, amount1, liquidity, data);\n    uint256 balanceAfter = Balance.balance(token1);\n\n99:    if (balanceAfter < balanceBefore + collateral) revert InsufficientInputError();\n\n    emit Mint(msg.sender, collateral, shares, liquidity, to);\n  }\n```\n\nAs can be seen from the code block above, line 99 is meant to be reverting when `balanceAfter < balanceBefore + collateral`. So in the case of deflationary tokens, the error is going to be thrown even though the token amount has been received due to the fee factor.\n\n### Recommended Mitigation Steps\n\nConsider:\n\n1.  whitelisting token0 and token1 ensuring no fee-on-transfer token is allowed when a new instance of a market is created using the factory, or\n2.  calculating the balance before and after the transfer of token1 (collateral), and use the difference between those two balances as the amount received rather than using the input amount `collateral` if deflationary token is going to be allowed in the protocol.\n\n**[kyscott18 (Numoen) commented](https://github.com/code-423n4/2023-01-numoen-findings/issues/263#issuecomment-1424473440):**\n > Can you give an example of a deflationary token? Does this mean that the balance goes down w.r.t. time or w.r.t being transferred.\n\n**[berndartmueller (judge) commented](https://github.com/code-423n4/2023-01-numoen-findings/issues/263#issuecomment-1424586605):**\n > > Can you give an example of a deflationary token? Does this mean that the balance goes down w.r.t. time or w.r.t being transferred.\n> \n> @kyscott18 - With regard to being transferred.\n> \n> https://github.com/d-xo/weird-erc20#fee-on-transfer is a great resource on this topic.\n\n**[berndartmueller (judge) commented](https://github.com/code-423n4/2023-01-numoen-findings/issues/263#issuecomment-1432808177):**\n > This finding and its duplicates show a valid issue that prevents the use of rebase/FoT tokens with the protocol. As there is no clear mention of the support of non-standard ERC-20 tokens in the Numoen docs or contest README, I consider Medium the appropriate severity.\n\n**[kyscott18 (Numoen) commented](https://github.com/code-423n4/2023-01-numoen-findings/issues/263#issuecomment-1447432079):**\n > How is this different from https://github.com/Uniswap/v3-core/blob/main/contracts/UniswapV3Pool.sol#L486-L490? If it isn't any different, which I don't think it is, then we will just acknowledge this and be mindful of which token we allow people to list. \n\n**[berndartmueller (judge) commented](https://github.com/code-423n4/2023-01-numoen-findings/issues/263#issuecomment-1448419805):**\n > @kyscott18 - In this specific case of the `mint(..)` function, there is no difference to Uniswap. Both implementations do not work properly for this kind of rebase/FoT tokens. Uniswap V3 is built on a setup of assumptions ([see here](https://github.com/Uniswap/v3-periphery/blob/de9702518fdb3f749eb417e526b08a3167c9e6b6/bug-bounty.md#assumptions)), excluding rebase tokens.\n\n> It becomes a bigger issue if the use of rebase tokens can influence the token balance accounting of other regular ERC-20 token pairs, which is not the case for Numoen.\n\n> One of the other submissions presents further instances in the code which are potentially affected by incorrect token balance accounting caused by rebase/FoT token -> [issue 272](https://github.com/code-423n4/2023-01-numoen-findings/issues/272)\n\n**[kyscott18 (Numoen) commented](https://github.com/code-423n4/2023-01-numoen-findings/issues/263#issuecomment-1454362408):**\n > Okay, thanks for clarifying. I think we should mark this as noted by the team because we want to use the same assumptions as uniswap in this case.\n\n\n\n***\n\n",
+    "contest_id": "207",
+    "contest_link": "https://code4rena.com/contests/2023-01-numoen-contest",
+    "contest_prize_txt": "$60,500 USDC",
+    "finders_count": 5,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 4,
+    "github_link": "https://github.com/code-423n4/2023-01-numoen-findings/issues/263",
+    "id": "6511",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "0xhacksmithh"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Deivitto"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "peakbolt"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "RaymondFam"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "rvierdiiev"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Fee On Transfer"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "50",
+    "protocol_name": "Numoen",
+    "protocols_protocol": {
+      "name": "Numoen",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 1
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 1
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Lending"
+          },
+          "score": 1
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Bridge"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-01-fee-on-transfer-tokens-will-not-behave-as-expected-code4rena-numoen-numoen-contest-git",
+    "source_link": "https://code4rena.com/reports/2023-01-numoen",
+    "sponsor_link": "https://twitter.com/numoen",
+    "sponsor_name": "Numoen",
+    "summary": "\nThe bug report is about a vulnerability in the Numoen protocol which allows users to borrow tokens. The vulnerability is that if a fee on transfer token is entailed, it will cause the mint() function in Lendgine.sol to revert when checking if balanceAfter < balanceBefore + collateral. This is due to the fact that the balance after the transfer of the token1 (collateral) is lower than the balance before the transfer, due to the fee factor. To mitigate this vulnerability, it is recommended to either whitelist token0 and token1 to ensure no fee-on-transfer token is allowed when a new instance of a market is created using the factory, or to calculate the balance before and after the transfer of token1 (collateral) and use the difference between those two balances as the amount received rather than using the input amount 'collateral' if deflationary token is going to be allowed in the protocol.",
+    "title": "[M-01] Fee on transfer tokens will not behave as expected"
+  }
+}

@@ -1,0 +1,671 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="vault_yield" subcategory="first_depositor">
+  <vulnerability category="vault_yield" subcategory="first_depositor">
+    <pattern>First Depositor Share Price Inflation</pattern>
+    <exploit>
+      <protocol>prePO</protocol>
+      <loss>Theft of subsequent deposits</loss>
+      <date>2022-03</date>
+      <severity>HIGH</severity>
+      <entry_function>deposit</entry_function>
+      <steps>
+        <step index="1">Attacker deposits minimal amount (2 wei) to mint 1 share when total supply is near zero</step>
+        <step index="2">Attacker transfers large amount of underlying assets directly to vault/strategy to inflate totalAssets without minting additional shares</step>
+        <step index="3">Victim deposits reasonable amount but vault calculates shares as depositAmount * totalSupply / totalAssets, rounding down to zero</step>
+        <step index="4">Attacker holds the only share representing 100% ownership of all vault assets and can redeem to claim victim's deposit</step>
+      </steps>
+      <code_snippet>it(&quot;will cause 0 share issuance&quot;, async () =&gt; {
+	let firstDepositAmount = ethers.BigNumber.from(2)
+	await transferAndApproveForDeposit(
+	    user,
+	    collateral.address,
+	    firstDepositAmount
+	)
+	
+	await collateral
+	    .connect(user)
+	    .deposit(firstDepositAmount)
+	
+	await baseToken.transfer(strategyController.address, ethers.utils.parseEther(&quot;1000000&quot;));
+	
+	let subsequentDepositAmount = ethers.utils.parseEther(&quot;10000&quot;);
+	await transferAndApproveForDeposit(
+	    deployer,
+	    collateral.address,
+	    subsequentDepositAmount
+	)
+
+	await collateral
+	    .connect(deployer)
+	    .deposit(subsequentDepositAmount)
+	
+	expect(await collateral.balanceOf(deployer.address)).to.be.eq(0)
+});</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">total supply of shares is extremely low (0 or 1)</precondition>
+      <precondition type="economic" level="REQUIRED">attacker can transfer large asset amount directly to vault to manipulate totalAssets</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">share minting uses integer division without minimum mint validation</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Attacker deposits minimal amount to mint 1 share when total supply is near zero</step>
+      <step index="2">Attacker donates large amount of underlying assets directly to vault to artificially inflate totalAssets while totalSupply remains 1</step>
+      <step index="3">Vault calculates new shares as depositAmount * totalSupply / totalAssets, which rounds down to zero for normal deposit amounts</step>
+      <step index="4">Attacker holds only share representing 100% ownership and can redeem all vault assets including victim deposits</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>1657</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-03-prepo</source_link>
+      <quality_score>4</quality_score>
+      <tags>0x, First Depositor Issue</tags>
+      <ingested_at>2026-02-19T04:56:01.357710+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="vault_yield" subcategory="first_depositor">
+    <pattern>First Depositor Share Inflation Attack</pattern>
+    <exploit>
+      <protocol>JPEG'd</protocol>
+      <loss>User deposits accrued to attacker, zero share issuance for subsequent depositors</loss>
+      <date>2022-04</date>
+      <severity>HIGH</severity>
+      <entry_function>deposit</entry_function>
+      <steps>
+        <step index="1">Attacker deposits minimal amount (1 wei) to mint 1 share when totalSupply is zero</step>
+        <step index="2">Attacker transfers large token amount directly to strategy contract to inflate price per share</step>
+        <step index="3">Victim deposits tokens but receives zero shares due to integer division truncation</step>
+        <step index="4">Attacker withdraws single share to claim entire vault balance including victim's deposit</step>
+      </steps>
+      <code_snippet>await yVault.connect(user1).deposit(1);
+await token.connect(user1).transfer(strategy.address, depositAmount);
+await yVault.connect(owner).deposit(depositAmount);
+expect(await yVault.balanceOf(owner.address)).to.equal(0);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault totalSupply is zero or minimal (first deposit)</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker possesses sufficient capital to donate and inflate share price significantly</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Share calculation uses proportional formula vulnerable to denominator inflation via direct transfers</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Vault share minting calculates shares proportional to deposit amount relative to total assets</step>
+      <step index="2">First depositor receives 1 share per 1 wei deposited when totalSupply equals zero</step>
+      <step index="3">Direct token transfer to strategy increases totalAssets without minting new shares, inflating price per share</step>
+      <step index="4">Subsequent depositors' share calculation results in fractional shares that truncate to zero via integer division</step>
+      <step index="5">Attacker redeems single share for full vault balance, extracting both initial and victim deposits</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>1907</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-04-jpegd</source_link>
+      <quality_score>4</quality_score>
+      <tags>First Depositor Issue</tags>
+      <ingested_at>2026-02-19T04:56:42.688147+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="vault_yield" subcategory="first_depositor">
+    <pattern>First Depositor Inflation Attack</pattern>
+    <exploit>
+      <protocol>BadgerDAO</protocol>
+      <loss>Principal funds extraction via rounding errors and share dilution</loss>
+      <date>2022-04</date>
+      <severity>HIGH</severity>
+      <entry_function>deposit</entry_function>
+      <steps>
+        <step index="1">Attacker deposits minimum amount (1 wei) to become first depositor, minting 1 share and establishing totalSupply = 1</step>
+        <step index="2">Attacker directly transfers large amount of underlying tokens to vault contract to inflate totalAssets without minting additional shares</step>
+        <step index="3">Subsequent depositors receive zero or significantly reduced shares due to extreme price per share causing integer division rounding errors</step>
+        <step index="4">Attacker maintains 100% vault ownership and extracts value from depositors' lost precision on every deposit</step>
+      </steps>
+      <code_snippet>function _mintSharesFor(uint256 _amount, uint256 _pool, address _account) internal { uint256 _shares = _pool == 0 ? _amount : (_amount * totalSupply()) / _pool; _mint(_account, _shares); }</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault total supply must be zero or minimal (newly created contract with no prior deposits)</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must be the first depositor before any legitimate users interact with the contract</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker must lock significant capital in direct transfer to manipulate price per share to extreme values</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Vault calculates shares using formula: shares = depositAmount * totalSupply / totalAssets (balance)</step>
+      <step index="2">First depositor mints 1 share for 1 wei deposit, establishing totalSupply = 1 and initial 1:1 ratio</step>
+      <step index="3">Direct token transfer inflates totalAssets to large value N without changing totalSupply, effectively setting price per share to N</step>
+      <step index="4">Integer division in share calculation causes rounding down to zero when subsequent deposit amount &lt; price per share</step>
+      <step index="5">Attacker retains 100% ownership of vault shares while depositors lose value to rounding errors</step>
+      <step index="6">Depositors lose up to pricePerShare amount of their deposit due to precision loss in integer division</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>1979</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-04-badger-citadel</source_link>
+      <quality_score>4</quality_score>
+      <tags>First Depositor Issue</tags>
+      <ingested_at>2026-02-19T04:57:21.601890+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="vault_yield" subcategory="first_depositor">
+    <pattern>First Depositor Share Inflation via Direct Transfer and Disproportionate Burn</pattern>
+    <exploit>
+      <protocol>Lybra Finance</protocol>
+      <loss>Theft of stETH collateral and protocol income; approximately 4 ETH stolen in example scenario with users unable to repay debt due to insufficient share allocation</loss>
+      <date>2023-06</date>
+      <severity>HIGH</severity>
+      <entry_function>excessIncomeDistribution</entry_function>
+      <steps>
+        <step index="1">Attacker deposits as first user to mint initial shares (e.g., 200e18+1 shares for 200e18+1 debt)</step>
+        <step index="2">Attacker transfers assets directly to protocol contract to simulate fake excess income (e.g., 0.2 stETH)</step>
+        <step index="3">Attacker calls excessIncomeDistribution to burn shares disproportionately, reducing own shares to 1 while totalSupply remains high (200e18+1)</step>
+        <step index="4">Subsequent depositors mint negligible shares (e.g., 19 shares for 4000eUSD debt) due to inflated totalSupply/totalShares ratio and integer division rounding</step>
+        <step index="5">Attacker exploits redemption/liquidation functions where share burn calculation rounds to zero, allowing asset extraction without burning shares</step>
+      </steps>
+      <code_snippet>uint256 sharesAmount = _EUSDAmount.mul(_totalShares).div(totalMintedEUSD); // Burns 200e18 shares, leaving 1
+// Later redemption: getSharesByMintedEUSD(210e18) = 210e18 * 20 / (4200e18+1) = 0</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Protocol must be in initial state with no existing deposits or minimal totalShares</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker must possess sufficient capital to make initial deposit and direct transfer of fake income</precondition>
+      <precondition type="timing" level="REQUIRED">Attack must be executed as first depositor before other users deposit significant liquidity</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must be able to call excessIncomeDistribution and redemption/liquidation functions</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">First depositor initializes totalSupply and totalShares at 1:1 ratio (e.g., 200e18+1)</step>
+      <step index="2">Direct asset transfer increases contract balance without minting corresponding shares, creating artificial excess income</step>
+      <step index="3">excessIncomeDistribution burns shares based on current ratio, creating extreme disparity where totalSupply (debt) &gt;&gt; totalShares</step>
+      <step index="4">Subsequent mint calculations use shares = amount * totalShares / totalSupply, which rounds down to zero or negligible values due to large ratio</step>
+      <step index="5">Attacker exploits reverse calculation in redemption (sharesToBurn = eusdAmount * totalShares / totalSupply) which rounds to zero, allowing asset withdrawal without share burn</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>21142</solodit_id>
+      <source_link>https://code4rena.com/reports/2023-06-lybra</source_link>
+      <quality_score>5</quality_score>
+      <tags>First Depositor Issue</tags>
+      <ingested_at>2026-02-19T04:57:57.610916+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="vault_yield" subcategory="first_depositor">
+    <pattern>First Depositor Vault Inflation Attack</pattern>
+    <exploit>
+      <protocol>Napier</protocol>
+      <loss>25% of victim deposit (2.5 ETH in demonstrated scenario)</loss>
+      <date>2024-01</date>
+      <severity>HIGH</severity>
+      <entry_function>prefundedDeposit</entry_function>
+      <steps>
+        <step index="1">Attacker deposits 1 wei of underlying asset to mint 1 share as the first depositor in an empty vault</step>
+        <step index="2">Attacker directly transfers substantial underlying assets to the vault contract to inflate totalAssets without minting new shares, manipulating exchange rate to 1 wei / (donated_amount + 1 wei)</step>
+        <step index="3">Victim deposits significant assets (e.g., 10 ETH) but receives only 1 wei of shares due to rounding down in the ERC4626 share calculation</step>
+        <step index="4">Attacker redeems their 1 wei share for 50% of total vault assets, recovering the donation plus approximately half of the victim's deposit</step>
+      </steps>
+      <code_snippet>function prefundedDeposit() external nonReentrant returns (uint256, uint256) {
+    uint256 assets = IWETH9(WETH).balanceOf(address(this)) - bufferEthCache;
+    uint256 shares = previewDeposit(assets);
+    if (assets == 0) return (0, 0);
+    if (shares == 0) revert ZeroShares();</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault totalSupply must be zero or extremely small (fresh deployment)</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must be able to execute transactions before the first legitimate deposit (frontrunning capability)</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Attacker must possess sufficient capital to donate assets for exchange rate manipulation while maintaining profit margin</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">ERC4626 vaults calculate shares using the formula shares = assets * totalSupply / totalAssets, which is highly sensitive to rounding when totalSupply is minimal</step>
+      <step index="2">Direct token transfers to the contract increase totalAssets (tracked via balanceOf) without minting corresponding shares, artificially inflating the exchange rate per share</step>
+      <step index="3">When totalSupply equals 1 wei and totalAssets is inflated to a large value, subsequent deposits of moderate size calculate to fractional shares that round down to 1 wei or zero</step>
+      <step index="4">The attacker redeems their disproportionately valuable initial share(s) for a percentage of the inflated total assets, extracting value from the rounding error and the victim's deposit</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>30578</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2024-01-napier-judging/issues/94</source_link>
+      <quality_score>5</quality_score>
+      <tags>ERC4626, First Depositor Issue, Vault</tags>
+      <ingested_at>2026-02-19T04:58:54.955873+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="vault_yield" subcategory="first_depositor">
+    <pattern>First Depositor Inflation Attack on Vault Shares</pattern>
+    <exploit>
+      <protocol>Notional</protocol>
+      <loss>Attacker profited 4999 BPT (approximately 50% of victim's deposit) via share value manipulation; victim lost 9999 BPT to rounding errors</loss>
+      <date>2022-09</date>
+      <severity>MEDIUM</severity>
+      <entry_function>BaseRewardPool4626.deposit(uint256 assets, address receiver)</entry_function>
+      <steps>
+        <step index="1">Attacker deposits 1 BPT as first depositor to mint 1 strategy token, establishing 1:1 ratio</step>
+        <step index="2">Attacker calls Aura reward pool deposit function with vault address as receiver, transferring 9999 BPT to inflate totalBPTHeld to 10000 while totalStrategyToken remains 1</step>
+        <step index="3">Victim deposits 19999 BPT but receives only 1 strategy token due to integer division rounding: (19999 * 1) / 10000 = 1</step>
+        <step index="4">Attacker redeems 1 strategy token to receive 14999 BPT, profiting from the inflated share price</step>
+      </steps>
+      <code_snippet>function _convertBPTClaimToStrategyTokens(StrategyContext memory context, uint256 bptClaim)
+    internal pure returns (uint256 strategyTokenAmount) {
+    if (context.totalBPTHeld == 0) {
+        return (bptClaim * uint256(Constants.INTERNAL_TOKEN_PRECISION)) / 
+            BalancerConstants.BALANCER_PRECISION;
+    }
+    strategyTokenAmount = (bptClaim * context.vaultState.totalStrategyTokenGlobal) / context.totalBPTHeld;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault must have zero prior deposits (totalBPTHeld == 0)</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must be able to deposit underlying assets to the yield pool/reward contract on behalf of the vault address</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Attacker must possess sufficient capital to significantly inflate the asset-to-share ratio (e.g., 10000x the initial deposit)</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Vault uses proportional share minting formula: shares = (deposit * totalSupply) / totalAssets</step>
+      <step index="2">First depositor mints minimum 1 share with minimum 1 asset, establishing baseline 1:1 ratio</step>
+      <step index="3">Attacker artificially inflates totalAssets by donating/directly depositing assets to the vault's underlying reward pool without receiving shares, creating extreme price per share (e.g., 10000:1)</step>
+      <step index="4">Subsequent victim's deposit calculation suffers precision loss due to integer division: (large_deposit * 1) / inflated_assets rounds down significantly</step>
+      <step index="5">Attacker redeems small share amount at inflated valuation to extract disproportionate assets, profiting from the rounding error</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3337</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-09-notional-judging/issues/70</source_link>
+      <quality_score>4</quality_score>
+      <tags>ERC4626, First Depositor Issue, Initial Deposit</tags>
+      <ingested_at>2026-02-19T04:59:31.352032+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="vault_yield" subcategory="first_depositor">
+    <pattern>First Depositor Inflation Attack</pattern>
+    <exploit>
+      <protocol>Mycelium</protocol>
+      <loss>Future depositors lose 100% of deposits due to rounding precision loss</loss>
+      <date>2022-10</date>
+      <severity>HIGH</severity>
+      <entry_function>deposit</entry_function>
+      <steps>
+        <step index="1">Attacker deposits 1 wei of underlying token as first depositor to mint initial shares with STARTING_SHARES_PER_LINK multiplier</step>
+        <step index="2">Attacker withdraws most shares leaving minimal supply, then transfers large amount of underlying tokens directly to vault to inflate pricePerShare to extreme values</step>
+        <step index="3">Future user deposits substantial amount but receives 0 shares due to integer division rounding in share calculation formula</step>
+      </steps>
+      <code_snippet>function convertToShares(uint256 _tokens) public view returns (uint256) {
+    uint256 tokenSupply = totalSupply();
+    if (tokenSupply == 0) {
+        return _tokens * STARTING_SHARES_PER_LINK;
+    }
+    return _tokens.mulDivDown(totalShares, tokenSupply);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault must have zero total supply (no prior deposits)</precondition>
+      <precondition type="access" level="REQUIRED">First depositor can deposit arbitrarily small amount without minimum shares constraint</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker can directly transfer underlying tokens to vault without triggering share minting</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">ERC4626 vault calculates shares using proportional formula: shares = amount * totalShares / totalAssets</step>
+      <step index="2">First depositor mints shares with initial ratio using STARTING_SHARES_PER_LINK multiplier, establishing baseline share supply</step>
+      <step index="3">Direct transfer of underlying tokens increases totalAssets without increasing totalShares, artificially inflating pricePerShare ratio</step>
+      <step index="4">Attacker withdraws majority of shares leaving minimal totalShares while maintaining high totalAssets, amplifying the exchange rate</step>
+      <step index="5">Future deposit amounts when divided by artificially inflated totalAssets result in zero shares due to integer division rounding downward</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3400</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-10-mycelium-judging/tree/main/001-H</source_link>
+      <quality_score>5</quality_score>
+      <tags>ERC4626, First Depositor Issue, Initial Deposit</tags>
+      <ingested_at>2026-02-19T05:00:10.968999+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="vault_yield" subcategory="first_depositor">
+    <pattern>First depositor share inflation leading to arithmetic overflow</pattern>
+    <exploit>
+      <protocol>Merit Circle</protocol>
+      <loss>Denial of service / funds locked - users unable to withdraw deposits due to revert on all mint and burn operations</loss>
+      <date>2022-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>deposit</entry_function>
+      <steps>
+        <step index="1">Attacker deposits 1 wei to mint 1 share, becoming the first depositor with minimal total supply</step>
+        <step index="2">Attacker distributes large reward amount (1000e18) to inflate pointsPerShare to approximately 3e59 via division by 1 wei share</step>
+        <step index="3">Subsequent victim deposits normal amount (100e18) triggering _correctPoints() calculation where _shares * pointsPerShare exceeds int256 limits</step>
+        <step index="4">All future mint and burn operations revert due to overflow, locking existing user funds in the contract</step>
+      </steps>
+      <code_snippet>pointsPerShare += amount * POINTS_MULTIPLIER / totalShares; // where POINTS_MULTIPLIER = type(uint128).max</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Contract total supply is zero or minimal (first depositor scenario)</precondition>
+      <precondition type="state" level="REQUIRED">Precision multiplier (POINTS_MULTIPLIER) set to extremely large value (~3.4e38)</precondition>
+      <precondition type="access" level="REQUIRED">No minimum deposit amount enforced for initial mint</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker possesses sufficient funds to donate large reward amount for inflation</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">pointsPerShare calculation uses a large POINTS_MULTIPLIER (type(uint128).max ≈ 3.4e38) for precision scaling</step>
+      <step index="2">First depositor can mint 1 wei of shares by depositing 1 wei, resulting in total supply of 1</step>
+      <step index="3">Donating 1000e18 rewards with only 1 share causes pointsPerShare to increase by 1000e18 * 3.4e38 / 1 ≈ 3.4e59</step>
+      <step index="4">When new user deposits 100e18 and receives ~150e18 shares, the calculation 150e18 * 3.4e59 ≈ 5.1e79 exceeds int256 max (~5.7e76)</step>
+      <step index="5">Overflow in _correctPoints() prevents all subsequent mint/burn operations, effectively locking the protocol</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3474</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-10-merit-circle-judging/issues/103</source_link>
+      <quality_score>4</quality_score>
+      <tags>Initial Deposit, Share Inflation</tags>
+      <ingested_at>2026-02-19T05:01:02.046594+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="vault_yield" subcategory="first_depositor">
+    <pattern>First Depositor Share Inflation</pattern>
+    <exploit>
+      <protocol>Rage Trade</protocol>
+      <loss>Value extraction from later depositors via rounding errors</loss>
+      <date>2022-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>deposit</entry_function>
+      <steps>
+        <step index="1">Attacker mints 1 share as first depositor to establish initial supply</step>
+        <step index="2">Attacker donates large amount of underlying assets directly to vault to inflate totalAssets without minting new shares</step>
+        <step index="3">Victim deposits amount smaller than the inflated asset-per-share ratio</step>
+        <step index="4">Exchange rate calculation rounds victim's shares down to zero due to integer division precision loss</step>
+        <step index="5">Attacker redeems their 1 share for proportional share of total assets including victim's deposit</step>
+      </steps>
+      <code_snippet>function convertToShares(uint256 assets) public view virtual returns (uint256) {
+    uint256 supply = totalSupply();
+    return supply == 0 ? assets : assets.mulDivDown(supply, totalAssets());
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault total supply is extremely low (typically 1 share)</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker can transfer underlying assets directly to vault without triggering share minting</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must be first depositor or vault must be uninitialized</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Vault exchange rate is calculated as totalSupply / totalAssets, establishing assets required per share</step>
+      <step index="2">First depositor mints 1 share then donates assets, inflating totalAssets while supply remains 1</step>
+      <step index="3">This manipulation creates extreme exchange rate where 1 share represents a large amount of assets</step>
+      <step index="4">Subsequent deposits smaller than this rate suffer integer division rounding down to zero shares</step>
+      <step index="5">Attacker redeems their single share for proportional amount of total vault assets including victim deposits</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3517</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-10-rage-trade-judging/issues/37</source_link>
+      <quality_score>4</quality_score>
+      <tags>First Depositor Issue, Rounding</tags>
+      <ingested_at>2026-02-19T05:01:41.018061+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="vault_yield" subcategory="first_depositor">
+    <pattern>ERC4626 First Depositor Inflation Attack</pattern>
+    <exploit>
+      <protocol>Sense</protocol>
+      <loss>Denial of service for future depositors due to prohibitively high share price barrier causing user attrition</loss>
+      <date>2022-11</date>
+      <severity>HIGH</severity>
+      <entry_function>mint(uint256 shares, address receiver)</entry_function>
+      <steps>
+        <step index="1">Attacker deposits minimal amount (e.g., 1 wei) to mint 1 share when vault totalSupply is zero</step>
+        <step index="2">Attacker directly transfers large quantity of underlying assets to the vault contract to inflate totalAssets without minting additional shares</step>
+        <step index="3">Future depositors must deposit assets proportional to the inflated totalAssets to receive shares, effectively requiring massive capital or receiving zero shares due to rounding</step>
+      </steps>
+      <code_snippet>function previewMint(uint256 shares) public view virtual returns (uint256) {
+    uint256 supply = totalSupply;
+    return supply == 0 ? shares : shares.mulDivUp(totalAssets(), supply);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault totalSupply must be 0 or minimal (first deposit state)</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker must possess sufficient capital to significantly inflate totalAssets relative to the initial minimal deposit</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Vault deposit function must be publicly accessible without restrictions on initial deposit size</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">ERC4626 vaults calculate minted shares using shares = assets * totalSupply / totalAssets when supply is non-zero</step>
+      <step index="2">By minting 1 share with minimal deposit then inflating totalAssets via direct transfer, the attacker manipulates the price per share to equal the inflated asset amount</step>
+      <step index="3">Subsequent depositors' share calculations divide their deposit by this inflated price, resulting in zero shares for normal deposit amounts due to integer division rounding</step>
+      <step index="4">This creates an effective denial-of-service or extortionate entry barrier, preventing legitimate users from participating unless they deposit massive capital</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3556</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-11-sense-judging/issues/50</source_link>
+      <quality_score>4</quality_score>
+      <tags>ERC4626, First Depositor Issue, Initial Deposit</tags>
+      <ingested_at>2026-02-19T05:02:27.484424+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="vault_yield" subcategory="first_depositor">
+    <pattern>First Depositor Share Price Inflation Attack</pattern>
+    <exploit>
+      <protocol>Numa</protocol>
+      <loss>Complete loss of user funds</loss>
+      <date>2024-12</date>
+      <severity>HIGH</severity>
+      <entry_function>mint</entry_function>
+      <steps>
+        <step index="1">Attacker deposits 1 wei of underlying asset as first depositor, receiving 1 wei of shares and establishing totalSupply of 1</step>
+        <step index="2">Attacker directly transfers large amount of underlying asset to vault contract address to inflate balanceOf(address(this)) without minting additional shares</step>
+        <step index="3">Victim deposits significant amount of assets, but share calculation divides by inflated exchange rate and rounds down to zero shares minted</step>
+        <step index="4">Attacker redeems 1 wei of shares to withdraw entire vault balance including donated funds and victim's deposit</step>
+      </steps>
+      <code_snippet>function exchangeRateStoredInternal() internal view returns (uint) {
+    uint _totalSupply = totalSupply;
+    if (_totalSupply == 0) {
+        return initialExchangeRateMantissa;
+    } else {
+        uint totalCash = getCash();
+        uint cashPlusBorrowsMinusReserves = totalCash + totalBorrows - totalReserves;
+        return (cashPlusBorrowsMinusReserves * expScale) / _totalSupply;
+    }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Total supply of shares must be zero (first deposit scenario)</precondition>
+      <precondition type="timing" level="REQUIRED">Attacker must be able to front-run the first legitimate depositor transaction</precondition>
+      <precondition type="state" level="REQUIRED">Exchange rate calculation relies on balanceOf(address(this)) which includes direct transfers</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Attacker must possess sufficient capital to donate for meaningful price inflation</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Vault calculates exchange rate as total cash divided by total shares outstanding, where total cash includes balanceOf(address(this))</step>
+      <step index="2">When total supply is zero, attacker establishes 1:1 ratio by depositing 1 wei to receive 1 wei share</step>
+      <step index="3">Direct donation of assets to contract increases cash balance without increasing share supply, causing exchange rate to inflate dramatically</step>
+      <step index="4">Subsequent depositor's share allocation equals depositAmount divided by inflatedExchangeRate, which rounds to zero due to integer division</step>
+      <step index="5">Attacker redeems single share to withdraw entire pool balance, effectively stealing victim's deposit and original donation</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>45277</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2024-12-numa-audit-judging/issues/253</source_link>
+      <quality_score>5</quality_score>
+      <tags>First Depositor Issue</tags>
+      <ingested_at>2026-02-19T05:02:58.908621+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="vault_yield" subcategory="first_depositor">
+    <pattern>First Depositor Share Price Inflation</pattern>
+    <exploit>
+      <protocol>Redacted Cartel</protocol>
+      <loss>pxGMX and pxGLP tokens stolen from depositors via manipulated share redemption</loss>
+      <date>2022-11</date>
+      <severity>HIGH</severity>
+      <entry_function>deposit</entry_function>
+      <steps>
+        <step index="1">Attacker deposits 1 wei as first depositor to mint 1 share while vault totalSupply is zero</step>
+        <step index="2">Attacker transfers large quantity of underlying tokens directly to vault contract to inflate totalAssets without minting additional shares</step>
+        <step index="3">Victim deposits significant amount but receives only 1 share due to rounding down in convertToShares calculation (assets * 1 / inflatedBalance)</step>
+        <step index="4">Attacker redeems 1 share to claim half of vault assets, extracting value from victim's deposit</step>
+      </steps>
+      <code_snippet>function convertToShares(uint256 assets)
+    public
+    view
+    virtual
+    returns (uint256)
+{
+    uint256 supply = totalSupply;
+    return supply == 0 ? assets : assets.mulDivDown(supply, totalAssets());
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault totalSupply must be zero (no existing shares)</precondition>
+      <precondition type="access" level="REQUIRED">Direct transfer of underlying tokens to vault contract must be permitted without minting shares</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Attacker must possess sufficient capital to inflate share price significantly above victim's deposit amount</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">ERC4626 vaults use proportional share calculation where shares = assets * totalSupply / totalAssets, with special case returning assets when totalSupply is zero</step>
+      <step index="2">First depositor mints minimal shares (1 wei) by depositing 1 wei, establishing extremely low share count</step>
+      <step index="3">Direct asset transfer inflates totalAssets while share count remains constant, causing each share to represent disproportionately large underlying value</step>
+      <step index="4">Subsequent depositors suffer rounding errors in share calculation due to integer division when converting assets to shares against inflated denominator</step>
+      <step index="5">Attacker redeems minimal share holdings to extract proportional share of inflated vault balance, effectively stealing difference between victim's deposit and received shares</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6036</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-11-redactedcartel</source_link>
+      <quality_score>5</quality_score>
+      <tags>First Depositor Issue</tags>
+      <ingested_at>2026-02-19T05:03:40.313411+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="vault_yield" subcategory="first_depositor">
+    <pattern>First depositor share inflation attack</pattern>
+    <exploit>
+      <protocol>Caviar</protocol>
+      <loss>Denial of service; depositors receive zero shares causing effective fund locking</loss>
+      <date>2022-12</date>
+      <severity>HIGH</severity>
+      <entry_function>add(), addQuote()</entry_function>
+      <steps>
+        <step index="1">Attacker mints 1 wei LP token by depositing 1 wei of baseToken and 1 wei fractionalToken as the first liquidity provider</step>
+        <step index="2">Attacker directly transfers large amounts of both tokens to the pair contract to inflate reserves without minting additional LP tokens</step>
+        <step index="3">Subsequent users depositing amounts smaller than the inflated reserve ratio receive zero LP tokens due to integer division truncation</step>
+      </steps>
+      <code_snippet>uint256 baseTokenShare = (baseTokenAmount * lpTokenSupply) / baseTokenReserves();
+uint256 fractionalTokenShare = (fractionalTokenAmount * lpTokenSupply) / fractionalTokenReserves();
+return Math.min(baseTokenShare, fractionalTokenShare);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">LP token total supply is minimal (typically 1 wei) immediately after initialization</precondition>
+      <precondition type="state" level="REQUIRED">Pool reserves can be inflated via direct token transfers without triggering minting logic</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker possesses sufficient capital to significantly inflate reserve ratios relative to total supply</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The share calculation formula determines mint amount by scaling the deposit proportionally against existing reserves and total supply</step>
+      <step index="2">When total supply is 1 wei but reserves are artificially inflated to large values via direct donation, the ratio supply/reserves approaches zero</step>
+      <step index="3">Integer division of (deposit_amount * 1) / large_reserve truncates all values below the reserve threshold to zero</step>
+      <step index="4">This rounding error causes subsequent legitimate deposits to receive zero shares, effectively breaking the vault's core deposit functionality</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6098</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-12-caviar</source_link>
+      <quality_score>5</quality_score>
+      <tags>First Depositor Issue</tags>
+      <ingested_at>2026-02-19T05:04:20.297021+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="vault_yield" subcategory="first_depositor">
+    <pattern>First Depositor Share Inflation Attack</pattern>
+    <exploit>
+      <protocol>Maple Finance</protocol>
+      <loss>0.5M USDC (in example scenario)</loss>
+      <date>N/A</date>
+      <severity>HIGH</severity>
+      <entry_function>deposit(uint256 assets)</entry_function>
+      <steps>
+        <step index="1">Attacker front-runs victim by depositing minimum amount (1 wei) to mint exactly 1 share when totalSupply is zero</step>
+        <step index="2">Attacker transfers large quantity of underlying assets directly to pool contract, artificially inflating totalAssets without increasing totalSupply</step>
+        <step index="3">Victim deposits intended amount but receives only 1 share due to rounding down in the share calculation formula (division by inflated totalAssets)</step>
+        <step index="4">Attacker withdraws their 1 share, receiving proportional share of total pool assets (approximately 50% of combined deposits)</step>
+      </steps>
+      <code_snippet>(shares_ * totalAssets()) / totalSupply_</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">totalSupply must be zero (first deposit scenario)</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must be able to observe and front-run pending deposit transaction in mempool</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker must possess sufficient capital to transfer amount comparable to victim's intended deposit</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">Victim transaction must be submitted but not yet mined, allowing front-running</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Share-based vaults calculate minted shares using formula: (depositAmount * totalSupply) / totalAssets</step>
+      <step index="2">When totalSupply is zero, first depositor receives shares equal to assets deposited (1:1 ratio), establishing initial share supply</step>
+      <step index="3">Attacker exploits rounding by establishing minimal share supply (1 share) then inflating totalAssets via direct transfer, creating extreme share value</step>
+      <step index="4">Subsequent depositors' calculations suffer rounding errors where (largeAmount * 1) / inflatedTotal truncates to 1 share</step>
+      <step index="5">Attacker's single share represents 50% or more of total supply, allowing withdrawal of disproportionate asset share including victim's principal</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6949</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/MapleV2.pdf</source_link>
+      <quality_score>4</quality_score>
+      <tags>First Depositor Issue</tags>
+      <ingested_at>2026-02-19T05:04:57.546551+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="vault_yield" subcategory="first_depositor">
+    <pattern>First Depositor Share Price Manipulation</pattern>
+    <exploit>
+      <protocol>Astaria</protocol>
+      <loss>Rounding-induced loss of deposit assets for subsequent depositors</loss>
+      <date/>
+      <severity>Medium</severity>
+      <entry_function>deposit</entry_function>
+      <steps>
+        <step index="1">Attacker monitors vault contract to detect totalSupply == 0 (uninitialized state)</step>
+        <step index="2">Attacker calls deposit() with 1 wei of assets to establish an extreme share-to-asset ratio (1:1e18)</step>
+        <step index="3">Attacker may directly transfer additional assets to the vault to further inflate the share price</step>
+        <step index="4">Victim deposits assets where the amount is less than the manipulated price per share</step>
+        <step index="5">Vault calculates shares using assets * totalSupply / totalAssets, which rounds down to zero, resulting in loss of victim's deposit</step>
+      </steps>
+      <code_snippet>function mint(
+    uint256 shares,
+    address receiver
+) public virtual returns (uint256 assets) {
+    // assets is 10e18, or 10 WETH, whenever totalSupply() == 0
+    assets = previewMint(shares); // No need to check for rounding error, previewMint rounds up.
+    // Need to transfer before minting or ERC777s could reenter.
+    // minter transfers 10 WETH to the vault
+    ERC20(asset()).safeTransferFrom(msg.sender, address(this), assets);
+    // shares received are based on user input
+    _mint(receiver, shares);
+    emit Deposit(msg.sender, receiver, assets, shares);
+    afterDeposit(assets, shares);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault totalSupply must be zero (uninitialized state)</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must execute deposit or mint before any legitimate user</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker must possess minimum asset amount to establish initial position (e.g., 1 wei or 10 WETH depending on function)</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">ERC4626 vaults calculate share price dynamically based on the ratio of totalAssets to totalSupply</step>
+      <step index="2">When totalSupply is zero, the first deposit/mint establishes the baseline conversion ratio without reference to existing liquidity</step>
+      <step index="3">An attacker can exploit this by depositing minimal assets (1 wei) to receive disproportionate shares, creating an extreme ratio</step>
+      <step index="4">Subsequent depositors calling deposit() with amounts smaller than the manipulated price-per-share will have their share calculation round down to zero</step>
+      <step index="5">This results in the vault retaining the victim's deposited assets while minting zero shares, constituting a direct loss of funds</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7321</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Astaria-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>First Depositor Issue</tags>
+      <ingested_at>2026-02-19T05:05:52.631612+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="vault_yield" subcategory="first_depositor">
+    <pattern>First depositor share inflation via direct asset donation</pattern>
+    <exploit>
+      <protocol>GoGoPool</protocol>
+      <loss>Theft of depositor funds via share dilution (500 AVAX stolen in POC)</loss>
+      <date>2022-12</date>
+      <severity>HIGH</severity>
+      <entry_function>depositAVAX</entry_function>
+      <steps>
+        <step index="1">Attacker deposits 1 wei of underlying asset to mint 1 share when totalSupply is zero</step>
+        <step index="2">Attacker transfers large amount of underlying assets directly to vault contract (donation)</step>
+        <step index="3">Attacker calls syncRewards to update exchange rate based on inflated totalAssets</step>
+        <step index="4">Attacker waits minimal time (exploiting reward cycle rounding) for rate to fully inflate</step>
+        <step index="5">Subsequent depositors receive zero shares or heavily diluted shares due to extreme exchange rate</step>
+        <step index="6">Attacker withdraws assets proportional to inflated share price, stealing from later depositors</step>
+      </steps>
+      <code_snippet>function convertToShares(uint256 assets) public view virtual returns (uint256) {
+    uint256 supply = totalSupply;
+    return supply == 0 ? assets : assets.mulDivDown(supply, totalAssets());
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault totalSupply is zero or sufficiently small (first deposit scenario)</precondition>
+      <precondition type="access" level="REQUIRED">Attacker can front-run vault initialization or first legitimate deposit</precondition>
+      <precondition type="state" level="REQUIRED">Exchange rate calculation uses totalAssets() which includes direct transfers without corresponding share mints</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">Reward synchronization mechanism can be triggered by attacker after donation</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">ERC-4626 vaults calculate shares using formula: shares = assets * totalSupply / totalAssets when supply &gt; 0, otherwise shares = assets</step>
+      <step index="2">Direct asset transfers to vault address increase totalAssets() balance without increasing totalSupply, artificially inflating the exchange rate</step>
+      <step index="3">Attacker mints 1 share with minimal deposit (1 wei), then donates large amount to create extreme exchange rate where 1 share equals large asset value</step>
+      <step index="4">Subsequent depositors' share calculations divide by the inflated totalAssets, causing integer division to round down to zero or negligible amounts</step>
+      <step index="5">Attacker redeems single share for proportionally large slice of total assets, effectively stealing the donated amount from the shared pool at the expense of later depositors</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>8826</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-12-gogopool</source_link>
+      <quality_score>5</quality_score>
+      <tags>First Depositor Issue, Front-Running, Share Inflation</tags>
+      <ingested_at>2026-02-19T05:07:03.433052+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

@@ -1,0 +1,94 @@
+{
+  "assignment": {
+    "category": "business_logic",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "business_logic.state_update_ordering"
+    ],
+    "subcategory": "state_update_ordering"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2023-01-ajna-judging/issues/124 \n\n## Found by \nberndartmueller\n\n## Summary\n\nTwo extraordinary proposals proposed at similar times (while no other extraordinary proposals are executed) can request the same amount of tokens (`proposal.tokensRequested`). But if the second proposal is proposed **after** the first proposal is successfully funded and executed, the second proposal could not request the same amount of tokens. It would have to be lower due to `ExtraordinaryFunding.sol#L86`.\n\n## Vulnerability Detail\n\nProposing an extraordinary funding proposal with the `ExtraordinaryFunding.proposeExtraordinary` function verifies that the requested token amount is within (less than) a certain limit in `ExtraordinaryFunding.sol#L86`. The limit is based on the treasury Ajna token balance and decreases with an increasing number of funded extraordinary proposals. A maximum number of **10** extraordinary proposals can be funded.\n\nIf multiple extraordinary proposals are proposed while the number of funded proposals is unchanged, the limit for the tokens requested is the same for those proposals. At a later time, if those proposals pass voting, the proposals are executed and receive the requested (stale) token amount.\n\n## Impact\n\nThe requested token amount of an extraordinary proposal is not checked when executing if it's within the same limits imposed by L86.\n\nIf another extraordinary proposal was successfully funded and executed in the meantime of the 1 month voting period for the proposal, the limit for the requested token amount is already lower than the `proposal.tokensRequested` amount.\n\nThis means that if multiple extraordinary proposals are proposed at a similar time and pass voting, the `tokensRequested` amount is stale and potentially too much.\n\n## Code Snippet\n\n[ecosystem-coordination/src/grants/base/ExtraordinaryFunding.sol#L86](https://github.com/sherlock-audit/2023-01-ajna/blob/main/ecosystem-coordination/src/grants/base/ExtraordinaryFunding.sol#L86)\n\n```solidity\n067: function proposeExtraordinary(\n068:     uint256 endBlock_,\n069:     address[] memory targets_,\n070:     uint256[] memory values_,\n071:     bytes[] memory calldatas_,\n072:     string memory description_) external returns (uint256 proposalId_) {\n073:\n074:     proposalId_ = hashProposal(targets_, values_, calldatas_, keccak256(bytes(description_)));\n075:\n076:     if (extraordinaryFundingProposals[proposalId_].proposalId != 0) revert ProposalAlreadyExists();\n077:\n078:     // check proposal length is within limits of 1 month maximum and it hasn't already been submitted\n079:     if (block.number + MAX_EFM_PROPOSAL_LENGTH < endBlock_ || extraordinaryFundingProposals[proposalId_].proposalId != 0) {\n080:         revert ExtraordinaryFundingProposalInvalid();\n081:     }\n082:\n083:     uint256 totalTokensRequested = _validateCallDatas(targets_, values_, calldatas_);\n084:\n085:     // check tokens requested is within limits\n086:     if (totalTokensRequested > getSliceOfTreasury(Maths.WAD - _getMinimumThresholdPercentage())) revert ExtraordinaryFundingProposalInvalid();\n087:\n088:     // store newly created proposal\n089:     ExtraordinaryFundingProposal storage newProposal = extraordinaryFundingProposals[proposalId_];\n090:     newProposal.proposalId      = proposalId_;\n091:     newProposal.startBlock      = block.number;\n092:     newProposal.endBlock        = endBlock_;\n093:     newProposal.tokensRequested = totalTokensRequested;\n094:\n095:     emit ProposalCreated(\n096:         proposalId_,\n097:         msg.sender,\n098:         targets_,\n099:         values_,\n100:         new string[](targets_.length),\n101:         calldatas_,\n102:         block.number,\n103:         endBlock_,\n104:         description_);\n105: }\n106:\n```\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nConsider re-checking the `tokensRequested` amount when executing an extraordinary proposal and make sure it's within the same or similar limits as when proposing.",
+    "contest_id": "32",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/32",
+    "contest_prize_txt": "75000 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 5,
+    "github_link": "https://github.com/sherlock-audit/2023-01-ajna-judging/issues/124",
+    "id": "6302",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "berndartmueller"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Don't update state"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "46",
+    "protocol_name": "Ajna",
+    "protocols_protocol": {
+      "name": "Ajna",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Launchpad"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Synthetics"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "m-5-extraordinary-proposals-can-receive-more-tokens-than-eligible-sherlock-ajna-ajna-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Ajna",
+    "summary": "\nThis bug report concerns the Ajna token balance and the ability for two extraordinary proposals to request the same amount of tokens. The vulnerability is found in the `ExtraordinaryFunding.sol#L86` code snippet, which states that the limit for the tokens requested is based on the treasury Ajna token balance and decreases with an increasing number of funded extraordinary proposals. This means that if multiple extraordinary proposals are proposed at a similar time and pass voting, the `tokensRequested` amount is stale and potentially too much.\n\nThe impact of this vulnerability is that the requested token amount of an extraordinary proposal is not checked when executing if it's within the same limits imposed by L86. If another extraordinary proposal was successfully funded and executed in the meantime of the 1 month voting period for the proposal, the limit for the requested token amount is already lower than the `proposal.tokensRequested` amount.\n\nThe recommendation to address this vulnerability is to consider re-checking the `tokensRequested` amount when executing an extraordinary proposal and make sure it's within the same or similar limits as when proposing. This bug was found manually by berndartmueller.",
+    "title": "M-5: Extraordinary proposals can receive more tokens than eligible"
+  }
+}

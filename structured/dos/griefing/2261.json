@@ -1,0 +1,59 @@
+{
+  "entry_id": "dos/griefing#2261",
+  "category": "dos",
+  "subcategory": "griefing",
+  "vulnerability_pattern": "Unbounded Gas Griefing via Dust Deposits",
+  "exploit_instance": {
+    "protocol": "FactoryDAO",
+    "loss": "Unbounded gas costs for pool owner (griefing)",
+    "date": "2022-05",
+    "severity": "MEDIUM",
+    "entry_function": "deposit",
+    "steps": [
+      "Attacker calls deposit() repeatedly with minimal amounts (1 wei) to create numerous receipt entries",
+      "Attacker leaves these dust deposits in the pool, keeping totalDepositsWei > 0",
+      "Owner attempts to call withdrawExcessRewards() which reverts due to totalDepositsWei != 0 requirement",
+      "Owner must individually withdraw each dust receipt via withdraw() incurring linear gas costs proportional to receipt count"
+    ],
+    "code_snippet": "require(pool.totalDepositsWei == 0, 'Cannot withdraw until all deposits are withdrawn');"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "pool.totalDepositsWei > 0 due to existence of unwithdrawn receipts",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "No minimum deposit amount enforced on deposit() function",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Cost of gas for attacker to create deposits is less than damage to owner",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The function withdrawExcessRewards() contains a require statement that enforces pool.totalDepositsWei == 0",
+    "The deposit() function allows arbitrary deposit amounts without a minimum threshold, permitting 1 wei deposits",
+    "An attacker can exploit this by creating many receipts with negligible capital, permanently keeping totalDepositsWei > 0",
+    "To access excess rewards, the owner must first withdraw all deposits by iterating through each receipt individually",
+    "This creates a linear gas cost for the owner that scales with the number of dust receipts, effectively causing a DoS"
+  ],
+  "metadata": {
+    "solodit_id": "2261",
+    "source_link": "https://code4rena.com/reports/2022-05-factorydao",
+    "quality_score": 4,
+    "tags": [
+      "DOS",
+      "Dust"
+    ],
+    "ingested_at": "2026-02-18T23:33:55.598244+00:00",
+    "title": "[M-18] DoS: Attacker may significantly increase the cost of withdrawExcessRewards() by creating a significant number of excess receipts",
+    "impact": "MEDIUM"
+  }
+}

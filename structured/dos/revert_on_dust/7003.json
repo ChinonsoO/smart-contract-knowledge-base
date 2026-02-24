@@ -1,0 +1,63 @@
+{
+  "entry_id": "dos/revert_on_dust#7003",
+  "category": "dos",
+  "subcategory": "revert_on_dust",
+  "vulnerability_pattern": "Revert on Dust via External Balance Manipulation in Vesting Calculation",
+  "exploit_instance": {
+    "protocol": "Liquid Collective",
+    "loss": "Denial of Service (temporary freeze of vesting releases, revocations, and releasable amount calculations until schedule end)",
+    "date": "N/A",
+    "severity": "HIGH",
+    "entry_function": "transfer",
+    "steps": [
+      "Attacker identifies the deterministic escrow address of a target vesting schedule",
+      "Attacker transfers 1 wei (dust amount) of the token directly to the escrow address",
+      "When the beneficiary calls release or the creator calls revoke, the contract subtracts the inflated escrow balance from the vested amount, causing an underflow revert",
+      "The vesting operations remain blocked until the vesting end timestamp is reached, bypassing the vulnerable code path"
+    ],
+    "code_snippet": "uint256 releasedAmount = _computeVestedAmount(_vestingSchedule, _vestingSchedule.end) - balanceOf(_escrow);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Escrow token balance must be strictly greater than the computed vested amount at the time of the call",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must be able to send tokens to the escrow contract address (no access control on ERC20 receive)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attack must be executed before the vesting schedule end time to trigger the vulnerable code branch",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must hold at least 1 wei of the token to perform the transfer",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The vesting contract derives the releasable token amount by computing the difference between the theoretically vested amount and the current escrow balance, implicitly assuming the escrow holds only tokens allocated by the vesting logic.",
+    "Because the escrow address is deterministic or publicly known, any external actor can increase its balance by transferring minimal dust amounts (1 wei) directly via the ERC20 transfer function.",
+    "This external balance increase invalidates the accounting assumption, causing the subtraction operation `(vestedAmount - escrowBalance)` to underflow when `escrowBalance > vestedAmount`.",
+    "The underflow triggers a revert, effectively blocking vesting releases, revocations, and balance computations until the vesting period concludes and the code path bypasses the subtraction."
+  ],
+  "metadata": {
+    "solodit_id": "7003",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/LiquidCollective2-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Revert By Sending Dust"
+    ],
+    "ingested_at": "2026-02-18T23:52:03.172484+00:00",
+    "title": "A malicious user could DOS a vesting schedule by sending only 1 wei ofTLCto the vesting escrow address",
+    "impact": "HIGH"
+  }
+}

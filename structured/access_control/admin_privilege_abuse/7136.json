@@ -1,0 +1,59 @@
+{
+  "entry_id": "access_control/admin_privilege_abuse#7136",
+  "category": "access_control",
+  "subcategory": "admin_privilege_abuse",
+  "vulnerability_pattern": "Privileged role renunciation can leave a system with no remaining administrators/owners, permanently disabling critical governance operations and causing fund lock or operational denial-of-service.",
+  "exploit_instance": {
+    "protocol": "Connext (Spearbit audit)",
+    "loss": "Operational denial-of-service (inability to unpause/recover after fraud resolution) and potential permanent locking of accumulated admin fees in swap-related contracts due to absence of any authorized withdrawer.",
+    "date": "unknown",
+    "severity": "HIGH",
+    "entry_function": "renounceOwnership() and revokeRole(...)",
+    "steps": [
+      "Owner calls renounceOwnership() on one or more governance-critical contracts, leaving them without an owner and disabling owner-only functions (e.g., unpause/recovery actions).",
+      "The remaining privileged account(s) call revokeRole(...) to remove/renounce the last Admin role (or otherwise reduce Admin set to zero).",
+      "With zero Owner and zero Admin, admin-only maintenance and recovery operations become impossible; critical actions (e.g., withdrawing accumulated admin fees, re-enabling paused components) can no longer be executed.",
+      "As the system continues operating, admin fees accrue in swap utility contracts but become irretrievable because the authorized withdrawal path requires Admin/Owner privileges that no longer exist."
+    ],
+    "code_snippet": "function renounceOwnership() external onlyOwner { _transferOwnership(address(0)); }\n\nfunction revokeRole(bytes32 role, address account) external onlyRole(getRoleAdmin(role)) { _revokeRole(role, account); }"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "An account with Owner privileges must be able to call renounceOwnership() (or equivalent) on governance-critical contracts.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "At least one account with Admin privileges must be able to call revokeRole(...) such that the Admin set can be reduced to zero (no safeguard preventing last-admin removal).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Critical operations (e.g., unpause/recovery, fee withdrawal) are gated behind Owner/Admin checks and have no alternative emergency access once roles are removed.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Some contracts expose privileged self-removal functions (ownership renunciation and admin role revocation) inherited from shared access-control bases.",
+    "If ownership is renounced, owner-only operational controls become permanently unavailable, which can prevent recovery actions such as unpausing or re-adding components after incident handling.",
+    "If the last remaining Admin also revokes its own role (or is revoked), the system can reach a terminal state with zero privileged actors.",
+    "In that terminal state, any functionality requiring Owner/Admin authorization (including withdrawing accumulated admin fees and other critical maintenance) is effectively bricked, leading to operational DoS and potential fund lock."
+  ],
+  "metadata": {
+    "solodit_id": "7136",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/ConnextNxtp-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Admin",
+      "DOS",
+      "Ownership"
+    ],
+    "ingested_at": "2026-02-18T17:43:43.895851+00:00",
+    "title": "Renouncing ownership or admin role could affect the normal operation of Connext",
+    "impact": "HIGH"
+  }
+}

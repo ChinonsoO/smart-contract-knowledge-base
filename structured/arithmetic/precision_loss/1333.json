@@ -1,0 +1,57 @@
+{
+  "entry_id": "arithmetic/precision_loss#1333",
+  "category": "arithmetic",
+  "subcategory": "precision_loss",
+  "vulnerability_pattern": "Precision loss from mixing fixed-point (1e18) pricing with token-decimal scaling in integer division, causing truncation to zero or mis-scaled amounts for non-18-decimal tokens",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Incorrect token allocation to the liquidity pool (can allocate 0 or too few tokens for non-18-decimal tokens when floor price adjustment triggers), breaking sale/pairing economics",
+    "date": "2022",
+    "severity": "HIGH",
+    "entry_function": "LaunchEvent.createPair",
+    "steps": [
+      "Configure a sale token with decimals != 18 and a floorPrice expressed in 1e18 fixed-point AVAX units per token.",
+      "Raise an amount of WAVAX such that the computed actual price is below the floorPrice, triggering the branch that recomputes tokenAllocated to match the raised WAVAX at the floor price.",
+      "Due to using 10**token.decimals() instead of 1e18 in the tokenAllocated formula, integer division truncates severely (potentially to 0), resulting in zero/too-low tokens allocated to the pool instead of the correct proportional amount."
+    ],
+    "code_snippet": "tokenAllocated = (wavaxReserve * 10**token.decimals()) / floorPrice;"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The sale token uses decimals that are not 18 (e.g., 6, 8, 9), and floorPrice is defined as AVAX per token scaled to 1e18.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The floor price is not reached, i.e., floorPrice > (wavaxReserve * 1e18) / tokenAllocated, so the contract enters the branch that recalculates tokenAllocated using floorPrice.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Raised WAVAX is low enough relative to floorPrice and token decimals such that (wavaxReserve * 10**decimals) / floorPrice truncates to an under-allocation (including zero).",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The system represents price (floorPrice) in 1e18 fixed-point units, implying computations that invert price should also use 1e18 scaling.",
+    "When the floor price is not met, the contract attempts to reduce tokenAllocated so the implied pool price equals floorPrice.",
+    "The implemented formula multiplies wavaxReserve by 10**token.decimals(), mixing token unit scaling with a 1e18-scaled price, which is dimensionally inconsistent for tokens with decimals != 18.",
+    "Because Solidity integer division truncates, the mismatch can drive tokenAllocated to 0 or an incorrectly small value, whereas the correct computation is tokenAllocated = (wavaxReserve * 1e18) / floorPrice."
+  ],
+  "metadata": {
+    "solodit_id": "1333",
+    "source_link": "https://code4rena.com/reports/2022-01-trader-joe",
+    "quality_score": 4,
+    "tags": [
+      "Decimals",
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T17:59:24.997706+00:00",
+    "title": "[H-02] Wrong token allocation computation for token decimals != 18 if floor price not reached",
+    "impact": "HIGH"
+  }
+}

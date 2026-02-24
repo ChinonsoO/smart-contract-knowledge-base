@@ -1,0 +1,144 @@
+{
+  "assignment": {
+    "category": "business_logic",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "business_logic.missing_validation"
+    ],
+    "subcategory": "missing_validation"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2023-01-cooler-judging/issues/263 \n\n## Found by \ntsvetanovv, rvierdiiev, ck, zaskoh, Allarious, Trumpero, Breeje, berndartmueller, jonatascm, Deivitto\n\n## Summary\n\nDue to precision issues when repaying a loan with small amounts of debt tokens, the `loan.amount` can be reduced whereas the `loan.collateral` remains unchanged. This can lead to underflowing in the `roll` function.\n\n## Vulnerability Detail\n\nThe `decollateralized` calculation in the `repay` function rounds down to zero if the `repaid` amount is small enough. This allows iteratively repaying a loan with very small amounts of debt tokens without reducing the collateral.\n\nThe consequence is that the `roll` function can revert due to underflowing the `newCollateral` calculation once the `loan.collateral` is greater than `collateralFor(loan.amount, req.loanToCollateral)` (`loan.amount` is reduced by repaying the loan)\n\nAs any ERC-20 tokens with different decimals can be used, this precision issue is amplified if the decimals of the collateral and debt tokens differ greatly.\n\n## Impact\n\nThe `roll` function can revert due to underflowing the `newCollateral` calculation if the `repay` function is (iteratively) called with small amounts of debt tokens.\n\n## Code Snippet\n\n[Cooler.sol#L114](https://github.com/sherlock-audit/2023-01-cooler/blob/main/src/Cooler.sol#L114)\n\n```solidity\nfunction repay (uint256 loanID, uint256 repaid) external {\n    Loan storage loan = loans[loanID];\n\n    if (block.timestamp > loan.expiry)\n        revert Default();\n\n    uint256 decollateralized = loan.collateral * repaid / loan.amount; // @audit-info (10e18 * 10) / 1_000e18 = 0 (rounds down due to imprecision)\n\n    if (repaid == loan.amount) delete loans[loanID];\n    else {\n        loan.amount -= repaid;\n        loan.collateral -= decollateralized;\n    }\n\n    debt.transferFrom(msg.sender, loan.lender, repaid);\n    collateral.transfer(owner, decollateralized);\n}\n```\n\n[Cooler.sol#L139](https://github.com/sherlock-audit/2023-01-cooler/blob/main/src/Cooler.sol#L139)\n\nCalculating `newCollateral` in L139 can potentially revert due to underflowing if `loan.collateral` is greater than the required collateral (`collateralFor(loan.amount, req.loanToCollateral) `).\n\nA malicious user can use the imprecision issue in the `repay` function in L114 to repay small amounts of debt tokens (`loan.collateral * repaid` < `loan.amount`), which leads to no reduction of loan collateral, whereas the `loan.amount` is reduced.\n\nThis will prevent the `roll` function from being called.\n\n```solidity\nfunction roll (uint256 loanID) external {\n    Loan storage loan = loans[loanID];\n    Request memory req = loan.request;\n\n    if (block.timestamp > loan.expiry)\n        revert Default();\n\n    if (!loan.rollable)\n        revert NotRollable();\n\n    uint256 newCollateral = collateralFor(loan.amount, req.loanToCollateral) - loan.collateral;\n    uint256 newDebt = interestFor(loan.amount, req.interest, req.duration);\n\n    loan.amount += newDebt;\n    loan.expiry += req.duration;\n    loan.collateral += newCollateral;\n\n    collateral.transferFrom(msg.sender, address(this), newCollateral);\n}\n```\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nConsider preventing the loan from being repaid if the amount of returned collateral tokens is zero (i.e., `decollateralized == 0`).\n\n## Discussion\n\n**hrishibhat**\n\nSponsor comment:\n\n> Good Spot.",
+    "contest_id": "36",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/36",
+    "contest_prize_txt": "10000 USDC",
+    "finders_count": 10,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 4,
+    "github_link": "https://github.com/sherlock-audit/2023-01-cooler-judging/issues/263",
+    "id": "6284",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Deivitto"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "tsvetanovv"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "berndartmueller"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ck"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Trumpero"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Breeje"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Allarious"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "rvierdiiev"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "jonatascm"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "zaskoh"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Missing Check"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Overflow/Underflow"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "54",
+    "protocol_name": "Cooler",
+    "protocols_protocol": {
+      "name": "Cooler",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "NFT Lending"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "m-3-repaying-loans-with-small-amounts-of-debt-tokens-can-lead-to-underflowing-in-the-roll-function-sherlock-cooler-cooler-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "cooler",
+    "summary": "\nThis bug report is about an issue found in the `roll` function of the Cooler contract. The issue arises when repaying a loan with small amounts of debt tokens, which can lead to underflowing in the `roll` function. The `decollateralized` calculation in the `repay` function rounds down to zero if the `repaid` amount is small enough. This allows iteratively repaying a loan with very small amounts of debt tokens without reducing the collateral. The consequence is that the `roll` function can revert due to underflowing the `newCollateral` calculation once the `loan.collateral` is greater than `collateralFor(loan.amount, req.loanToCollateral)`. This precision issue is amplified if the decimals of the collateral and debt tokens differ greatly.\n\nThe impact is that the `roll` function can revert due to underflowing the `newCollateral` calculation if the `repay` function is (iteratively) called with small amounts of debt tokens. The recommendation is to consider preventing the loan from being repaid if the amount of returned collateral tokens is zero (i.e., `decollateralized == 0`). The bug was found by tsvetanovv, rvierdiiev, ck, zaskoh, Allarious, Trumpero, Breeje, berndartmueller, jonatascm, Deivitto and was manually reviewed.",
+    "title": "M-3: Repaying loans with small amounts of debt tokens can lead to underflowing in the `roll` function"
+  }
+}

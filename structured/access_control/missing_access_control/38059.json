@@ -1,0 +1,65 @@
+{
+  "entry_id": "access_control/missing_access_control#38059",
+  "category": "access_control",
+  "subcategory": "missing_access_control",
+  "vulnerability_pattern": "Missing access control on state-mutating referral configuration allows arbitrary users to write referral relationships and fee-split parameters for any account, enabling unauthorized benefit capture and manipulation of downstream reward/fee logic",
+  "exploit_instance": {
+    "protocol": "Codehawks",
+    "loss": "Incorrect referral bonus / fee-discount allocation; attacker can redirect or maximize referral/authority discounts and manipulate a victim's referral rates, causing economic loss or unfair fee reductions",
+    "date": "unknown",
+    "severity": "HIGH",
+    "entry_function": "SystemConfig::updateReferrerInfo",
+    "steps": [
+      "Attacker calls updateReferrerInfo and supplies arbitrary values for referrer, referrerRate, and authorityRate.",
+      "Because the function lacks access control, the attacker writes to referralInfoMap for the chosen key (e.g., sets referralInfoMap[referrer] with attacker-controlled struct fields).",
+      "Victim (or attacker) later calls createTaker, which triggers _updateReferralBonus and reads referralInfoMap[msg.sender] to compute referral/authority allocation based on the attacker-controlled values.",
+      "Optional: attacker front-runs a pending createTaker by updating referralInfoMap[msg.sender] immediately before execution to force different referralRate/authorityRate outcomes."
+    ],
+    "code_snippet": "function updateReferrerInfo(...) external {\n  // no access control\n  referralInfoMap[referrer] = ReferralInfo({\n    referrer: referrer,\n    referrerRate: referrerRate,\n    authorityRate: authorityRate\n  });\n}\n\n// Later, referral allocation uses the taker address\nreferralInfoMap[msg.sender];"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "updateReferrerInfo is callable by any external address (no onlyOwner/onlyRole/require(msg.sender==referrer) or equivalent).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "createTaker (via _updateReferralBonus) uses referralInfoMap[msg.sender] as the source of referral parameters for fee/bonus allocation.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attacker can front-run or sandwich a victim's createTaker by updating referralInfoMap[victim] shortly before the victim's transaction is mined.",
+      "required": false,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Referral rates/authority rates influence platform fee discounts or bonus distribution such that changing them changes value transfer or fees paid.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "updateReferrerInfo performs a persistent state write to referralInfoMap without restricting who can call it or who can be modified.",
+    "The mapping key and stored struct fields can be set to attacker-chosen addresses/rates, so the referral relationship and split parameters are not authenticated.",
+    "Downstream logic (_updateReferralBonus during createTaker) consumes referralInfoMap[msg.sender], so poisoning that entry directly changes referral bonus/fee discount outcomes for the taker.",
+    "Because state can be changed at any time, an attacker can pre-set or front-run updates to a victim's mapping entry, causing unexpected or attacker-favorable allocation during the victim's createTaker execution."
+  ],
+  "metadata": {
+    "solodit_id": "38059",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 4,
+    "tags": [
+      "Access Control",
+      "Validation",
+      "msgSender"
+    ],
+    "ingested_at": "2026-02-18T17:46:27.751543+00:00",
+    "title": "Incorrect set up and logic of `referralInfoMap` in `SystemConfig::updateReferrerInfo` function",
+    "impact": "HIGH"
+  }
+}

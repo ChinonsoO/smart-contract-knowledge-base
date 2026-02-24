@@ -1,0 +1,57 @@
+{
+  "entry_id": "arithmetic/division_before_multiplication#3754",
+  "category": "arithmetic",
+  "subcategory": "division_before_multiplication",
+  "vulnerability_pattern": "Division performed after multiplying multiple scaled factors (percent basis points, time units, and notionals) uses an unintended numerator term, so the effective rate is computed on the wrong base (overbalanced side only) rather than the intended imbalance, leading to systematic mispricing of fees",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Economic mispricing: funding fees can be drastically under- or over-charged relative to actual imbalance, causing undercompensation of balancing liquidity and distorted incentives (e.g., 900x more balancing earns 1000x less fees in provided example)",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "Funding rate / totalFunding calculation in market core logic",
+    "steps": [
+      "Set parameters such as fundingRateMultiplier (in bps) and an epoch length (time fraction of a year).",
+      "Create two market states with different long/short effective liquidity distributions where the required balancing (difference between sides) varies significantly.",
+      "Trigger the funding computation that calculates totalFunding as a function of 2 * overbalancedValue * fundingRateMultiplier * epochLength divided by (year * 10000).",
+      "Observe that totalFunding scales with the overbalanced side alone, not with the actual imbalance between long and short liquidity, yielding counterintuitive results (small imbalance can pay large fees; large imbalance can pay tiny fees)."
+    ],
+    "code_snippet": "uint256 totalFunding = (2 * overbalancedValue * fundingRateMultiplier * oracleManager.EPOCH_LENGTH()) / (365.25 days * 10000);"
+  },
+  "constraints": [
+    {
+      "type": "ECONOMIC",
+      "condition": "Market must have long/short effective liquidity such that one side is overbalanced (overbalancedValue is defined and non-zero), and participants rely on the computed funding to compensate balancing liquidity.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Funding computation uses overbalancedValue as the sole notional base in the numerator rather than an intended imbalance term (e.g., overbalancedValue - underbalancedValue).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Funding is computed per epoch using EPOCH_LENGTH and annualized division by (365.25 days), so the mispricing manifests whenever epochs elapse and funding is settled.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The intended objective is to charge funding proportional to the pool\u2019s required balancing exposure, which depends on the gap between long and short effective liquidity.",
+    "The implemented formula multiplies by overbalancedValue (and a fixed factor 2) before dividing by (year * 10000), so the computed funding is proportional to the larger side rather than the imbalance.",
+    "Because the numerator base is wrong, two states with vastly different imbalance can yield inverted fee outcomes: near-balanced markets can pay more than highly imbalanced ones.",
+    "This systematic mispricing can undercompensate the balancing provider in high-imbalance scenarios, risking losses and creating perverse incentives, matching the described impact."
+  ],
+  "metadata": {
+    "solodit_id": "3754",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 4,
+    "tags": [
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T17:55:17.615528+00:00",
+    "title": "M-3: Funding Rate calculation is not correct",
+    "impact": "MEDIUM"
+  }
+}

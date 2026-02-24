@@ -1,0 +1,63 @@
+{
+  "entry_id": "staking_rewards/reward_rate_manipulation#1350",
+  "category": "staking_rewards",
+  "subcategory": "reward_rate_manipulation",
+  "vulnerability_pattern": "Lazy checkpoint accounting desynchronization on collateral ownership transfers enabling duplicate reward accrual",
+  "exploit_instance": {
+    "protocol": "Yield",
+    "loss": "Extraction of additional protocol yield through double-counting of collateral",
+    "date": "2022-01",
+    "severity": "HIGH",
+    "entry_function": "Ladle.give()",
+    "steps": [
+      "Attacker checkpoints balance while owning vault containing collateral",
+      "Attacker transfers vault ownership to secondary account without triggering checkpoint update",
+      "Secondary account invokes checkpoint, registering the same collateral under new ownership",
+      "Both accounts simultaneously accrue rewards on the identical collateral amount"
+    ],
+    "code_snippet": "function _getDepositedBalance(address account_) internal view override returns (uint256) {\n    if (account_ == address(0) || account_ == collateralVault) {\n        return 0;\n    }\n    bytes12[] memory userVault = vaults[account_];\n    uint256 collateral;\n    DataTypes.Balances memory balance;\n    uint256 userVaultLength = userVault.length;\n    for (uint256 i = 0; i < userVaultLength; i++) {\n        if (cauldron.vaults(userVault[i]).owner == account_) {\n            balance = cauldron.balances(userVault[i]);\n            collateral = collateral + balance.ink;\n        }\n    }\n    return _balanceOf[account_] + collateral;\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Vault must contain collateral tokens",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Protocol permits transfer of vault ownership between accounts",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Reward calculation uses checkpointed balances rather than real-time tracking",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Checkpoint must occur before ownership transfer by original owner",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Reward distribution mechanism relies on checkpointed balances calculated from current vault ownership state",
+    "Vault ownership transfers are processed by external management contracts without notifying the reward checkpoint system",
+    "Checkpoint updates are lazy and only triggered on explicit interactions, not on underlying ownership changes",
+    "This architectural separation allows sequential checkpointing by previous and new owners to capture identical collateral in separate reward accrual calculations"
+  ],
+  "metadata": {
+    "solodit_id": "1350",
+    "source_link": "https://code4rena.com/reports/2022-01-yield",
+    "quality_score": 4,
+    "tags": [
+      "Deposit/Reward tokens"
+    ],
+    "ingested_at": "2026-02-19T03:19:53.997028+00:00",
+    "title": "[H-02] Malicious Users Can Transfer Vault Collateral To Other Accounts To Extract Additional Yield From The Protocol",
+    "impact": "HIGH"
+  }
+}

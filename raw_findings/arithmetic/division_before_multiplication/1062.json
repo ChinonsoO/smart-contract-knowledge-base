@@ -1,0 +1,99 @@
+{
+  "assignment": {
+    "category": "arithmetic",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "arithmetic.division_before_multiplication"
+    ],
+    "subcategory": "division_before_multiplication"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "## Handle\n\ncmichel\n\n\n## Vulnerability details\n\nThe `OverlayV1UniswapV3Market.fetchPricePoint` tries to compute the market depth in OVL terms as `marketLiquidity (in ETH) / ovlPrice (in ETH per OVL)`.\nTo get the market liquidity _in ETH_ (and not the other token pair), it uses the `ethIs0` boolean.\n\n```solidity\n_marketLiquidity = ethIs0\n    ? ( uint256(_liquidity) << 96 ) / _sqrtPrice\n    : FullMath.mulDiv(uint256(_liquidity), _sqrtPrice, X96);\n```\n\nHowever, `ethIs0` boolean refers to the `ovlFeed`, whereas the `_liquidity` refers to the `marketFeed`, and therefore the `ethIs0` boolean has nothing to do with the _market_ feed where the liquidity is taken from:\n\n```solidity\n// in constructor, if token0 is eth refers to ovlFeed\nethIs0 = IUniswapV3Pool(_ovlFeed).token0() == _eth;\n\n// in fetchPricePoint, _liquidity comes from different market feed\n( _ticks, _liqs ) = IUniswapV3Pool(marketFeed).observe(_secondsAgo);\n_marketLiquidity = ethIs0\n    ? ( uint256(_liquidity) << 96 ) / _sqrtPrice\n    : FullMath.mulDiv(uint256(_liquidity), _sqrtPrice, X96);\n```\n\n## Impact\nIf the `ovlFeed` and `marketFeed` do not have the same token position for the ETH pair (ETH is either token 0 or token 1 for **both** pairs), then the market liquidity & depth is computed wrong (inverted).\nFor example, the `OverlayV1Market.depth()` function will return a wrong depth which is used in the market cap computation.\n\n## Recommended Mitigation Steps\nIt seems that `marketFeed.token0() == WETH` should be used in `fetchPricePoint` to compute the liquidity instead of `ovlFeed.token0() == WETH`.",
+    "contest_id": "49",
+    "contest_link": "https://code4rena.com/contests/2021-11-overlay-protocol-contest",
+    "contest_prize_txt": "$50,000 worth of ETH",
+    "finders_count": 1,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 2,
+    "github_link": "https://github.com/code-423n4/2021-11-overlay-findings/issues/83",
+    "id": "1062",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "cmichel"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Wrong Math"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Business Logic"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "345",
+    "protocol_name": "Overlay Protocol",
+    "protocols_protocol": {
+      "name": "Overlay Protocol",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Payments"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Oracle"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "h-01-overlayv1uniswapv3market-computes-wrong-market-liquidity-code4rena-overlay-protocol-overlay-protocol-contest-git",
+    "source_link": "https://code4rena.com/reports/2021-11-overlay",
+    "sponsor_link": "https://twitter.com/overlayprotocol",
+    "sponsor_name": "Overlay Protocol",
+    "summary": "\nThis bug report is about the `OverlayV1UniswapV3Market.fetchPricePoint` function, which tries to compute the market depth in OVL terms. The code uses the `ethIs0` boolean to get the market liquidity _in ETH_ (and not the other token pair), however, `ethIs0` refers to the `ovlFeed`, whereas the `_liquidity` refers to the `marketFeed`, and thus the boolean has nothing to do with the _market_ feed where the liquidity is taken from.\n\nThe impact of this bug is that if the `ovlFeed` and `marketFeed` do not have the same token position for the ETH pair (ETH is either token 0 or token 1 for **both** pairs), then the market liquidity & depth is computed wrong (inverted). For example, the `OverlayV1Market.depth()` function will return a wrong depth which is used in the market cap computation.\n\nThe recommended mitigation step is that `marketFeed.token0() == WETH` should be used in `fetchPricePoint` to compute the liquidity instead of `ovlFeed.token0() == WETH`.",
+    "title": "[H-01] OverlayV1UniswapV3Market computes wrong market liquidity"
+  }
+}

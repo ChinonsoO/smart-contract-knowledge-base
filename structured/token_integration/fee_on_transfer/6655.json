@@ -1,0 +1,60 @@
+{
+  "entry_id": "token_integration/fee_on_transfer#6655",
+  "category": "token_integration",
+  "subcategory": "fee_on_transfer",
+  "vulnerability_pattern": "incomplete_debt_settlement_via_max_amount_with_fee_on_transfer",
+  "exploit_instance": {
+    "protocol": "Blueberry",
+    "loss": "Accruing interest on unrecognized remaining debt balance due to silent partial repayment",
+    "date": "2023-02",
+    "severity": "MEDIUM",
+    "entry_function": "repay",
+    "steps": [
+      "User holds outstanding debt denominated in a fee-on-transfer token",
+      "User invokes repayment function with type(uint256).max parameter to signal intent to repay full debt",
+      "Protocol calculates amountCall as the total outstanding oldDebt value",
+      "Transfer executes but fee-on-transfer mechanism deducts fee, resulting in actual received amount being less than amountCall",
+      "Protocol credits repayment based on received amount (balanceAfter - balanceBefore), leaving residual debt unpaid",
+      "Transaction succeeds silently while user incorrectly assumes full debt clearance, allowing interest to continue accruing on the remainder"
+    ],
+    "code_snippet": "if (amountCall == type(uint256).max) {\n    amountCall = oldDebt;\n}\n// ... \nuint256 balanceBefore = IERC20Upgradeable(token).balanceOf(address(this));\nIERC20Upgradeable(token).safeTransferFrom(msg.sender, address(this), amountCall);\nuint256 balanceAfter = IERC20Upgradeable(token).balanceOf(address(this));\nreturn balanceAfter - balanceBefore;"
+  },
+  "constraints": [
+    {
+      "type": "ECONOMIC",
+      "condition": "Token implements fee-on-transfer mechanism deducting percentage from transfer amount",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "User specifies type(uint256).max to trigger full debt repayment calculation",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Transfer fee amount is greater than zero",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Protocol implements balance-difference measurement to support fee-on-transfer tokens correctly accounting for net received amounts",
+    "Protocol provides convenience feature allowing full debt repayment via type(uint256).max input, setting repayment amount equal to total debt",
+    "When fee-on-transfer token is used with max repayment, the contract attempts to transfer the full debt amount but receives less due to fees",
+    "The received amount is credited against debt, creating a discrepancy where the recorded payment is less than the debt extinguishment requirement",
+    "Absence of post-transfer debt validation allows transaction to succeed while leaving a non-zero balance, causing silent failure and continued interest accrual"
+  ],
+  "metadata": {
+    "solodit_id": "6655",
+    "source_link": "https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/153",
+    "quality_score": 5,
+    "tags": [
+      "Fee On Transfer"
+    ],
+    "ingested_at": "2026-02-19T03:35:57.953163+00:00",
+    "title": "M-8: Complete debt size is not paid off for fee on transfer tokens, but users aren't warned",
+    "impact": "MEDIUM"
+  }
+}

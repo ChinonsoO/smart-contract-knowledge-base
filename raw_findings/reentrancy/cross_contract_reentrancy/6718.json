@@ -1,0 +1,99 @@
+{
+  "assignment": {
+    "category": "reentrancy",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "reentrancy.cross_contract_reentrancy"
+    ],
+    "subcategory": "cross_contract_reentrancy"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2023-02-hats-judging/issues/41 \n\n## Found by \nobront, roguereddwarf\n\n## Summary\n\nThe `checkAfterExecution()` function has checks to ensure that new modules cannot be added by signers. This is a crucial check, because adding a new module could give them unlimited power to make any changes (with no guards in place) in the future. However, by abusing reentrancy, the parameters used by the check can be changed so that this crucial restriction is violated.\n\n## Vulnerability Detail\n\nThe `checkAfterExecution()` is intended to uphold important invariants after each signer transaction is completed. This is intended to restrict certain dangerous signer behaviors, the most important of which is adding new modules. This was an issue caught in the previous audit and fixed by comparing the hash of the modules before execution to the has of the modules after.\n\nBefore:\n```solidity\n(address[] memory modules,) = safe.getModulesPaginated(SENTINEL_OWNERS, enabledModuleCount);\n_existingModulesHash = keccak256(abi.encode(modules));\n```\n\nAfter:\n```solidity\n(address[] memory modules,) = safe.getModulesPaginated(SENTINEL_OWNERS, enabledModuleCount + 1);\nif (keccak256(abi.encode(modules)) != _existingModulesHash) {\n    revert SignersCannotChangeModules();\n}\n```\nThis is further emphasized in the comments, where it is specified:\n\n> /// @notice Post-flight check to prevent `safe` signers from removing this contract guard, changing any modules, or changing the threshold\n\n### Why Restricting Modules is Important\n\nModules are the most important thing to check. This is because modules have unlimited power not only to execute transactions but to skip checks in the future. Creating an arbitrary new module is so bad that it is equivalent to the other two issues together: getting complete control over the safe (as if threshold was set to 1) and removing the guard (because they aren't checked in module transactions).\n\nHowever, this important restriction can be violated by abusing reentrancy into this function.\n\n### Reentrancy Disfunction\n\nTo see how this is possible, we first have to take a quick detour regarding reentrancy. It appears that the protocol is attempting to guard against reentrancy with the `guardEntries` variable. It is incremented in `checkTransaction()` (before a transaction is executed) and decremented in `checkAfterExecution()` (after the transaction has completed).\n\nThe only protection it provides is in its risk of underflowing, explained in the comments as:\n\n> // leave checked to catch underflows triggered by re-erntry attempts\n\nHowever, any attempt to reenter and send an additional transaction midstream of another transaction would first trigger the `checkTransaction()` function. This would increment `_guardEntries` and would lead to it not underflowing.\n\nIn order for this system to work correctly, the `checkTransaction()` function should simply set `_guardEntries = 1`. This would result in an underflow with the second decrement. But, as it is currently designed, there is no reentrancy protection.\n\n### Using Reentrancy to Bypass Module Check\n\nRemember that the module invariant is upheld by taking a snapshot of the hash of the modules in `checkTransaction()` and saving it in the `_existingModulesHash` variable.\n\nHowever, imagine the following set of transactions:\n- Signers send a transaction via the safe, and modules are snapshotted to `_existingModulesHash`\n- The transaction uses the Multicall functionality of the safe, and performs the following actions:\n- First, it adds the malicious module to the safe\n- Then, it calls `execTransaction()` on itself with any another transaction\n- The second call will call `checkTransaction()`\n- This will update `_existingModulesHash` to the new list of modules, including the malicious one\n- The second call will execute, which doesn't matter (could just be an empty transaction)\n- After the transaction, `checkAfterExecution()` will be called, and the modules will match\n- After the full transaction is complete, `checkAfterExecution()` will be called for the first transaction, but since `_existingModulesHash` will be overwritten, the module check will pass\n\n## Impact\n\nAny number of signers who are above the threshold will be able to give themselves unlimited access over the safe with no restriction going forward.\n\n## Code Snippet\n\nhttps://github.com/Hats-Protocol/hats-zodiac/blob/9455cc0957762f5dbbd8e62063d970199109b977/src/HatsSignerGateBase.sol#L495-L498\n\nhttps://github.com/Hats-Protocol/hats-zodiac/blob/9455cc0957762f5dbbd8e62063d970199109b977/src/HatsSignerGateBase.sol#L522-L525\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nUse a more typical reentrancy guard format, such as checking to ensure `_guardEntries == 0` at the top of `checkTransaction()` or simply setting `_guardEntries = 1` in `checkTransaction()` instead of incrementing it.\n\n## Discussion\n\n**zobront**\n\nEscalate for 10 USDC\n\nTo successfully duplicate a High Severity issue, it is required for an issue to meet a burden of proof of understanding the exploit. \n\n#67 clearly meets this burden of proof. It explains the same exploit described in this report and deserves to be duplicated with it.\n\n#105 and #124 do not explain any exploit. They simply noticed that the reentrancy guard wouldn't work, couldn't find a way to take advantage of that, and submitted it without a way to use it. \n\nMy recommendation is that they are not valid issues, but at the very least they should be moved to a separate Medium issue to account for the fact that they did not find a High Severity exploit.\n\n**sherlock-admin**\n\n > Escalate for 10 USDC\n> \n> To successfully duplicate a High Severity issue, it is required for an issue to meet a burden of proof of understanding the exploit. \n> \n> #67 clearly meets this burden of proof. It explains the same exploit described in this report and deserves to be duplicated with it.\n> \n> #105 and #124 do not explain any exploit. They simply noticed that the reentrancy guard wouldn't work, couldn't find a way to take advantage of that, and submitted it without a way to use it. \n> \n> My recommendation is that they are not valid issues, but at the very least they should be moved to a separate Medium issue to account for the fact that they did not find a High Severity exploit.\n\nYou've created a valid escalation for 10 USDC!\n\nTo remove the escalation from consideration: Delete your comment.\n\nYou may delete or edit your escalation comment anytime before the 48-hour escalation window closes. After that, the escalation becomes final.\n\n**cducrest**\n\nIt's a bit ambitious to have 4 issues describing the same line of codes as incorrect / vulnerable not being marked as duplicate, especially when they provide the same recommendation. I feel like going into such depths to describe the impact may not be necessary to ensure the safety of the protocol. \n\nHowever, I agree that it can also feel weird that we would be awarded the same while your issue provides much more details. I could not find anything in the Sherlock docs pertaining to this situation, but maybe there should be a reward for the best issue describing a vulnerability.\n\nWhen first submitting these issues, I feel like I may take the risk that the issue is treated as medium / low by not providing enough details. Perhaps are you already awarded for having provided such details by ensuring your issue is considered valid?\n\n**hrishibhat**\n\nEscalation accepted\n\nGiven that issues #41 & #67 have identified a valid attack path, considering #105 & #124 as a medium as it identifies underlying re-entrancy issue. \n\nNote: Sherlock will make note of the above comments and discuss internally to add additional instructions in the guide to help resolve such scenarios in the future.\n\n**sherlock-admin**\n\n> Escalation accepted\n> \n> Given that issues #41 & #67 have identified a valid attack path, considering #105 & #124 as a medium as it identifies underlying re-entrancy issue. \n> \n> Note: Sherlock will make note of the above comments and discuss internally to add additional instructions in the guide to help resolve such scenarios in the future.\n\nThis issue's escalations have been accepted!\n\nContestants' payouts and scores will be updated according to the changes made on this issue.",
+    "contest_id": "48",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/48",
+    "contest_prize_txt": "25000 USDC",
+    "finders_count": 2,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 4.666666666666667,
+    "github_link": "https://github.com/sherlock-audit/2023-02-hats-judging/issues/41",
+    "id": "6718",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "roguereddwarf"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "obront"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Reentrancy"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "22",
+    "protocol_name": "Hats",
+    "protocols_protocol": {
+      "name": "Hats",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Staking Pool"
+          },
+          "score": 1
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Bridge"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Launchpad"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "h-7-signers-can-bypass-checks-to-add-new-modules-to-a-safe-by-abusing-reentrancy-sherlock-hats-hats-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Hats",
+    "summary": "\nThis bug report describes a vulnerability in the `checkAfterExecution()` function of the Hats Protocol. This function is intended to uphold important invariants after each signer transaction is completed, such as restricting certain dangerous signer behaviors, including adding new modules. This issue was caught in the previous audit and fixed by comparing the hash of the modules before execution to the hash of the modules after. However, by abusing reentrancy, the parameters used by the check can be changed so that this crucial restriction is violated. This would allow any number of signers who are above the threshold to give themselves unlimited access over the safe with no restriction going forward. The code snippet provided in the report shows the code that is vulnerable to this attack. It is recommended to use a more typical reentrancy guard format such as checking to ensure `_guardEntries == 0` at the top of `checkTransaction()` or simply setting `_guardEntries = 1` in `checkTransaction()` instead of incrementing it. The issue was escalated for 10 USDC and accepted, with #105 and #124 being considered as a medium issue as it identifies underlying re-entrancy issue.",
+    "title": "H-7: Signers can bypass checks to add new modules to a safe by abusing reentrancy"
+  }
+}

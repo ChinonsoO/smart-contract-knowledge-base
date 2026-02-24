@@ -1,0 +1,59 @@
+{
+  "entry_id": "signature/replay_attack#6449",
+  "category": "signature",
+  "subcategory": "replay_attack",
+  "vulnerability_pattern": "Cross-chain signature replay due to missing chain identifier in cryptographic hash computation",
+  "exploit_instance": {
+    "protocol": "Biconomy",
+    "loss": "Unauthorized paymaster fund depletion via replayed transaction sponsorship",
+    "date": "2023",
+    "severity": "MEDIUM",
+    "entry_function": "getHash",
+    "steps": [
+      "User obtains valid signature for UserOperation on source chain (e.g., Ethereum mainnet)",
+      "Attacker captures the signed UserOperation payload containing the paymaster signature",
+      "Attacker submits identical UserOperation on different chain (e.g., Polygon) with the same signature",
+      "Paymaster validates signature against digest lacking chainId, treating replayed operation as valid and sponsoring gas fees"
+    ],
+    "code_snippet": "function getHash(UserOperation calldata userOp)\npublic view returns (bytes32) {\n    return keccak256(abi.encode(\n            userOp.getSender(),\n            userOp.nonce,\n            keccak256(userOp.initCode),\n            keccak256(userOp.callData),\n            userOp.callGasLimit,\n            userOp.verificationGasLimit,\n            userOp.preVerificationGas,\n            userOp.maxFeePerGas,\n            userOp.maxPriorityFeePerGas\n        ));\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Contract deployed with identical verifyingSigner address on multiple chains",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Valid signed UserOperation available from source chain",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Paymaster maintains sufficient deposit balance on target chain to sponsor operation",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The paymaster validates UserOperation signatures by computing a hash via getHash() function",
+    "The hash computation includes UserOperation parameters but omits block.chainid from the encoded data",
+    "Cryptographic signatures are deterministic; if the digest is identical across chains, the signature remains valid on any EVM chain",
+    "Consequently, an attacker can replay signed operations across different chains, forcing the paymaster to sponsor unintended transactions"
+  ],
+  "metadata": {
+    "solodit_id": "6449",
+    "source_link": "https://code4rena.com/reports/2023-01-biconomy",
+    "quality_score": 5,
+    "tags": [
+      "Account Abstraction",
+      "Cross Chain",
+      "Replay Attack"
+    ],
+    "ingested_at": "2026-02-19T03:14:14.645220+00:00",
+    "title": "[M-03] Cross-Chain Signature Replay Attack",
+    "impact": "MEDIUM"
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "entry_id": "dos/gas_limit#31914",
+  "category": "dos",
+  "subcategory": "gas_limit",
+  "vulnerability_pattern": "Zero-rate fee configuration triggers strict collateral/bid inequality and exact-amount checks, causing persistent transaction reverts and preventing third parties from placing bids (DoS via input-parameter edge case).",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Denial of service: auctions become non-functional for non-owner bidders when the fee rate is configured to 0%, preventing valid bids and breaking core auction functionality.",
+    "date": "2024-02",
+    "severity": "MEDIUM",
+    "entry_function": "placeBid",
+    "steps": [
+      "Configure the system with a fee/honorarium rate of 0% so that calculated feeAmount for any bid is 0.",
+      "A non-owner bidder calls placeBid with msg.value equal to bidAmount (since feeAmount=0), attempting to place a bid.",
+      "Internal collateral validation requires totalCollateralAmount to be strictly greater than bidAmount for non-owners, so the transaction reverts and the bid cannot be placed.",
+      "If the bidder overpays collateral slightly, later exact-amount validation reverts with an 'Incorrect bid amount' error, still preventing the bid."
+    ],
+    "code_snippet": "uint256 totalCollateralAmount = bid.collateralAmount + collateralAmount;\nrequire(totalCollateralAmount > bidAmount, \"EnglishPeriodicAuction: Collateral must be greater than current bid\");"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Fee/honorarium rate is configured to 0% such that feeAmount computed from a bid is 0.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Caller is not the current steward/owner (the stricter collateral requirement applies to non-owners).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Auction round is active (bid placement is attempted during the bidding window after auction start).",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Bids require collateral equal to bidAmount plus a fee derived from a configurable rate; if the rate is 0%, the fee becomes 0.",
+    "For non-owners, the internal logic enforces totalCollateralAmount > bidAmount, which fails when collateral equals bidAmount (the natural outcome at 0% fee).",
+    "Attempting to bypass by sending extra collateral triggers a separate exact-amount check that reverts, eliminating the workaround.",
+    "As a result, third parties cannot place bids under a 0% fee configuration, effectively halting competitive auctions and causing a denial of service."
+  ],
+  "metadata": {
+    "solodit_id": "31914",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Auction",
+      "Denial-Of-Service"
+    ],
+    "ingested_at": "2026-02-18T19:05:08.813660+00:00",
+    "title": "M-1: Auction fails if the 'Honorarium Rate' is 0%",
+    "impact": "MEDIUM"
+  }
+}

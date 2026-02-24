@@ -1,0 +1,61 @@
+{
+  "entry_id": "reentrancy/cross_function_reentrancy#3627",
+  "category": "reentrancy",
+  "subcategory": "cross_function_reentrancy",
+  "vulnerability_pattern": "Cross-Function Reentrancy via Pre-State-Update External Calls",
+  "exploit_instance": {
+    "protocol": "Buffer Finance",
+    "loss": "Double refund of trading fees allowing fund theft",
+    "date": "",
+    "severity": "MEDIUM",
+    "entry_function": "resolveQueuedTrades()",
+    "steps": [
+      "Attacker queues trade with ERC777 token as tokenX",
+      "_openQueuedTrade() transfers excess fee refund before setting isQueued=false",
+      "ERC777 transfer hook reenters to cancelQueuedTrade()",
+      "cancelQueuedTrade() refunds full fee because isQueued is still true",
+      "Control returns to complete _openQueuedTrade() setting isQueued=false"
+    ],
+    "code_snippet": "if (revisedFee < queuedTrade.totalFee) {\n    tokenX.transfer(\n        queuedTrade.user,\n        queuedTrade.totalFee - revisedFee\n    );\n}\nqueuedTrade.isQueued = false;"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "queuedTrade.isQueued must remain true during external call to allow cancellation",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "tokenX must implement ERC777 hooks (tokensToSend) to enable reentrancy",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "External token transfer must occur before state update in function logic",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The function _openQueuedTrade performs an external token transfer to refund excess fees",
+    "The state variable isQueued is updated to false only after the external transfer completes",
+    "ERC777 tokens execute a callback hook on the receiver during transfer operations",
+    "The attacker uses this hook to reenter and call cancelQueuedTrade which checks isQueued==true",
+    "This allows the attacker to receive both the partial refund and full cancellation refund"
+  ],
+  "metadata": {
+    "solodit_id": "3627",
+    "source_link": "https://github.com/sherlock-audit/2022-11-buffer-judging/issues/130",
+    "quality_score": 5,
+    "tags": [
+      "CEI",
+      "ERC777",
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:51:37.660009+00:00",
+    "title": "M-1: resolveQueuedTrades() ERC777 re-enter to steal funds",
+    "impact": "MEDIUM"
+  }
+}

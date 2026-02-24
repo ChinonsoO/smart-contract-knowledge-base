@@ -1,0 +1,68 @@
+{
+  "entry_id": "reentrancy/cross_contract_reentrancy#32190",
+  "category": "reentrancy",
+  "subcategory": "cross_contract_reentrancy",
+  "vulnerability_pattern": "Reentrancy vulnerability in multi-round reward distribution due to state update after external callback in iterative minting loop",
+  "exploit_instance": {
+    "protocol": "AI Arena",
+    "loss": "Excess NFT minting (attacker receives more fighter NFTs than entitled rewards)",
+    "date": "2024-02",
+    "severity": "HIGH",
+    "entry_function": "claimRewards",
+    "steps": [
+      "Attacker wins multiple fighting rounds and accumulates unclaimed rewards (fighter NFTs)",
+      "Attacker deploys malicious contract implementing onERC721Received to reenter claimRewards",
+      "Attacker calls claimRewards which iterates through rounds and mints NFTs via external call to FighterFarm",
+      "During first mint, onERC721Received callback is triggered before numRoundsClaimed state is updated",
+      "Attacker reenters claimRewards recursively, bypassing claim checks due to stale state",
+      "Each reentrancy iteration mints additional NFTs until roundId limit or gas is exhausted",
+      "Control returns to outer loops completing all iterations, resulting in multiplicative NFT gain"
+    ],
+    "code_snippet": "contract Attack is IERC721Receiver {\n    MergingPool mergingPool;\n    uint256 tickets = 0;\n    \n    function onERC721Received(address, address, uint256, bytes calldata) public returns (bytes4) {\n        if (tickets < 100) {\n            tickets++;\n            (string[] memory _modelURIs, string[] memory _modelTypes, uint256[2][] memory _customAttributes) = setInformation();\n            mergingPool.claimRewards(_modelURIs, _modelTypes, _customAttributes);\n        }\n        return IERC721Receiver.onERC721Received.selector;\n    }\n    \n    function attack() public {\n        (string[] memory _modelURIs, string[] memory _modelTypes, uint256[2][] memory _customAttributes) = setInformation();\n        mergingPool.claimRewards(_modelURIs, _modelTypes, _customAttributes);\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Attacker must have unclaimed reward rounds (numRoundsClaimed < currentRoundId)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Attacker address must be a smart contract implementing IERC721Receiver to receive ERC721 callbacks",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must be registered as winner in the rounds being claimed",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Exploit must occur before protocol applies nonReentrant modifier fix",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The claimRewards function calculates rewards based on difference between roundId and numRoundsClaimed for the caller",
+    "The function uses a loop to mint NFTs via external call to FighterFarm contract which triggers onERC721Received",
+    "Critical state variable numRoundsClaimed is only updated after the loop completes, not before external calls",
+    "During the callback, the attacker can reenter claimRewards which still sees the old numRoundsClaimed value",
+    "This allows recursive minting beyond the entitled amount, multiplying rewards by the depth of reentrancy",
+    "The vulnerability is exploitable because checks-effects-interactions pattern is violated within the loop"
+  ],
+  "metadata": {
+    "solodit_id": "32190",
+    "source_link": "https://code4rena.com/reports/2024-02-ai-arena",
+    "quality_score": 5,
+    "tags": [
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:24:22.849359+00:00",
+    "title": "[H-08] Player can mint more fighter NFTs during claim of rewards by leveraging reentrancy on the `claimRewards() function`",
+    "impact": "HIGH"
+  }
+}

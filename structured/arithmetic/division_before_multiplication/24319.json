@@ -1,0 +1,57 @@
+{
+  "entry_id": "arithmetic/division_before_multiplication#24319",
+  "category": "arithmetic",
+  "subcategory": "division_before_multiplication",
+  "vulnerability_pattern": "Division performed before multiplication (or use of post-event ratios) in reward/accounting math causes truncation or applies a newer exchange rate to earlier-accrued amounts, misaccounting user rewards when parameters change over time.",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Users receive fewer (or zero) AURA/CVX rewards than owed when withdrawals/claims span emission cliffs; already-claimed rewards sit in the contract but become unclaimable by affected users due to recalculation with the latest cliff rate.",
+    "date": "2023-07",
+    "severity": "HIGH",
+    "entry_function": "WAuraPools._getAuraPendingReward",
+    "steps": [
+      "User A and User B deposit into the same pool; rewards accrue over time while AURA emission rate changes across cliffs.",
+      "User A withdraws (burns position), triggering a global claim via the rewarder so rewards for multiple participants are realized and transferred to the wrapper/contract.",
+      "User B delays withdrawal until after a later cliff; pending reward is recomputed using current (post-cliff) emission parameters/exchange rate, yielding less (or zero) owed despite previously-claimed rewards being held by the contract.",
+      "User B withdraws and cannot claim the earlier accrued portion; the difference remains stranded, causing a loss of rewards."
+    ],
+    "code_snippet": "uint256 reduction = ((totalCliffs - cliff) * 5) / 2 + 700;\nmintAmount = (mintRequestAmount * reduction) / totalCliffs;\nuint256 amtTillMax = emissionMaxSupply - emissionsMinted;\nif (mintAmount > amtTillMax) {\n    mintAmount = amtTillMax;\n}\n"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Reward emission schedule must have multiple cliffs and the cliff index must advance between the time rewards are claimed into the contract and the time a given user later withdraws/claims.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "At least one user withdraws before a cliff transition (triggering claim), while another user withdraws after the cliff transition so that the later calculation uses a different (reduced) rate.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Withdraw path triggers claiming rewards for the vault/position via an external rewarder (e.g., withdraw(..., true) leading to getReward), causing rewards to be realized earlier than individual user withdrawals.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Pending reward computation uses current supply/emission state (current cliff/reduction) instead of the state at the time rewards were actually realized into the contract.",
+    "A withdrawal with claim enabled causes rewards to be claimed and moved immediately, effectively fixing an exchange-rate moment for accrued rewards.",
+    "When later users compute pending rewards after a cliff change, the formula applies the newer (lower) cliff reduction, so the computed mintAmount underestimates what is already sitting in the contract attributable to them.",
+    "Because the contract does not cache reward-per-token (or equivalent accounting) at claim time, the earlier realized rewards become unaccounted for in later user claims, leading to systematic reward loss at cliff boundaries."
+  ],
+  "metadata": {
+    "solodit_id": "24319",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T17:52:41.788005+00:00",
+    "title": "H-4: CVX/AURA distribution calculation is incorrect and will lead to loss of rewards at the end of each cliff",
+    "impact": "HIGH"
+  }
+}

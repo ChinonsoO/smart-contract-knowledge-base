@@ -1,0 +1,57 @@
+{
+  "entry_id": "business_logic/missing_validation#41149",
+  "category": "business_logic",
+  "subcategory": "missing_validation",
+  "vulnerability_pattern": "Signature over ambiguously encoded parameters (missing length delimiters) enables signature reuse with different decoded argument groupings",
+  "exploit_instance": {
+    "protocol": "MixBytes",
+    "loss": "Potential theft via executing signed operations with attacker-chosen argument regrouping (e.g., swap with attacker-controlled recipient/emergency address) before eventual revert; exact amount depends on available balances and swap parameters",
+    "date": "unknown",
+    "severity": "HIGH",
+    "entry_function": "RouterV2.start()",
+    "steps": [
+      "Obtain a valid backend signature over a set of operations and parameters where raw data is produced by concatenating bytes without separators.",
+      "Craft an alternative calldata that preserves the same concatenated byte stream but regroups parameters across operations (e.g., shift bytes from one operation's args into another's) so the signature check still passes.",
+      "Rely on ABI decoding behavior that ignores trailing/excess bytes to avoid decode reverts while changing the effective arguments seen by earlier operations.",
+      "Execute the call so that early operations perform value-moving actions (e.g., swap with attacker-controlled recipient) before later operations revert due to missing/invalid arguments."
+    ],
+    "code_snippet": "function _getRawData(bytes[] memory operations, bytes[] memory params) internal pure returns (bytes memory raw) {\n    // Vulnerable pattern: concatenation without separators/length-prefixes makes encoding ambiguous\n    for (uint256 i = 0; i < operations.length; i++) raw = bytes.concat(raw, operations[i]);\n    for (uint256 i = 0; i < params.length; i++) raw = bytes.concat(raw, params[i]);\n}\n// Signature verification uses raw = _getRawData(...)\n// Later abi.decode(...) may ignore excess trailing bytes, enabling argument regrouping"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Attacker can submit a transaction to the entry function that triggers signature verification using the ambiguous raw-data construction (i.e., the signed message is not bound to unambiguous parameter boundaries).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "At least one operation executed before any eventual revert can transfer value or set critical state using attacker-influenced decoded arguments (e.g., recipient/emergency address or swap parameters).",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "There is sufficient liquidity/balances/approvals such that the early operation(s) can move funds to an attacker-controlled destination before the transaction reverts later (or the protocol uses external calls whose side effects are not fully reverted).",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The signed payload is constructed by concatenating operations and parameters without delimiters or length prefixes, creating multiple distinct (ops, params) tuples that map to the same byte stream.",
+    "Because signature verification checks only this ambiguous byte stream, a valid signature for one grouping can be replayed for a different grouping with identical concatenated bytes.",
+    "ABI decoding does not necessarily revert on excess trailing data; it can decode the expected prefix and discard remaining bytes, allowing malicious regrouping to pass decoding while changing effective arguments.",
+    "If earlier operations depend on decoded arguments that can be altered via regrouping, an attacker can cause those operations to execute with attacker-chosen parameters, potentially moving funds before a later operation fails and reverts."
+  ],
+  "metadata": {
+    "solodit_id": "41149",
+    "source_link": "https://github.com/mixbytes/audits_public/blob/master/EYWA/CLP/README.md#2-signature-verification-bypass",
+    "quality_score": 4,
+    "tags": [
+      "Validation"
+    ],
+    "ingested_at": "2026-02-18T18:42:50.803484+00:00",
+    "title": "Signature verification bypass",
+    "impact": "HIGH"
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "entry_id": "liquidation/cascade#3372",
+  "category": "liquidation",
+  "subcategory": "cascade",
+  "vulnerability_pattern": "Pre-borrow solvency validation ignoring origination fees causing immediate post-borrow liquidation",
+  "exploit_instance": {
+    "protocol": "Sentiment",
+    "loss": "Immediate account insolvency / Bad debt creation",
+    "date": "2022-08",
+    "severity": "MEDIUM",
+    "entry_function": "borrow",
+    "steps": [
+      "User with existing collateral initiates borrow for maximum allowable amount based on pre-check",
+      "Risk engine validates solvency assuming full borrowed amount will be credited to account",
+      "Protocol deducts origination fee from borrowed amount before crediting, recording full amount as debt but crediting less",
+      "Account becomes immediately liquidatable as actual received assets are less than debt incurred"
+    ],
+    "code_snippet": "function isBorrowAllowed(address account, address token, uint amt) external view returns (bool) {\n    uint borrowValue = _valueInWei(token, amt);\n    return _isAccountHealthy(\n        _getBalance(account) + borrowValue,\n        _getBorrows(account) + borrowValue\n    );\n}"
+  },
+  "constraints": [
+    {
+      "type": "ECONOMIC",
+      "condition": "Origination fee percentage is sufficiently high to cause received amount to be less than borrowed principal",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Account has existing collateral allowing it to pass initial borrow check but insufficient buffer to absorb fee deduction",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Solvency check occurs before fee deduction is applied to the account balance",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The borrow function validates account health using riskEngine.isBorrowAllowed() which simulates adding the full borrow amount to both assets and liabilities",
+    "However, the actual lendTo operation deducts an origination fee, crediting the account with less than the borrowed amount while recording the full amount as debt",
+    "This creates a state discrepancy where the pre-check assumes parity between added assets and liabilities, but the post-state has reduced assets relative to debt",
+    "Consequently, the account becomes immediately insolvent and liquidatable despite passing the pre-borrow validation"
+  ],
+  "metadata": {
+    "solodit_id": "3372",
+    "source_link": "https://github.com/sherlock-audit/2022-08-sentiment-judging/tree/main/501-M",
+    "quality_score": 5,
+    "tags": [
+      "Lending Pool",
+      "Liquidation"
+    ],
+    "ingested_at": "2026-02-19T01:15:52.728361+00:00",
+    "title": "M-16: `originationFee` may result in the borrower account becoming liquidatable immediately",
+    "impact": "MEDIUM"
+  }
+}

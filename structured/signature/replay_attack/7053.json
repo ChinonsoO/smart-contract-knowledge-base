@@ -1,0 +1,59 @@
+{
+  "entry_id": "signature/replay_attack#7053",
+  "category": "signature",
+  "subcategory": "replay_attack",
+  "vulnerability_pattern": "Cross-Chain Identifier Namespace Collision",
+  "exploit_instance": {
+    "protocol": "LI.FI",
+    "loss": "Funds locked or lost to incompatible destination chains",
+    "date": "N/A",
+    "severity": "Medium",
+    "entry_function": "_startBridge",
+    "steps": [
+      "Attacker identifies that the messaging protocol uses proprietary chain IDs (e.g., Solana=1, Ethereum=2) distinct from EVM block.chainid values (e.g., Ethereum=1)",
+      "Attacker crafts transaction with destination chain ID matching current EVM chain ID to bypass same-network validation, or mismatches IDs to force invalid cross-chain routing",
+      "Contract performs semantic comparison between incompatible identifier namespaces (EVM vs. protocol-specific), causing validation logic to fail silently",
+      "Bridge operation proceeds to transfer tokens to the same network or to non-EVM chains with incompatible address formats, resulting in irrecoverable asset loss"
+    ],
+    "code_snippet": "if (block.chainid == _wormholeData.toChainId) revert CannotBridgeToSameNetwork(); bytes32(uint256(uint160(_wormholeData.recipient)))"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Contract deployed on chain where EVM chain ID collides with protocol-specific chain ID of a different logical chain",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Direct smart contract interaction bypassing off-chain API validation layers",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "User possesses tokens sufficient to initiate bridge transaction and pay associated fees",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Cross-chain messaging protocols often maintain independent chain identifier registries distinct from EVM chain IDs",
+    "The contract incorrectly uses block.chainid (EVM namespace) to validate against protocol-specific destination chain IDs (external namespace)",
+    "This namespace collision invalidates the same-network check, as equality between IDs from different namespaces lacks semantic meaning",
+    "Consequently, the contract may allow bridging to the same network (when IDs differ) or reject valid cross-chain transfers (when IDs collide)",
+    "Additionally, casting EVM addresses to bytes32 for non-EVM destinations results in address format incompatibility and permanent fund loss"
+  ],
+  "metadata": {
+    "solodit_id": "7053",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/LIFI-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Chain ID",
+      "Wormhole"
+    ],
+    "ingested_at": "2026-02-19T03:15:28.759681+00:00",
+    "title": "Wormhole bridge chain IDs are different than EVM chain IDs",
+    "impact": "MEDIUM"
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "entry_id": "arithmetic/division_before_multiplication#3518",
+  "category": "arithmetic",
+  "subcategory": "division_before_multiplication",
+  "vulnerability_pattern": "Inconsistent maximize/minimize logic caused by dividing by the wrong extremal price (min vs max) and applying slippage in the wrong direction, leading to non-monotonic valuation outputs",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "NAV/totalAssets misestimation; can mis-set critical parameters and lead to incorrect accounting/decision thresholds (no direct quantified loss provided)",
+    "date": "2022-10",
+    "severity": "MEDIUM",
+    "entry_function": "DnGmxJuniorVaultManager#_totalAssets",
+    "steps": [
+      "Call _totalAssets(state, maximize=true) expecting the returned NAV to be >= the value returned with maximize=false.",
+      "Function converts USDC-denominated components to GLP amounts using mulDivDown(PRICE_PRECISION, _getGlpPrice(state, !maximize)), i.e., uses the opposite price extremum for both assets and debt conversions.",
+      "Because both unhedged asset GLP and borrow-value GLP are divided by the same (wrong) extremal price, maximize=true can simultaneously reduce the computed asset value (inconsistent with maximizing NAV) and reduce debt value, producing non-monotonic results where maximize=true < maximize=false in some states.",
+      "When minimize is requested (!maximize), the function applies slippage by subtracting bps for both assets and debt, incorrectly implying debt repayment would cost less under slippage; correct behavior would increase the debt under slippage when minimizing NAV."
+    ],
+    "code_snippet": "uint256 unhedgedGlp = (state.unhedgedGlpInUsdc + dnUsdcDepositedPos).mulDivDown(\n    PRICE_PRECISION,\n    _getGlpPrice(state, !maximize)\n);\n\n(uint256 currentBtc, uint256 currentEth) = _getCurrentBorrows(state);\nuint256 totalCurrentBorrowValue = _getBorrowValue(state, currentBtc, currentEth);\n\nuint256 borrowValueGlp = (totalCurrentBorrowValue + dnUsdcDepositedNeg).mulDivDown(\n    PRICE_PRECISION,\n    _getGlpPrice(state, !maximize)\n);\n\nif (!maximize) unhedgedGlp = unhedgedGlp.mulDivDown(MAX_BPS - state.slippageThresholdGmxBps, MAX_BPS);\nif (!maximize) borrowValueGlp = borrowValueGlp.mulDivDown(MAX_BPS - state.slippageThresholdGmxBps, MAX_BPS);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "State must have non-zero asset and/or borrow components (e.g., unhedgedGlpInUsdc, dnUsdcDepositedPos/Neg, and borrow values) so that price/slippage direction meaningfully affects the computed NAV",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "STATE",
+      "condition": "The price oracle path `_getGlpPrice(state, flag)` must return different values depending on the maximize/minimize flag (i.e., there exists a spread or selection between min and max prices)",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Downstream logic relies on `_totalAssets` for parameterization/accounting (e.g., thresholds, share pricing, or risk limits), so valuation non-monotonicity can influence economically relevant decisions",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The function is intended to provide a NAV estimate that is maximized when `maximize=true` and minimized when `maximize=false`.",
+    "It converts USDC-denominated quantities into GLP units by dividing by a GLP price; dividing by a smaller price increases the resulting GLP amount, while dividing by a larger price decreases it.",
+    "Using `_getGlpPrice(state, !maximize)` for both assets and debt mixes the intended directions: the same extremal price is applied to both sides, so the output is not guaranteed to be monotonic in `maximize`.",
+    "Slippage is applied by subtracting bps for both assets and debt during minimization; for debt repayment minimization should assume worse execution (higher cost), meaning the debt component should increase (add bps), not decrease.",
+    "These math-direction mistakes can cause `maximize=true` to yield a lower NAV than `maximize=false`, breaking caller assumptions and producing inaccurate critical values."
+  ],
+  "metadata": {
+    "solodit_id": "3518",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T17:54:43.978311+00:00",
+    "title": "M-6: DnGmxJuniorVaultManager#_totalAssets current implementation doesn't properly maximize or minimize",
+    "impact": "MEDIUM"
+  }
+}

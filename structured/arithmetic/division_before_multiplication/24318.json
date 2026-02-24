@@ -1,0 +1,58 @@
+{
+  "entry_id": "arithmetic/division_before_multiplication#24318",
+  "category": "arithmetic",
+  "subcategory": "division_before_multiplication",
+  "vulnerability_pattern": "Incorrect arithmetic ordering and unit handling caused by dividing a computed USD-denominated value by a price feed (division-before/after scaling) which converts the result into the wrong denomination and misprices assets",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "LP token price is undervalued, causing healthy positions to be liquidated",
+    "date": "2023-07",
+    "severity": "HIGH",
+    "entry_function": "CurveTricryptoOracle#getPrice",
+    "steps": [
+      "Oracle computes an LP price using virtual price and underlying token prices intended to represent a USD value.",
+      "Implementation applies an extra division by the ETH price feed after scaling: `(lpPrice(...) * 1e18) / ethPrice`.",
+      "Returned value is denominated incorrectly (effectively in ETH terms instead of USD), undervaluing LP collateral and triggering liquidations of otherwise safe positions."
+    ],
+    "code_snippet": "(lpPrice(\n    virtualPrice,\n    base.getPrice(tokens[1]),\n    ethPrice,\n    base.getPrice(tokens[0])\n) * 1e18) / ethPrice;"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The oracle output is used by the protocol to value LP collateral and determine collateralization/liquidation thresholds.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "ETH price feed is non-zero and materially affects the post-division result; higher ETH/USD increases undervaluation when dividing.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Any user can open/maintain positions that rely on this oracle price (no special privileges needed to be affected).",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The code multiplies the computed `lpPrice(...)` by `1e18` and then divides by `ethPrice`, introducing a division that changes the unit of account.",
+    "If `lpPrice(...)` is already in USD (as asserted in the finding), dividing by an ETH/USD price converts the output into ETH-denominated terms, not USD.",
+    "This arithmetic/unit mismatch leads to systematic undervaluation of LP collateral in downstream risk checks.",
+    "Undervalued collateral makes positions appear undercollateralized and can trigger liquidations even when they are actually healthy."
+  ],
+  "metadata": {
+    "solodit_id": "24318",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Decimals",
+      "Oracle",
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T17:52:31.017806+00:00",
+    "title": "H-3: CurveTricryptoOracle#getPrice contains math error that causes LP to be priced completely wrong",
+    "impact": "HIGH"
+  }
+}

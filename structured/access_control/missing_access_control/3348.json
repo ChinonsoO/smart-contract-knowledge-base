@@ -1,0 +1,56 @@
+{
+  "entry_id": "access_control/missing_access_control#3348",
+  "category": "access_control",
+  "subcategory": "missing_access_control",
+  "vulnerability_pattern": "Paused-state bypass due to missing access control check on a privileged action",
+  "exploit_instance": {
+    "protocol": "Sherlock (Notional v2 vaults)",
+    "loss": "Liquidations (deleverage) can still be executed while the vault is paused, potentially forcing users out of positions during an intended safety pause; user impact depends on market/exchange-rate conditions.",
+    "date": "2022-09",
+    "severity": "MEDIUM",
+    "entry_function": "deleverageAccount",
+    "steps": [
+      "Governance/admin pauses a vault by clearing the ENABLED flag in the vault configuration.",
+      "A user has an open vault position and conditions deteriorate (e.g., exchange rate drops) such that the collateral ratio falls below the liquidation threshold.",
+      "A third-party liquidator calls deleverageAccount against the user even though the vault is paused, and the call succeeds because deleverageAccount does not enforce the ENABLED flag."
+    ],
+    "code_snippet": "https://github.com/notional-finance/contracts-v2/blob/cf05d8e3e4e4feb0b0cef2c3f188c91cdaac38e0/contracts/external/actions/VaultAccountAction.sol#L261"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Vault must be in a paused state (ENABLED flag is false) while deleverageAccount remains callable.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Target account must have an active vault position with collateral ratio low enough to be eligible for deleveraging/liquidation.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Caller must be able to invoke deleverageAccount (no restriction preventing third-party liquidators from calling it).",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The system uses an ENABLED flag to gate certain vault actions when paused (e.g., entering/rolling), indicating a design intent to restrict behavior during pauses.",
+    "deleverageAccount lacks the same ENABLED check, creating an inconsistent authorization/state gate for a sensitive action.",
+    "As a result, a paused vault does not fully prevent state-changing operations: liquidators can still trigger deleveraging against users.",
+    "This can undermine the operational purpose of pausing (risk containment), because users may still be forced through liquidation mechanics during the pause despite other actions being blocked."
+  ],
+  "metadata": {
+    "solodit_id": "3348",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Access Control"
+    ],
+    "ingested_at": "2026-02-18T17:46:01.336319+00:00",
+    "title": "M-23: `deleverageAccount` can still be called when a vault is paused",
+    "impact": "MEDIUM"
+  }
+}

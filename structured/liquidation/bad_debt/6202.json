@@ -1,0 +1,64 @@
+{
+  "entry_id": "liquidation/bad_debt#6202",
+  "category": "liquidation",
+  "subcategory": "bad_debt",
+  "vulnerability_pattern": "Premature Bad Debt Write-off During Multi-Collateral Liquidation",
+  "exploit_instance": {
+    "protocol": "Backed Protocol",
+    "loss": "Bad debt left uncovered; borrower receives excess auction proceeds that should have covered debt shortfall",
+    "date": "2022-12",
+    "severity": "HIGH",
+    "entry_function": "purchaseLiquidationAuctionNFT",
+    "steps": [
+      "Borrower deposits multiple NFTs as collateral into a single vault and mints debt",
+      "Multiple liquidation auctions are initiated for different collaterals from the same vault due to undercollateralization",
+      "The auction for the collateral marked as 'last' is purchased first with insufficient proceeds, triggering premature debt write-off (shortfall burnt)",
+      "Remaining auction(s) for the vault are purchased, sending all proceeds to the borrower since debt is recorded as zero instead of covering the previous shortfall"
+    ],
+    "code_snippet": "if (isLastCollateral && remaining != 0) {\n    /// there will be debt left with no NFTs, set it to 0\n    _reduceDebtWithoutBurn(auction.nftOwner, auction.auctionAssetContract, remaining);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Vault contains multiple collateral NFTs from the same asset contract",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Multiple simultaneous liquidation auctions exist for the same vault",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Auction for the final collateral settles before other ongoing auctions from the same vault",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Auction proceeds are insufficient to cover the full outstanding debt, creating a shortfall",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The liquidation logic checks isLastCollateral to identify when all collateral has been sold, but this check only counts remaining NFTs and ignores ongoing auctions",
+    "When the last collateral is liquidated with proceeds insufficient to cover debt, the remaining debt is written off as bad debt and cleared to zero",
+    "Because debt is set to zero, subsequent purchases of other ongoing auctions for the same vault see zero debt and transfer all excess proceeds to the borrower",
+    "This state mismatch allows the borrower to receive auction proceeds that should have been used to cover the previously written-off bad debt"
+  ],
+  "metadata": {
+    "solodit_id": "6202",
+    "source_link": "https://code4rena.com/reports/2022-12-backed",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic",
+      "Liquidation"
+    ],
+    "ingested_at": "2026-02-19T01:12:24.427517+00:00",
+    "title": "[H-01] Borrowers may earn auction proceeds without filling the debt shortfall",
+    "impact": "HIGH"
+  }
+}

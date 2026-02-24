@@ -1,0 +1,63 @@
+{
+  "entry_id": "delegation_proxy/storage_collision#7085",
+  "category": "delegation_proxy",
+  "subcategory": "storage_collision",
+  "vulnerability_pattern": "Unchecked bit-width truncation when packing values into a shared storage word, allowing out-of-range inputs to overwrite adjacent fields (storage-slot bitfield collision).",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Access control bypass: overwrite adjacent packed flag(s) in a shared slot (e.g., disable LP allowlist / restrictions), enabling unauthorized pool joins and other state manipulation; direct fund loss not specified.",
+    "date": "unknown",
+    "severity": "HIGH",
+    "entry_function": "updateWeightsGradually() / enableTradingWithWeights() -> _startGradualWeightChange(startTime,endTime,...)",
+    "steps": [
+      "Identify that multiple critical fields are bit-packed into a single 32-byte word and set via an insert function that clears only the target bit range but does not mask the input value to that bit width.",
+      "Craft an out-of-range value for a field intended to be 32-bit (e.g., endTime) such that higher bits spill into neighboring offsets in the packed word.",
+      "Call a privileged configuration function that writes the crafted value into the packed storage word (e.g., updateWeightsGradually or enableTradingWithWeights), causing adjacent flags/timestamps/fee parameters to be overwritten.",
+      "Leverage the overwritten adjacent field (e.g., flip the LP restriction/allowlist boolean off) to perform actions that were previously disallowed (e.g., anyone can call joinPool)."
+    ],
+    "code_snippet": "function insertUint32(bytes32 word,uint256 value,uint256 offset) internal pure returns (bytes32) {\n    bytes32 clearedWord = bytes32(uint256(word) & ~((2**32 - 1) << offset));\n    return clearedWord | bytes32(value << offset);\n}\n\n// If `value` exceeds 32 bits, higher bits are not stripped and can overwrite adjacent packed fields."
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must control a caller role capable of setting the packed fields (e.g., Manager via updateWeightsGradually or Owner via enableTradingWithWeights), or otherwise influence those parameters.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Contract uses a shared packed storage word for multiple fields, and the write helper clears only the target range without masking the input to the intended bit-width (e.g., uint32).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The provided startTime/endTime values are not validated to be <= type(uint32).max before packing, allowing out-of-range values with high bits set.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "There exists a meaningful restricted action gated by an adjacent packed flag (e.g., LP allowlist / restrict LP gating joinPool) such that flipping it yields exploitable value or policy bypass.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Multiple variables are bit-packed into a single 32-byte slot; correctness depends on each inserted value being constrained to its allotted bit width.",
+    "The insertion helper clears exactly the destination 32-bit window but then ORs in `value << offset` without first masking `value` to 32 bits.",
+    "If `value` contains bits above the lowest 32, those bits land in higher positions and overlap adjacent packed fields, effectively enabling storage collision within the same slot.",
+    "By supplying an out-of-range endTime/startTime through a privileged setter, an attacker can deterministically flip neighboring booleans/timestamps/fee fields, causing access-control or configuration invariants (e.g., LP restriction) to be violated."
+  ],
+  "metadata": {
+    "solodit_id": "7085",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Gauntlet-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Storage Collision"
+    ],
+    "ingested_at": "2026-02-18T18:59:06.775858+00:00",
+    "title": "Important Balancer fields can be overwritten by EndTime",
+    "impact": "HIGH"
+  }
+}

@@ -1,0 +1,63 @@
+{
+  "entry_id": "price_manipulation/twap_manipulation#2816",
+  "category": "price_manipulation",
+  "subcategory": "twap_manipulation",
+  "vulnerability_pattern": "insufficient_twav_time_window",
+  "exploit_instance": {
+    "protocol": "Nibbl",
+    "loss": "Buyout mechanism manipulation",
+    "date": "2022-06",
+    "severity": "MEDIUM",
+    "entry_function": "updateTWAV",
+    "steps": [
+      "Attacker purchases sufficient tokens to inflate vault valuation above the buyout rejection threshold",
+      "Attacker calls updateTWAV function across 4 consecutive blocks to record the inflated valuations in the observation array",
+      "Attacker executes sell transaction in the 4th block, triggering _updateTWAV which records the final manipulated observation",
+      "_getTwav calculates the average using the 4 manipulated observations, resulting in artificially high TWAV that triggers buyout rejection"
+    ],
+    "code_snippet": "function _updateTWAV(uint256 _valuation, uint32 _blockTimestamp) internal {\n    uint32 _timeElapsed; \n    unchecked {\n        _timeElapsed = _blockTimestamp - lastBlockTimeStamp;\n    }\n    uint256 _prevCumulativeValuation = twavObservations[((twavObservationsIndex + TWAV_BLOCK_NUMBERS) - 1) % TWAV_BLOCK_NUMBERS].cumulativeValuation;\n    twavObservations[twavObservationsIndex] = TwavObservation(_blockTimestamp, _prevCumulativeValuation + (_valuation * _timeElapsed));\n    twavObservationsIndex = (twavObservationsIndex + 1) % TWAV_BLOCK_NUMBERS;\n    lastBlockTimeStamp = _blockTimestamp;\n}\n\nfunction _getTwav() internal view returns(uint256 _twav){\n    if (twavObservations[TWAV_BLOCK_NUMBERS - 1].timestamp != 0) {\n        uint8 _index = ((twavObservationsIndex + TWAV_BLOCK_NUMBERS) - 1) % TWAV_BLOCK_NUMBERS;\n        TwavObservation memory _twavObservationCurrent = twavObservations[(_index)];\n        TwavObservation memory _twavObservationPrev = twavObservations[(_index + 1) % TWAV_BLOCK_NUMBERS];\n        _twav = (_twavObservationCurrent.cumulativeValuation - _twavObservationPrev.cumulativeValuation) / (_twavObservationCurrent.timestamp - _twavObservationPrev.timestamp);\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Protocol must be in active buyout state",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must possess sufficient capital to manipulate valuation to rejection threshold",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Transactions must be mined in 4 consecutive blocks within approximately 60 seconds",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "TWAV update functions must be externally callable by arbitrary addresses",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The TWAV implementation uses a circular buffer of exactly 4 observations rather than a fixed time duration, making it an observation-weighted average rather than time-weighted",
+    "With average Ethereum block times of 15 seconds, this creates a manipulation window of only approximately 1 minute for the 4 required observations",
+    "An attacker can artificially inflate the valuation and ensure this inflated value is recorded across all 4 observation slots by calling update functions across consecutive blocks",
+    "The short time window prevents arbitrageurs from detecting and correcting the price manipulation before the TWAV is used for critical protocol decisions such as buyout rejection"
+  ],
+  "metadata": {
+    "solodit_id": "2816",
+    "source_link": "https://code4rena.com/reports/2022-06-nibbl",
+    "quality_score": 4,
+    "tags": [
+      "TWAP"
+    ],
+    "ingested_at": "2026-02-19T02:09:52.845679+00:00",
+    "title": "[M-04] Ineffective TWAV Implementation",
+    "impact": "MEDIUM"
+  }
+}

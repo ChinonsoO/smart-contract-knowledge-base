@@ -1,0 +1,99 @@
+{
+  "assignment": {
+    "category": "arithmetic",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "arithmetic.division_before_multiplication"
+    ],
+    "subcategory": "division_before_multiplication"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "## Lines of code\n\nhttps://github.com/code-423n4/2022-10-traderjoe/blob/79f25d48b907f9d0379dd803fc2abc9c5f57db93/src/libraries/SwapHelper.sol#L59-L65\nhttps://github.com/code-423n4/2022-10-traderjoe/blob/79f25d48b907f9d0379dd803fc2abc9c5f57db93/src/LBPair.sol#L329-L330\nhttps://github.com/code-423n4/2022-10-traderjoe/blob/79f25d48b907f9d0379dd803fc2abc9c5f57db93/src/LBRouter.sol#L124-L125\n\n\n## Vulnerability details\n\n## LBPair contracts consistently collect less fees than their FeeParameters\n---\n## Github and source code\n\nhttps://github.com/sha256yan/incorrect-fee\n---\n## Motivation and Severity \nLBpair contracts' fees fall short by 0.1% on single bin with the deficit growing exponentially with multi-bin swaps.\n\n\nThis report will refer to this difference in fees, that is, the difference between the expected fees and the actual collected fees as the \"Fee Deficit\".\n\n\n![feeDeficitGrowth](https://user-images.githubusercontent.com/91401566/197405701-e6df80c4-dcdf-44f5-9fd2-74ef1c66b954.png)\n\nThe exponential growth of the Fee Deficit percentage is concerning, considering that the vast majority of the fees collected\nby LPs and DEXs are during high volatility periods.\nNote that the peak Fee Deficit percentage of 1.6% means that 1.6% of expected fees would not be collected.\n\n\n\n\nhttps://user-images.githubusercontent.com/91401566/197406096-5771893b-82f6-43e8-aa42-ccda449e4936.mov\n\nWith an assumed average total fee of 1% (higher than usual due to ```variableFee``` component) and average Fee Deficit percentage of 0.4%;\nThe total Fee Deficit from a period similar to May 7th 2022 - May 14th 2022, with approximately \\$1.979B in trading volume, would be $***79,160*** over one week.\n\n\n\n\n[SwapHelper.getAmounts](https://github.com/code-423n4/2022-10-traderjoe/blob/79f25d48b907f9d0379dd803fc2abc9c5f57db93/src/libraries/SwapHelper.sol#L59-L65) carries most of the blame for this error.\n\n\n3 main causes have been identified and will be discussed in this report.\n- [Incorrect use of getFeeAmountFrom](#incorrect-use-of-getfeeamountfrom)\n- [Incorrect conditional for amountIn overflow](#incorrect-conditional-for-amountin-overflow)\n- [Need for an additional FeeHelper function](#need-for-an-additional-feehelper-function)\n\n\n--- \n\n\n\n\n### Affected contracts and libraries\n\n- LBPair.sol\n  - [swap](https://github.com/sha256yan/incorrect-fee/blob/dc355df9ee61a41185dedd7017063fc508584f24/src/LBPair.sol#L304-L330)\n\n- LBRouter.sol\n  - [getSwapIn](https://github.com/sha256yan/incorrect-fee/blob/899b2318b7d368dbb938a0f1b56748eb0ac3442a/src/LBRouter.sol#L124-L125)\n  - [getSwapOut](https://github.com/sha256yan/incorrect-fee/blob/899b2318b7d368dbb938a0f1b56748eb0ac3442a/src/LBRouter.sol#L168-L169)\n\n- SwapHelper.sol\n  - [getAmounts](https://github.com/code-423n4/2022-10-traderjoe/blob/79f25d48b907f9d0379dd803fc2abc9c5f57db93/src/libraries/SwapHelper.sol#L59-L65)\n\n\n---\n\n### Proposed changes\n\n- FeeHelper.sol\n  - [getAmountInWithFees](https://github.com/sha256yan/incorrect-fee/blob/899b2318b7d368dbb938a0f1b56748eb0ac3442a/src/libraries/FeeHelper.sol#L164-L173) ( ***New*** )\n\n\n- SwapHelper.sol\n  - [getAmountsV2](https://github.com/sha256yan/incorrect-fee/blob/348b00988d377d96c9ad64917413524815739884/src/libraries/SwapHelper.sol#L118-L126) ( ***New*** )\n\n- LBRouter.sol\n  - [getSwapIn](https://github.com/sha256yan/incorrect-fee/blob/716cddf2583da86674376cb5346bf46b701b242c/test/mocks/correctFee/LBRouterV2.sol#L124-L125) ( ***Modified*** )\n  - [getSwapOut](https://github.com/sha256yan/incorrect-fee/blob/c1719b8429c7d25e4e12fc4632842285a2eaaf8b/test/mocks/correctFee/LBRouterV2.sol#L168-L169) ( ***Modified*** )\n\n- LBPair.sol\n  - [swap](https://github.com/sha256yan/incorrect-fee/blob/348b00988d377d96c9ad64917413524815739884/test/mocks/correctFee/LBPair.sol#L332-L333)  ( ***Modified*** )\n\n---\n\n### Details\n- As mentioned earlier, most issues arise from SwapHelper.getAmounts . The SwapHelper library is often used for the Bin type. ([Example in LBPair](https://github.com/sha256yan/incorrect-fee/blob/dc355df9ee61a41185dedd7017063fc508584f24/src/LBPair.sol#L36)). The proposed solution includes the new functions [SwapHelper.getAmountsV2](https://github.com/sha256yan/incorrect-fee/blob/48b5caee818c1befb5733c3f96e415ca14a67bf2/src/libraries/SwapHelper.sol#L76-L133) and [FeeHelper.getAmountInWithFees](https://github.com/sha256yan/incorrect-fee/blob/48b5caee818c1befb5733c3f96e415ca14a67bf2/src/libraries/FeeHelper.sol#L164-L173).\n- LBPair.swap uses _bin.getAmounts(...) on the active bin to calculate fees. ([See here](https://github.com/sha256yan/incorrect-fee/blob/dc355df9ee61a41185dedd7017063fc508584f24/src/LBPair.sol#L329-L330))\n- Inside of SwapHelper.getAmounts, for a given swap, if a bin has enough liqudity, the fee is calculated using ([FeeHelper.getFeeAmountFrom](https://github.com/code-423n4/2022-10-traderjoe/blob/79f25d48b907f9d0379dd803fc2abc9c5f57db93/src/libraries/SwapHelper.sol#L65)). This results in smaller than expected fees.\n\n- LBRouter.getSwapOut relies on SwapHelper.getAmounts to simulate swaps. Its simulations adjust to the correct fee upon using SwapHelper.getAmountsV2 ([LBRouter.getSwapOut](https://github.com/sha256yan/incorrect-fee/blob/899b2318b7d368dbb938a0f1b56748eb0ac3442a/src/LBRouter.sol#L124-L125), [SwapHelper.getAmounts](), [SwapHelper.getAmountsV2]())\n- LBRouter.getSwapIn has a fee calculation error which is independent of SwapHelper.getAmounts. ([See here](https://github.com/sha256yan/incorrect-fee/blob/899b2318b7d368dbb938a0f1b56748eb0ac3442a/src/LBRouter.sol#L168-L169))\n- As of right now the LBPair.swap using getAmountsV2 uses 3.8% ***more*** gas.\n\n![LBPair comparison](https://user-images.githubusercontent.com/91401566/197410772-e3f1cb99-7181-48f7-a56a-2430176a92ff.png)\n\n\n---\n\n\n## Incorrect use of getFeeAmountFrom\n- When there is enough liquidity in a bin for a swap, we should use FeeHelper.getFeeAmount(amountIn) instead of FeeHelper.getFeeAmountFrom(amountIn).\n\n### Evidence\n- amountIn, the parameter passed to calculate fees, is the amount of tokens in the LBPair contract in excess of the reserves and fees of the pair for that token. [Inside LBPair.sol](https://github.com/sha256yan/incorrect-fee/blob/1396f6c07ae91bfe5833fd629357983432a97f8b/src/LBPair.sol#L312-L314) --- [Inside TokenHelper](https://github.com/sha256yan/incorrect-fee/blob/1396f6c07ae91bfe5833fd629357983432a97f8b/src/libraries/TokenHelper.sol#L59-L69)\n\n\nWill now use example numbers:\n- Let amountIn = 1e10 (meaning the user has transferred/minted 1e10 tokens to the LBPair)\n- Let PRECISION = 1e18\n- Let totalFee =  0.00125 x precision (fee of 0.0125%)\n- Let price = 1 (parity)\n- If the current bin has enough liqudity, feeAmount must be: (amountIn * totalFee ) / (PRECISION) = 12500000 \n- [FeeHelper.getFeeAmountFrom(amountIn)](https://github.com/sha256yan/incorrect-fee/blob/1396f6c07ae91bfe5833fd629357983432a97f8b/src/libraries/FeeHelper.sol#L124-L126) uses the formula: feeAmount = (amountIn * totalFee) / (PRECISION + totalFee) = 12484394\n- [FeeHelper.getFeeAmount(amountIn)](https://github.com/sha256yan/incorrect-fee/blob/1396f6c07ae91bfe5833fd629357983432a97f8b/src/libraries/FeeHelper.sol#L116-L118) uses exactly the formula ourlined in the correct feeAmount calculation and is the correct method in this case.\n- Visit the tests section to run a test. \n\n\n---\n\n\n## Incorrect condition for amountIn overflow\n- The [condition](https://github.com/sha256yan/incorrect-fee/blob/348b00988d377d96c9ad64917413524815739884/src/libraries/SwapHelper.sol#L61) for when an amountIn overflows the maximum amount available in a bin is flawed.\n- The Fee Deficit here could potentially trigger an unnecessary bin de-activation.\n\n### Evidence\n#### Snippet 1 (SwapHelper.getAmounts)\n\n```\n        fees = fp.getFeeAmountDistribution(fp.getFeeAmount(_maxAmountInToBin));\n\n        if (_maxAmountInToBin + fees.total <= amountIn) {\n            //do things\n        }\n```\n- Collecting the fees on ```_maxAmountInToBin``` before doing so on ```amountIn``` means we are not checking  to see whether ```amountIn``` after \n\nConsider the following:\n#### Snippet 2 (SwapHelper.getAmountsV2)\n```\n        fees = fp.getFeeAmountDistribution(fp.getFeeAmount(amountIn));\n\n        if (_maxAmountInToBin <  amountIn - fees.total) {\n            //do things\n        }\n```\n- Now, the fees are collected on ```amountIn```.\n- Assuming both conditions are true, the fees from Snippet2 will be necessarily larger than those in Snippet1 since in both cases ``` _maxAmountInToBin <  amountIn ```.\n- Snippet 1 produces false positives. Meaning, SwapHelper.getAmounts changes its active bin id more than needed. (See Tests section at the bottom for the relevant test)\n\n\n\n---\n\n\n\n\n## Need for an additional FeeHelper function\n- There are currently functions to answer the following question: How many tokens must a user send, to end up with a given amountInToBin after fees, before the swap itself takes place?\n\n### Evidence\n- ```LBRouter.getSwapIn(, amountOut, )``` needs this question answered. At a given price, how many tokens must a user send, to receive ```amountOut```?\n  - We use the ```amountOut``` and price to work backwards to the ```amountInToBin```.\n  - Current approach calculates fees on ```amountInToBin```. ([See here](https://github.com/sha256yan/incorrect-fee/blob/899b2318b7d368dbb938a0f1b56748eb0ac3442a/src/LBRouter.sol#L124-L125))\n  - This is incorrect as fees should be calculated on ```amountIn```. (As we discussed in [Incorrect use of getFeeAmountFrom](#incorrect-use-of-getfeeamountfrom))\n\n\n- SwapHelper.getAmounts needs to know what hypothetical ```amountIn``` would end up as ```maxAmountInToBin``` after fees. This is needed to be able to avoid [Incorrect amountIn overflow](#incorrect-conditional-for-amountin-overflow)\n\n\n---\n\n\n## Install dependencies\n\nTo install dependencies, run the following to install dependencies:\n\n```\nforge install\n```\n\n___\n\n## Tests\n\nTo run tests, run the following command:\n\n```\nforge test --match-contract Report -vv\n```\n---\n## testSingleBinSwapFeeDifference:\n- Simple test to show the Fee Defecit in it's most basic form.\n---\n## testFalsePositiveBinDeactivation\n- Test that shows false positive resulting from the [Incorrect condition](#incorrect-conditional-for-amountin-overflow)\n---\n#### testCorrectFeeBinDeactivation\n- Test that shows with getAmountsV2 the false positive issue is resolved.\n---\n### testMultiBinGrowth\n- Generates datapoints used in opening graph.",
+    "contest_id": "171",
+    "contest_link": "https://code4rena.com/contests/2022-10-trader-joe-v2-contest",
+    "contest_prize_txt": "$100,000 USDC",
+    "finders_count": 2,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 3,
+    "github_link": "https://github.com/code-423n4/2022-10-traderjoe-findings/issues/470",
+    "id": "5717",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Jeiwan"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "sha256yan"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Wrong Math"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "304",
+    "protocol_name": "Trader Joe",
+    "protocols_protocol": {
+      "name": "Trader Joe",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "m-07-incorrect-fee-calculation-on-lbpair-fees-collected-on-swaps-are-less-than-what-they-should-be-code4rena-trader-joe-trader-joe-v2-contest-git",
+    "source_link": "https://code4rena.com/reports/2022-10-traderjoe",
+    "sponsor_link": "https://twitter.com/traderjoe_xyz",
+    "sponsor_name": "Trader Joe",
+    "summary": "\nThis bug report is about incorrect fees being collected by LBpair contracts due to incorrect use of getFeeAmountFrom and incorrect condition for amountIn overflow. This results in a Fee Deficit which grows exponentially with multi-bin swaps. This Fee Deficit can be as high as 1.6%, meaning that 1.6% of expected fees would not be collected. The affected contracts and libraries are LBPair.sol, LBRouter.sol and SwapHelper.sol.\n\nThe proposed changes are FeeHelper.getAmountInWithFees and SwapHelper.getAmountsV2. The issue arises from SwapHelper.getAmounts which is often used for the Bin type. Inside of SwapHelper.getAmounts, for a given swap, if a bin has enough liqudity, the fee is calculated using FeeHelper.getFeeAmountFrom which results in smaller than expected fees. LBRouter.getSwapOut and LBRouter.getSwapIn have a fee calculation error which is independent of SwapHelper.getAmounts. LBPair.swap using getAmountsV2 uses 3.8% more gas.\n\nThe incorrect use of getFeeAmountFrom is due to amountIn, the parameter passed to calculate fees, is the amount of tokens in the LBPair contract in excess of the reserves and fees of the pair for that token. The incorrect condition for amountIn overflow is the condition for when an amountIn overflows the maximum amount available in a bin is flawed. This Fee Deficit could potentially trigger an unnecessary bin de-activation. The need for an additional FeeHelper function is because there are currently functions to answer the question: How many tokens must a user send, to end up with a given amountInToBin after fees, before the swap itself takes place?\n\nThe tests section provides tests to show the Fee Defecit in its most basic form, false positive bin deactivation resulting from the incorrect condition and that with getAmountsV2 the false positive issue is resolved. The testMultiBinGrowth generates datapoints used in opening graph.",
+    "title": "[M-07] Incorrect fee calculation on LBPair (fees collected on swaps are less than what they \u201cshould\u201d be)"
+  }
+}

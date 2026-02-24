@@ -1,0 +1,60 @@
+{
+  "entry_id": "dos/gas_limit#3709",
+  "category": "dos",
+  "subcategory": "gas_limit",
+  "vulnerability_pattern": "Malicious Hook Callback Gas Exhaustion",
+  "exploit_instance": {
+    "protocol": "Bull v Bear",
+    "loss": "Bear unable to exercise put option rights; settlement permanently blocked resulting in total collateral loss for bear",
+    "date": "2022-11",
+    "severity": "HIGH",
+    "entry_function": "settleContract",
+    "steps": [
+      "Bear initiates settlement by calling settleContract() to exercise put option and transfer NFT collateral",
+      "Function executes safeTransferFrom() which invokes onERC721Received() hook on bull's contract address",
+      "Bull's malicious contract implements onERC721Received() containing infinite loop or computationally intensive operations",
+      "Hook callback consumes all available transaction gas causing out-of-gas revert",
+      "Transaction reverts preventing settlement completion and blocking bear from retrieving premium and collateral"
+    ],
+    "code_snippet": "IERC721(order.collection).safeTransferFrom(bear, bull, tokenId)"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Recipient (bull) must be a smart contract implementing IERC721Receiver interface rather than EOA",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Smart contract must be deployed and registered as the bull address for the specific contractId",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attack must be executed before order.expiry timestamp is reached",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "ERC721 safeTransferFrom standard mandates calling onERC721Received on recipient contracts to validate safe transfers",
+    "Hook callbacks execute within the caller's transaction context sharing the same gas limit without isolation",
+    "Malicious receiver contracts can implement unbounded gas consumption patterns such as infinite loops or storage expansion",
+    "Gas exhaustion in the external call propagates as a revert to the top-level transaction, blocking settlement",
+    "No gas stipend mechanism exists for ERC721 hook calls allowing attackers to exhaust the full transaction gas limit"
+  ],
+  "metadata": {
+    "solodit_id": "3709",
+    "source_link": "https://github.com/sherlock-audit/2022-11-bullvbear-judging/issues/111",
+    "quality_score": 5,
+    "tags": [
+      "DOS",
+      "Gas Limit"
+    ],
+    "ingested_at": "2026-02-18T23:21:49.051715+00:00",
+    "title": "H-3: Bull can prevent `settleContract()`",
+    "impact": "HIGH"
+  }
+}

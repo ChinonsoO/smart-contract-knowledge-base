@@ -1,0 +1,66 @@
+{
+  "entry_id": "governance/veto_bypass#3598",
+  "category": "governance",
+  "subcategory": "veto_bypass",
+  "vulnerability_pattern": "delegation_lock_via_continuous_proposals",
+  "exploit_instance": {
+    "protocol": "FrankenDAO",
+    "loss": "DoS - permanent locking of user funds and voting rights, preventing unstaking or redelegation",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "lockedWhileVotesCast modifier (applied to unstake and delegate functions)",
+    "steps": [
+      "Victim delegates their voting power to a malicious attacker-controlled address",
+      "Attacker creates a governance proposal or casts a vote on an existing active proposal, triggering the lock condition",
+      "Victim attempts to unstake tokens or delegate to a different address, but the transaction reverts due to the active proposal check",
+      "Attacker maintains a continuous stream of active proposals (using secondary accounts to alternate) to ensure the lock never expires",
+      "Victim remains indefinitely trapped, unable to exit the staking contract or change their delegation"
+    ],
+    "code_snippet": "modifier lockedWhileVotesCast() {\n  uint[] memory activeProposals = governance.getActiveProposals();\n  for (uint i = 0; i < activeProposals.length; i++) {\n    if (governance.getReceipt(activeProposals[i], getDelegate(msg.sender)).hasVoted) revert TokenLocked();\n    (, address proposer,) = governance.getProposalData(activeProposals[i]);\n    if (proposer == getDelegate(msg.sender)) revert TokenLocked();\n  }\n  _;\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "At least one proposal must be active in the governance system at all times",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The delegate (attacker) must be the proposer of an active proposal OR must have voted on an active proposal",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attacker must ensure no time gaps exist between active proposals to maintain perpetual lock",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must possess sufficient delegated voting power to meet proposal creation threshold",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The protocol implements vote delegation without checkpointing, allowing users to delegate staking power to other addresses",
+    "A protective modifier prevents unstaking and redelegation when the delegate has participated in any active proposal (as voter or proposer)",
+    "This creates a conditional lock on delegatee assets that is controlled entirely by the delegate's governance actions",
+    "A malicious delegate can exploit this by ensuring continuous active participation to maintain the lock state indefinitely",
+    "This results in a griefing attack where delegatees lose sovereignty over their tokens and cannot exit the system"
+  ],
+  "metadata": {
+    "solodit_id": "3598",
+    "source_link": "https://github.com/sherlock-audit/2022-11-frankendao-judging/issues/23",
+    "quality_score": 5,
+    "tags": [
+      "DAO",
+      "Delegate"
+    ],
+    "ingested_at": "2026-02-19T00:56:05.368574+00:00",
+    "title": "M-6: Delegate can keep can keep delegatee trapped indefinitely",
+    "impact": "MEDIUM"
+  }
+}

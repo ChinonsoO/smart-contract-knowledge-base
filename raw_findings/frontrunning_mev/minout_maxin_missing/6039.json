@@ -1,0 +1,99 @@
+{
+  "assignment": {
+    "category": "frontrunning_mev",
+    "modes": [
+      "co_tag"
+    ],
+    "rule_ids": [
+      "frontrunning_mev.minout_maxin_missing"
+    ],
+    "subcategory": "minout_maxin_missing"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\nIt is possible that an attacker can prevent any user from calling the functions `withdraw`, `redeem`, or `depositGmx` in contract `AutoPxGmx` by just manipulating the balance of token `gmxBaseReward`, so that during the function `compound` the swap will be reverted.\n\n### Proof of Concept\n\nWhenever a user calls the functions `withdraw`, `redeem`, or `depositGmx` in contract `AutoPxGmx`, the function `compound` is called:\n\n<https://github.com/code-423n4/2022-11-redactedcartel/blob/03b71a8d395c02324cb9fdaf92401357da5b19d1/src/vaults/AutoPxGmx.sol#L321>\n\n<https://github.com/code-423n4/2022-11-redactedcartel/blob/03b71a8d395c02324cb9fdaf92401357da5b19d1/src/vaults/AutoPxGmx.sol#L345>\n\n<https://github.com/code-423n4/2022-11-redactedcartel/blob/03b71a8d395c02324cb9fdaf92401357da5b19d1/src/vaults/AutoPxGmx.sol#L379>\n\nThe function `compound` claims token `gmxBaseReward` from `rewardModule`:\n<https://github.com/code-423n4/2022-11-redactedcartel/blob/03b71a8d395c02324cb9fdaf92401357da5b19d1/src/vaults/AutoPxGmx.sol#L262>\n\nThen, if the balance of the token `gmxBaseReward` in custodian of the contract `AutoPxGmx` is not zero, the token `gmxBaseReward` will be swapped to token `GMX` thrrough uniswap V3 by calling the function `exactInputSingle`. Then the total amount of token `GMX` in custodian of the contract `AutoPxGmx` will be deposited in the contract `PirexGmx` to receive token `pxGMX`:\n\n    if (gmxBaseRewardAmountIn != 0) {\n                gmxAmountOut = SWAP_ROUTER.exactInputSingle(\n                    IV3SwapRouter.ExactInputSingleParams({\n                        tokenIn: address(gmxBaseReward),\n                        tokenOut: address(gmx),\n                        fee: fee,\n                        recipient: address(this),\n                        amountIn: gmxBaseRewardAmountIn,\n                        amountOutMinimum: amountOutMinimum,\n                        sqrtPriceLimitX96: sqrtPriceLimitX96\n                    })\n                );\n\n                // Deposit entire GMX balance for pxGMX, increasing the asset/share amount\n                (, pxGmxMintAmount, ) = PirexGmx(platform).depositGmx(\n                    gmx.balanceOf(address(this)),\n                    address(this)\n                );\n            }\n\nWhenever the function `compound` is called inside the mentioned functions, the parameters are:\n`compound(poolFee, 1, 0, true);`\n\n*   `fee = poolFee`\n*   `amountOutMinimum = 1`\n*   `sqrtPriceLimitX96 = 0`\n*   `optOutIncentive = true`\n\nThe vulnerability is the parameter ` amountOutMinimum  ` which is equal to 1. This provides an attack surface so that if the balance of token `gmxBaseReward` in `AutoPxGmx` is nonzero and small enough that does not worth 1 token `GMX`, the swap procedure will be reverted.\n\nFor example, if the balance of `gmxBaseReward` is equal to 1, then since the value of `gmxBaseReward` is lower than token `GMX`, the output amount of `GMX` after swapping `gmxBaseReward` will be zero, and as parameter `amountOutMinimum` is equal to 1, the swap will be reverted, and as a result, the compound function will be reverted.\n\n#### Attack Scenario:\n\nSuppose, recently the function compound was called, so the balance of token `gmxBaseReward` in contract `AutoPxGmx` is equal to zero. Later, Alice (honest user) would like to withdraw. So, she calls the function `withdraw(...)`.\n\n    function withdraw(\n            uint256 assets,\n            address receiver,\n            address owner\n        ) public override returns (uint256 shares) {\n            // Compound rewards and ensure they are properly accounted for prior to withdrawal calculation\n            compound(poolFee, 1, 0, true);\n\n            shares = previewWithdraw(assets); // No need to check for rounding error, previewWithdraw rounds up.\n\n            if (msg.sender != owner) {\n                uint256 allowed = allowance[owner][msg.sender]; // Saves gas for limited approvals.\n\n                if (allowed != type(uint256).max)\n                    allowance[owner][msg.sender] = allowed - shares;\n            }\n\n            _burn(owner, shares);\n\n            emit Withdraw(msg.sender, receiver, owner, assets, shares);\n\n            asset.safeTransfer(receiver, assets);\n        }\n\n<https://github.com/code-423n4/2022-11-redactedcartel/blob/03b71a8d395c02324cb9fdaf92401357da5b19d1/src/vaults/AutoPxGmx.sol#L315>\n\nIn a normal situation, the function `compound` will be called, and since the balance of `gmxBaseReward` is zero, no swap will be executed in uniswap V3, and the rest of the code logic will be executed.\n\nBut in this scenario, before Alice's transaction, Bob transfers 1 token `gmxBaseReward` directly to contract `AutoPxGmx` . So, when Alice's transaction is going to be executed, inside the function `compound` the swap function will be called (because the balance `gmxBaseReward` is equal to 1 now). In the function `exactInputSingle` in uniswap V3, there is a check:\n`require(amountOut >= params.amountOutMinimum, 'Too little received');`\n<https://etherscan.io/address/0xe592427a0aece92de3edee1f18e0157c05861564#code#F1#L128>\n\nThis check will be reverted, because 1 token of `gmxBaseReward` is worth less than 1 token of  `GMX`, so the amount out will be zero which is smaller than `amountOutMinimum`.\n\nIn summary, an attacker before user's deposit, checks the balance of token `gmxBaseReward` in `AutoPxGmx`. If this balance is equal to zero, the attacker transfers 1 token `gmxBaseReward` to contract `AutoPxGmx`, so the user's transaction will be reverted, and user should wait until this balance reaches to the amount that worth more than or equal to 1 token `GMX`.\n\n### Recommended Mitigation Steps\n\nThe parameter `amountOutMinimum` should be equal to zero when the function `compound` is called.\n`compound(poolFee, 0, 0, true);`\n\n**[Picodes (judge) decreased severity to Medium and  commented](https://github.com/code-423n4/2022-11-redactedcartel-findings/issues/70#issuecomment-1336256838):**\n > The attack is unlikely: there is no real reason to do it as the attacker would have to pay gas, you need conditions on the price, and conditions on the reward amounts, as if rewards are accruing you won't be able to do it, so downgrading to Medium severity.\n>\n > However it's true that it may be good to set a minimum amount for the swaps that depends on the `amountIn`, or remove entirely the `minAmountOut` requirement.\n\n**[kphed (Redacted Cartel) commented](https://github.com/code-423n4/2022-11-redactedcartel-findings/issues/70#issuecomment-1341222030):**\n > Hi @Picodes, this is going to be resolved as a side effect of issue [#321](https://github.com/code-423n4/2022-11-redactedcartel-findings/issues/321) being fixed (i.e. `compound` will be updated to consider token balances w/o dependence on external factors to prevent DoS'ing of users). Wanted to flag it for your attention but ultimately up to you re: awarding. Thanks for your help ser.\n\n***\n\n",
+    "contest_id": "183",
+    "contest_link": "https://code4rena.com/contests/2022-11-redacted-cartel-contest",
+    "contest_prize_txt": "$90,500 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 3,
+    "github_link": "https://github.com/code-423n4/2022-11-redactedcartel-findings/issues/70",
+    "id": "6039",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "HE1M"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Swap"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "MinOut/MaxIn Validation"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "97",
+    "protocol_name": "Redacted Cartel",
+    "protocols_protocol": {
+      "name": "Redacted Cartel",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Staking Pool"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-02-preventing-any-user-from-calling-the-functions-withdraw-redeem-or-depositgmx-in-contract-autopxgmx-code4rena-redacted-cartel-redacted-cartel-contest-git",
+    "source_link": "https://code4rena.com/reports/2022-11-redactedcartel",
+    "sponsor_link": "https://twitter.com/redactedcartel",
+    "sponsor_name": "Redacted Cartel",
+    "summary": "\nThis bug report is about a vulnerability in the contract AutoPxGmx. It is possible for an attacker to prevent any user from calling the functions withdraw, redeem, or depositGmx by manipulating the balance of token gmxBaseReward. Whenever a user calls these functions, the function compound is called, which claims token gmxBaseReward from rewardModule. If the balance of the token gmxBaseReward in custodian of the contract AutoPxGmx is not zero, the token gmxBaseReward will be swapped to token GMX through uniswap V3 by calling the function exactInputSingle. \n\nThe vulnerability is the parameter amountOutMinimum which is equal to 1. This provides an attack surface so that if the balance of token gmxBaseReward in AutoPxGmx is nonzero and small enough that does not worth 1 token GMX, the swap procedure will be reverted. For example, if the balance of gmxBaseReward is equal to 1, then since the value of gmxBaseReward is lower than token GMX, the output amount of GMX after swapping gmxBaseReward will be zero, and as parameter amountOutMinimum is equal to 1, the swap will be reverted, and as a result compound function will be reverted. \n\nThe recommended mitigation step is for the parameter amountOutMinimum to be equal to zero when the function compound is called. This would prevent the attack surface from being exploited.",
+    "title": "[M-02] Preventing any user from calling the functions `withdraw`, `redeem`, or `depositGmx` in contract `AutoPxGmx`"
+  }
+}

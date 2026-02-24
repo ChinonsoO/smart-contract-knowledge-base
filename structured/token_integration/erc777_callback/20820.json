@@ -1,0 +1,59 @@
+{
+  "entry_id": "token_integration/erc777_callback#20820",
+  "category": "token_integration",
+  "subcategory": "erc777_callback",
+  "vulnerability_pattern": "read_only_reentrancy_via_erc777_callback",
+  "exploit_instance": {
+    "protocol": "Angle Protocol",
+    "loss": "Excessive agToken rewards minted",
+    "date": "2023-06",
+    "severity": "MEDIUM",
+    "entry_function": "_swap",
+    "steps": [
+      "Attacker initiates swap from ERC777 collateral to agToken in Swapper contract",
+      "During ERC777 transfer hook, attacker reentrantly calls SavingsVest.accrue() before agToken is minted",
+      "getCollateralRatio() returns inflated collateral ratio because collateral balance increased but agToken supply unchanged",
+      "Contract calculates and mints additional rewards based on the manipulated collateral ratio exceeding threshold"
+    ],
+    "code_snippet": "IERC20(tokenIn).safeTransferFrom(msg.sender, address(this), amountIn);\n// ERC777 hook executes here - reentrancy point\nif (collatInfo.isManaged > 0) {\n    LibManager.invest(amountIn, collatInfo.managerData.config);\n}\nIAgToken(tokenOut).mint(to, amountOut);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Collateral token implements ERC777 with tokensReceived callback hooks",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Reentrant call must execute after collateral transfer but before agToken mint updates normalizedStables",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Protocol contains view function calculating collateral ratio based on balances that is called during reentrancy",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "ERC777 standard includes callback hooks (tokensReceived) that execute before balance updates complete, enabling reentrancy",
+    "Swap logic transfers collateral tokens prior to minting agToken, creating temporary state inconsistency in protocol accounting",
+    "During the callback window, collateral assets are recorded as deposited but agToken supply remains unchanged, artificially inflating collateral ratio calculations",
+    "View functions reading this ratio return incorrect values to external callers during the reentrant execution",
+    "Economic mechanisms using these view functions (reward distribution) execute with manipulated data, minting excess tokens to the attacker"
+  ],
+  "metadata": {
+    "solodit_id": "20820",
+    "source_link": "https://code4rena.com/reports/2022-01-dev-test-repo",
+    "quality_score": 4,
+    "tags": [
+      "ERC777",
+      "Read-only Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T03:29:28.953103+00:00",
+    "title": "[M-03] Read-only reentrancy is possible",
+    "impact": "MEDIUM"
+  }
+}

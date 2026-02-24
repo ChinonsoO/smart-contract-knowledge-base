@@ -1,0 +1,217 @@
+{
+  "assignment": {
+    "category": "token_integration",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "token_integration.fee_on_transfer"
+    ],
+    "subcategory": "fee_on_transfer"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\n<https://github.com/code-423n4/2022-11-size/blob/main/src/SizeSealed.sol#L163><br>\n<https://github.com/code-423n4/2022-11-size/blob/main/src/SizeSealed.sol#L96-L105>\n\nThe following report describes two issues with how the `SizeSealed` contract incorrectly handles several so-called \"weird ERC20\" tokens, in which the token's balance can change unexpectedly:\n\n*   How the contract cannot handle fee-on-transfer base tokens, and\n*   How the contract incorrectly handles unusual ERC20 tokens in general, with stated impact.\n\n#### Base tokens\n\nLet us first note how the contract attempts to handle sudden balance change to the `baseToken`:\n\n<https://github.com/code-423n4/2022-11-size/blob/main/src/SizeSealed.sol#L96-L105>\n\n```solidity\nuint256 balanceBeforeTransfer = ERC20(auctionParams.baseToken).balanceOf(address(this));\n\nSafeTransferLib.safeTransferFrom(\n    ERC20(auctionParams.baseToken), msg.sender, address(this), auctionParams.totalBaseAmount\n);\n\nuint256 balanceAfterTransfer = ERC20(auctionParams.baseToken).balanceOf(address(this));\nif (balanceAfterTransfer - balanceBeforeTransfer != auctionParams.totalBaseAmount) {\n    revert UnexpectedBalanceChange();\n}\n```\n\nThe effect is that the operation will revert with the error `UnexpectedBalanceChange()` if the received amount is different from what was transferred.\n\n#### Quote tokens\n\nUnlike base tokens, there is no such check when transferring the `quoteToken` from the bidder:\n\n<https://github.com/code-423n4/2022-11-size/blob/main/src/SizeSealed.sol#L163>\n\n```solidity\nSafeTransferLib.safeTransferFrom(ERC20(a.params.quoteToken), msg.sender, address(this), quoteAmount);\n```\n\nSince [line 150](https://github.com/code-423n4/2022-11-size/blob/main/src/SizeSealed.sol#L150) stores the `quoteAmount` as a state variable, which will be used later on during outgoing transfers (see following lines), this results in incorrect state handling.\n\nIt is worth noting that this will effect **all** functions with outgoing transfers, due to reliance on storage values.\n\n*   <https://github.com/code-423n4/2022-11-size/blob/main/src/SizeSealed.sol#L327>\n*   <https://github.com/code-423n4/2022-11-size/blob/main/src/SizeSealed.sol#L351>\n*   <https://github.com/code-423n4/2022-11-size/blob/main/src/SizeSealed.sol#L381>\n*   <https://github.com/code-423n4/2022-11-size/blob/main/src/SizeSealed.sol#L439>\n\n### Proof of concept\n\nConsider the following scenario, describing the issue with both token types:\n\n1.  Alice places an auction, her base token is a rebasing token (e.g. aToken from Aave).\n2.  Bob places a bid with `1e18` quote tokens. This quote token turns out to be a fee-on-transfer token, and the contract actually received `1e18 - fee`.\n3.  Some time later, Alice cancels the auction and withdraws her aTokens.\n4.  Bob is now unable to withdraw his bid, due to failed transfers for the contract not having enough balance.\n\nFor Alice's situation, she is able to recover her original amount. However, since aTokens increases one's own balance over time, the \"interest\" amount is permanently locked in the contract.\n\nBob's situation is somewhat more recoverable, as he can simply send more tokens to the contract itself, so that the contract's balance is sufficient to refund Bob his tokens. However, given that Bob now has to incur more transfer fees to get his own funds back, I consider this a leakage of value.\n\nIt is worth noting that similar impacts **will happen to successful auctions** as well, although it is a little more complicated, and that it varies in the matter of who is affected.\n\n### Impact\n\nFor the base token:\n\n*   For fee-on-transfer tokens, the contract is simply unusable on these tokens.\n    *   There exists [many](https://github.com/d-xo/weird-erc20#fee-on-transfer) popular fee-on-transfer tokens, and potential tokens where the fees may be switched on in the future.\n*   For rebasing tokens, part of the funds may be permanently locked in the contract.\n\nFor the quote token:\n\n*   If the token is a fee-on-transfer, or anything that results in the contract holding lower amount than stored, then this actually results in a denial-of-service, since outgoing transfers in e.g. `withdraw()` will fail due to insufficient balance.\n    *   This may get costly to recover if a certain auction is popular, but is cancelled, so the last bidder to withdraw takes all the damage.\n    *   This can also be considered fund loss due to quote tokens getting stuck in the contract.\n*   For rebasing tokens, part of the funds may be permanently locked in the contract (same effect as base token).\n\n### Remarks\n\nWhile technically two separate issues are described, they do have many overlappings, and both comes down to correct handling of unusual ERC20 tokens, hence I have decided to combine these into a single report.\n\nAnother intention was to highlight the similarities and differences between balance handling of base tokens and quote tokens, which actually has given rise to part of the issue itself.\n\n### Recommended Mitigation Steps\n\nFor both issues:\n\n*   Consider warning the users about the possibility of fund loss when using rebasing tokens as the quote token.\n*   Adding ERC20 recovering functions is an option, however this should be done carefully, so as not to accidentally pull out base or quote tokens from ongoing auctions.\n\nFor the base token issue:\n\n*   Consider using two parameters for transferring base tokens: e.g. `amountToTransferIn` for the amount to be pulled in, and `auctionParams.totalBaseAmount` for the actual amount received, then check the received amount is appropriate.\n    *   The calculation for these two amount should be the auction creator's responsibility, however this can be made a little easier for them by checking amount received is at least `auctionParams.totalBaseAmount` instead of exact, and possibly transferring the surplus amount back to the creator.\n\nFor the quote token issue:\n\n*   Consider adding a check for `quoteAmount` to be correctly transferred, or check the actual amount transferred in the contract instead of using the function parameter, or something similar to the base token's mitigation.\n\nAdditionally, consider using a separate internal function for pulling tokens, to ensure correct transfers.\n\n**[0xean (judge) commented on duplicate issue #255](https://github.com/code-423n4/2022-11-size-findings/issues/255#issuecomment-1308961688):**\n> debating between M and H on this one. Currently leaning towards H since there is a direct loss of funds and no documentation stating these types of tokens aren't supported (nor checks to disable them).\n> \n> using this issue to gather all of the various manifestations of \"special\" ERC20 tokens not being supported. While rebasing tokens would need to be handled differently than fee on transfer, the underlying issue is close enough to not separate them all out\n\n**[Ragepit (SIZE) confirmed duplicate issue #255](https://github.com/code-423n4/2022-11-size-findings/issues/255#issuecomment-1321291800)**\n\n**[0xean (judge) commented on duplicate issue #255](https://github.com/code-423n4/2022-11-size-findings/issues/255#issuecomment-1335312641):**\n> Thought about this one more and look back at some similar past findings from myself and other judges and feel that M is the correct severity here.\n> [code-423n4/org#3](code-423n4/org#3) for a conversation on the topic.\n\n\n***\n\n",
+    "contest_id": "180",
+    "contest_link": "https://code4rena.com/contests/2022-11-size-contest",
+    "contest_prize_txt": "$42,500 USDC",
+    "finders_count": 27,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 5,
+    "github_link": "https://github.com/code-423n4/2022-11-size-findings/issues/47",
+    "id": "5822",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "0x52"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "_141345_"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ladboy233"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xSmartContract"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "c7e7eff"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "minhtrng"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Trust"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "pashov"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "TwelveSec"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "neko_nyaa"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "TomJ"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "sashik_eth"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "cryptostellar5"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Lambda"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "KingNFT"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "wagmi."
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Josiah"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "fs0c"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "cccz"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "RaymondFam"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Ruhum"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "hansfriese"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "horsefacts"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "tonisives"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xc0ffEE"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "rvierdiiev"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "R2"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Weird ERC20"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Fee On Transfer"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "116",
+    "protocol_name": "SIZE",
+    "protocols_protocol": {
+      "name": "SIZE",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield Aggregator"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Staking Pool"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-01-incompatibility-with-fee-on-transferinflationarydeflationaryrebasing-tokens-on-both-base-tokens-and-quote-tokens-with-varying-impacts-code4rena-size-size-contest-git",
+    "source_link": "https://code4rena.com/reports/2022-11-size",
+    "sponsor_link": "https://twitter.com/sizemarkets",
+    "sponsor_name": "SIZE",
+    "summary": "\nThis bug report describes two issues with the `SizeSealed` contract, which incorrectly handles certain ERC20 tokens. The first issue is that the contract cannot handle fee-on-transfer base tokens, and the second is that the contract incorrectly handles unusual ERC20 tokens in general. \n\nThe first issue is caused by the contract attempting to handle sudden balance changes to the `baseToken` by reverting the operation with the error `UnexpectedBalanceChange()` if the received amount is different from what was transferred. The second issue is that the contract does not check the `quoteAmount` when transferring it from the bidder, resulting in incorrect state handling. This affects all functions with outgoing transfers, as they rely on storage values.\n\nThe proof of concept scenario describes Alice placing an auction with a rebasing token, and Bob placing a bid with a fee-on-transfer token. When Alice cancels the auction and withdraws her aTokens, Bob is unable to withdraw his bid due to failed transfers. Alice is able to recover her original amount, but Bob has to incur more transfer fees to get his own funds back, resulting in a leakage of value.\n\nThe impact of the first issue is that the contract is unusable on fee-on-transfer tokens, and part of the funds may be permanently locked in the contract for rebasing tokens. The second issue results in a denial-of-service, fund loss, and part of the funds may be permanently locked in the contract for rebasing tokens.\n\nThe recommended mitigation steps include warning users about the possibility of fund loss when using rebasing tokens as the quote token, adding ERC20 recovering functions, and using two parameters for transferring base tokens. For the quote token issue, the contract should add a check for `quoteAmount` to be correctly transferred, or check the actual amount transferred in the contract instead of using the function parameter. Additionally, consider using a separate internal function for pulling tokens, to ensure correct transfers.",
+    "title": "[M-01] Incompatibility with fee-on-transfer/inflationary/deflationary/rebasing tokens, on both base tokens and quote tokens, with varying impacts"
+  }
+}

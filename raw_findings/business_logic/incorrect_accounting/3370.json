@@ -1,0 +1,99 @@
+{
+  "assignment": {
+    "category": "business_logic",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "business_logic.incorrect_accounting"
+    ],
+    "subcategory": "incorrect_accounting"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2022-08-sentiment-judging/tree/main/266-M \n## Found by \nWATCHPUG\n\n## Summary\n\nThe implementation is different from the documentation regarding the interest rate formula.\n\n## Vulnerability Detail\n\nThe formula given in the [docs](https://docs.sentiment.xyz/protocol/core/rateModel):\n\n> Calculates Borrow rate per second:\n\n> $$\nBorrow Rate Per Second = c3 \\cdot (util \\cdot c1 + util^{32} \\cdot c1 + util^{64} \\cdot c2) \\div secsPerYear\n$$\n\n> where, $util = borrows \\div (liquidity - reserves + borrows)$\n\n> $$\nutil=borrows \\div (liquidity\u2212reserves+borrows)\n$$\n\nhttps://github.com/sentimentxyz/protocol/blob/4e45871e4540df0f189f6c89deb8d34f24930120/src/tokens/LToken.sol#L217-L227\n\n```solidity\n    function getRateFactor() internal view returns (uint) {\n        return (block.timestamp == lastUpdated) ?\n            0 :\n            ((block.timestamp - lastUpdated)*1e18)\n            .mulWadUp(\n                rateModel.getBorrowRatePerSecond(\n                    asset.balanceOf(address(this)),\n                    borrows\n                )\n            );\n    }\n```\n\nHowever, the current implementation is taking all the balance as the liquidity:\n\nhttps://github.com/sentimentxyz/protocol/blob/4e45871e4540df0f189f6c89deb8d34f24930120/src/core/DefaultRateModel.sol#L51-L68\n\n```solidity\n    function getBorrowRatePerSecond(\n        uint liquidity,\n        uint borrows\n    )\n        external\n        view\n        returns (uint)\n    {\n        uint util = _utilization(liquidity, borrows);\n        return c3.mulDivDown(\n            (\n                util.mulWadDown(c1)\n                + util.rpow(32, SCALE).mulWadDown(c1)\n                + util.rpow(64, SCALE).mulWadDown(c2)\n            ),\n            secsPerYear\n        );\n    }\n```\n\nhttps://github.com/sentimentxyz/protocol/blob/4e45871e4540df0f189f6c89deb8d34f24930120/src/core/DefaultRateModel.sol#L70-L77\n\n```solidity\n    function _utilization(uint liquidity, uint borrows)\n        internal\n        pure\n        returns (uint)\n    {\n        uint totalAssets = liquidity + borrows;\n        return (totalAssets == 0) ? 0 : borrows.divWadDown(totalAssets);\n    }\n```\n\n## Impact\n\nPer the docs, when calculating the interest rate, `util` is the ratio of available liquidity to the `borrows`, available liquidity should not include reserves.\n\nThe current implementation is using all the balance as the `liquidity`, this will make the interest rate lower than expectation.\n\n### PoC\n\nGiven:\n\n- `asset.address(this) + borrows = 10000`\n- `reserves = 1500, borrows = 7000`\n\nExpected result:\n\nWhen calculating `getRateFactor()`, available liquidity should be `asset.balanceOf(address(this)) - reserves = 1500, util = 7000 / 8500 = 0.82`, `getBorrowRatePerSecond() = 9114134329`\n\nActual result:\n\nWhen calculating `getRateFactor()`, `asset.balanceOf(address(this)) = 3000, util = 0.7e18`, `getBorrowRatePerSecond() = 7763863430`\n\nThe actual interest rate is only `7763863430 / 9114134329 = 85%` of the expected rate.\n\n## Code Snippet\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nThe implementation of `getRateFactor()` can be updated to:\n\n```solidity\nfunction getRateFactor() internal view returns (uint) {\n    return (block.timestamp == lastUpdated) ?\n        0 :\n        ((block.timestamp - lastUpdated)*1e18)\n        .mulWadUp(\n            rateModel.getBorrowRatePerSecond(\n                asset.balanceOf(address(this)) - reserves,\n                borrows\n            )\n        );\n}\n```\n\n## Sentiment Team\nRemoved reserves from LToken and added an alternate mechanism to collect direct fees.\n\n## Lead Senior Watson\noriginationFee may result in the borrower account becoming liquidatable immediately (aka WP-M2).\n\n## Sentiment Team\nFixed as recommended. PR [here](https://github.com/sentimentxyz/protocol/pull/236). \n\n## Lead Senior Watson\nriskEngine.isBorrowAllowed should be removed as it's no longer needed.\n\n## Sentiment Team\nPushed a commit to remove the redundant call to riskEngine. PR [here](https://github.com/sentimentxyz/protocol/pull/236/commits/bfc445b02784f8130181641ce0054382b4cc3ec5\n).",
+    "contest_id": "1",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/1",
+    "contest_prize_txt": "75000 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 3,
+    "github_link": "https://github.com/sherlock-audit/2022-08-sentiment-judging/tree/main/266-M",
+    "id": "3370",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "WATCHPUG"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Wrong Math"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Business Logic"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "150",
+    "protocol_name": "Sentiment",
+    "protocols_protocol": {
+      "name": "Sentiment",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-14-reserves-should-not-be-considered-part-of-the-available-liquidity-while-calculating-the-interest-rate-sherlock-sentiment-sentiment-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Sentiment",
+    "summary": "\nThis bug report is about the incorrect implementation of the interest rate formula in the protocol. The formula given in the documentation states that the interest rate should be calculated by taking the ratio of borrows to the available liquidity minus reserves. However, the current implementation is using all the balance as the liquidity, resulting in an interest rate that is lower than expected. This discrepancy was found by manual review and a proof of concept was provided to demonstrate the difference between the expected and actual results. The Sentiment team then implemented the recommended changes and pushed a commit to remove a redundant call to the riskEngine. The bug was successfully resolved.",
+    "title": "M-14: `Reserves` should not be considered part of the available liquidity while calculating the interest rate"
+  }
+}

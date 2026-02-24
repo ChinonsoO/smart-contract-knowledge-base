@@ -1,0 +1,53 @@
+{
+  "entry_id": "vault_yield/share_inflation#3563",
+  "category": "vault_yield",
+  "subcategory": "share_inflation",
+  "vulnerability_pattern": "ERC4626_PreviewWithdraw_Rounding_Down",
+  "exploit_instance": {
+    "protocol": "Sense",
+    "loss": "Integration failure / Accounting discrepancy",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "previewWithdraw",
+    "steps": [
+      "External integrating protocol calls previewWithdraw(assets) to determine required shares for a specific asset withdrawal amount",
+      "Function executes iterative secant method using previewRedeem which rounds down per ERC4626 specification",
+      "Calculation lacks explicit upward rounding or adjustment to compensate for rounded-down intermediate values",
+      "Function returns underestimated share amount to integrator, violating EIP-4626 security consideration to favor the vault"
+    ],
+    "code_snippet": "int256 answer = previewRedeem(guess.safeCastToUint()).safeCastToInt() - assets.safeCastToInt();\nif (answer >= 0 && answer <= assets.mulWadDown(0.001e18).safeCastToInt() || (prevAnswer == answer)) {\n    break;\n}\nint256 nextGuess = guess - (answer * (guess - prevGuess) / (answer - prevAnswer));\nreturn guess.safeCastToUint() + maxError;"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Vault totalSupply > 0 and totalAssets > 0 (non-empty vault state)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Integer division during share calculation produces remainder > 0 (rounding error exists)",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "EIP-4626 specification Security Considerations mandate that previewWithdraw must round up to protect vault solvency and prevent share inflation",
+    "The AutoRoller implementation approximates shares via iterative method rather than using mulDivUp as in standard ERC4626 implementations",
+    "previewRedeem rounds down by specification, and the iterative calculation does not ensure the final result rounds up to compensate",
+    "Returning fewer shares than theoretically required for an asset amount violates the 'favor the Vault itself during calculations over its users' principle",
+    "This non-compliance can cause integrating protocols to calculate incorrect share amounts, leading to failed transactions, insolvency risks, or unfair value extraction"
+  ],
+  "metadata": {
+    "solodit_id": "3563",
+    "source_link": "https://github.com/sherlock-audit/2022-11-sense-judging/issues/30",
+    "quality_score": 4,
+    "tags": [
+      "ERC4626",
+      "Rounding"
+    ],
+    "ingested_at": "2026-02-19T05:16:38.397272+00:00",
+    "title": "M-5: Math rounding in AutoRoller.sol is not ERC4626-complicant: previewWithdraw should round up.",
+    "impact": "MEDIUM"
+  }
+}

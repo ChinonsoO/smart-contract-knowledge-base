@@ -1,0 +1,59 @@
+{
+  "entry_id": "initialization/reinitialization#5603",
+  "category": "initialization",
+  "subcategory": "reinitialization",
+  "vulnerability_pattern": "Reentrancy during initialization allowing state slot overwrite",
+  "exploit_instance": {
+    "protocol": "Holograph",
+    "loss": "Potential unauthorized asset transfer / Rugpull vector",
+    "date": "2022-10",
+    "severity": "MEDIUM",
+    "entry_function": "HolographFactory.deployHolographableContract",
+    "steps": [
+      "Attacker deploys malicious source contract containing a reentrant init function that stores the caller and reenters the holographer",
+      "Factory creates new holographable token triggering initialization which delegates to an enforcer contract",
+      "Enforcer makes external call to source contract's init function before the initialized flag is set",
+      "Source contract reenters the Holographer.init function and overwrites critical storage slots including _holographSlot",
+      "Compromised token treats attacker-controlled addresses as privileged bridge/operator enabling unauthorized transfers"
+    ],
+    "code_snippet": "function init(bytes memory initPayload) external returns(bytes4) {\n    assembly {\n        sstore(holographer.slot, caller())\n    }\n    bytes memory initCode = abi.encode(abi.encode(uint32(1), address(this), bytes32(\"0xabc\"), address(this)), bytes(\"0x0\")); \n    holographer.call(abi.encodeWithSignature(\"init(bytes)\", initCode));\n    return InitializableInterface.init.selector;\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Initialization completion flag is set after external contract call",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker controls code executed during the initialization phase (source contract init)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Critical storage slots (admin, implementation, registry) remain writable during reentrant calls",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The initialization routine delegates execution to an enforcer contract which makes an external call to the source contract",
+    "The initialized flag is not set before this external call, leaving the contract in a vulnerable intermediate state",
+    "The source contract exploits this timing window by reentering the initialization function to overwrite the _holographSlot storage variable",
+    "By controlling the _holographSlot address, the attacker can return arbitrary bridge and operator addresses from getBridge() and getOperator()",
+    "This allows the attacker to bypass allowance requirements and perform unauthorized transfers of holographed tokens"
+  ],
+  "metadata": {
+    "solodit_id": "5603",
+    "source_link": "https://code4rena.com/reports/2022-10-holograph",
+    "quality_score": 4,
+    "tags": [
+      "Initialization"
+    ],
+    "ingested_at": "2026-02-19T00:59:15.228610+00:00",
+    "title": "[M-10] Holographable tokens can be reinitialized",
+    "impact": "MEDIUM"
+  }
+}

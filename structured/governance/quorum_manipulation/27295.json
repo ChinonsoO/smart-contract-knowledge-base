@@ -1,0 +1,60 @@
+{
+  "entry_id": "governance/quorum_manipulation#27295",
+  "category": "governance",
+  "subcategory": "quorum_manipulation",
+  "vulnerability_pattern": "Off-by-One Timestamp Boundary in Voting Power Recalculation",
+  "exploit_instance": {
+    "protocol": "Dexe",
+    "loss": "Complete destruction of voting power and permanent governance paralysis",
+    "date": "N/A",
+    "severity": "HIGH",
+    "entry_function": "recalculateNftPower",
+    "steps": [
+      "Monitor blockchain for block.timestamp to exactly equal powerCalcStartTimestamp",
+      "Iterate through all existing NFT token IDs and call recalculateNftPower() for each",
+      "Exploit boundary discrepancy where function subtracts maxPower from totalPower but adds 0",
+      "Repeat until totalPower and all individual currentPower values are reduced to zero"
+    ],
+    "code_snippet": "function recalculateNftPower(uint256 tokenId) public returns (uint256 newPower) {\n    // Allows execution when block.timestamp == powerCalcStartTimestamp\n    if (block.timestamp < powerCalcStartTimestamp) { return 0; }\n    // Returns 0 at exact timestamp due to <= in getNftPower\n    newPower = getNftPower(tokenId);\n    // Subtracts max power but adds 0\n    totalPower -= maxPower;\n    totalPower += newPower;\n}\nfunction getNftPower(uint256 tokenId) public view returns (uint256) {\n    // Boundary discrepancy: <= vs <\n    if (block.timestamp <= powerCalcStartTimestamp) { return 0; }\n}"
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "block.timestamp must exactly equal powerCalcStartTimestamp",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "At least one NFT must exist in the contract",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "recalculateNftPower function must be publicly accessible",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The getNftPower() function uses <= comparison returning 0 when timestamp equals powerCalcStartTimestamp",
+    "The recalculateNftPower() function uses < comparison allowing execution to proceed at the exact boundary timestamp",
+    "At the boundary condition, newPower is assigned 0 but the function still subtracts the NFT's maximum power from totalPower",
+    "This arithmetic asymmetry enables iterative draining of aggregate voting power to zero across all tokens",
+    "Once totalPower and all currentPower values are zero, the governance quorum mechanism is permanently bricked"
+  ],
+  "metadata": {
+    "solodit_id": "27295",
+    "source_link": "https://github.com/solodit/solodit_content/blob/main/reports/Cyfrin/2023-11-10-cyfrin-dexe.md",
+    "quality_score": 4,
+    "tags": [
+      "ERC721",
+      "NFT",
+      "Vote"
+    ],
+    "ingested_at": "2026-02-19T00:47:50.224171+00:00",
+    "title": "Attacker can destroy user voting power by setting `ERC721Power::totalPower` and all existing NFTs `currentPower` to 0",
+    "impact": "HIGH"
+  }
+}

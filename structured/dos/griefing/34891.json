@@ -1,0 +1,61 @@
+{
+  "entry_id": "dos/griefing#34891",
+  "category": "dos",
+  "subcategory": "griefing",
+  "vulnerability_pattern": "Unbounded Linear Array Search",
+  "exploit_instance": {
+    "protocol": "Predy",
+    "loss": "DoS via block gas limit, preventing liquidation of underwater positions",
+    "date": "2024-05",
+    "severity": "MEDIUM",
+    "entry_function": "execLiquidationCall",
+    "steps": [
+      "Attacker creates numerous minimal/dust positions to inflate the length of the position tracking array",
+      "Attacker opens a high-leverage position that becomes eligible for liquidation",
+      "Liquidator invokes the liquidation function which triggers removal of the liquidated position from the array",
+      "The removal operation performs linear search (O(n)) over the unbounded array to find the target index",
+      "Gas consumption exceeds block limit or economic viability, causing transaction revert and preventing liquidation"
+    ],
+    "code_snippet": "function getItemIndex(uint256[] memory items, uint256 item) internal pure returns (uint256) {\n    uint256 index = type(uint256).max;\n    for (uint256 i = 0; i < items.length; i++) {\n        if (items[i] == item) {\n            index = i;\n            break;\n        }\n    }\n    return index;\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Target account must have accumulated a large number of positions (hundreds or thousands) in the storage array",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Liquidation mechanism must require iterating through or modifying the unbounded array containing all user positions",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Cost for attacker to create dust positions must be lower than the value gained by preventing liquidation of the main position",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The position removal mechanism uses a linear search algorithm with O(n) time complexity to locate items in a dynamic array",
+    "The array length is unbounded and determined by user-controlled input (number of positions created per account)",
+    "Critical protocol functions like liquidation require removing positions from this array, forcing iteration through all elements",
+    "As the array grows sufficiently large, the gas cost of the linear search approaches or exceeds the block gas limit",
+    "This creates a denial of service condition where liquidation becomes impossible, allowing attackers to avoid losing collateral"
+  ],
+  "metadata": {
+    "solodit_id": "34891",
+    "source_link": "https://code4rena.com/reports/2024-05-predy",
+    "quality_score": 5,
+    "tags": [
+      "Denial-Of-Service",
+      "Grief Attack",
+      "Liquidation"
+    ],
+    "ingested_at": "2026-02-18T23:39:56.376874+00:00",
+    "title": "[M-05] Possible DoS When calling `GammaTradeMarket::_removePosition` will cause user position to not be able to get liquidated",
+    "impact": "MEDIUM"
+  }
+}

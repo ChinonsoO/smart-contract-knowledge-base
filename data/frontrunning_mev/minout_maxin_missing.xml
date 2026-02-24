@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="frontrunning_mev" subcategory="minout_maxin_missing">
+  <vulnerability category="frontrunning_mev" subcategory="minout_maxin_missing">
+    <pattern>Hardcoded Minimum Output Check Susceptible to Dust Manipulation</pattern>
+    <exploit>
+      <protocol>Redacted Cartel</protocol>
+      <loss>Denial of Service (DoS)</loss>
+      <date>2022-11</date>
+      <severity>Medium</severity>
+      <entry_function>compound (invoked by withdraw/redeem/depositGmx)</entry_function>
+      <steps>
+        <step index="1">Attacker monitors vault contract and transfers dust amount of reward token when balance is zero</step>
+        <step index="2">User calls withdrawal or deposit function which triggers automated compounding with hardcoded amountOutMinimum=1</step>
+        <step index="3">Compounding attempts to swap the dust amount but receives zero output tokens due to insufficient input value</step>
+        <step index="4">Swap reverts because zero output is less than minimum threshold of 1, blocking the user's vault operation</step>
+      </steps>
+      <code_snippet>gmxAmountOut = SWAP_ROUTER.exactInputSingle(
+    IV3SwapRouter.ExactInputSingleParams({
+        tokenIn: address(gmxBaseReward),
+        tokenOut: address(gmx),
+        fee: fee,
+        recipient: address(this),
+        amountIn: gmxBaseRewardAmountIn,
+        amountOutMinimum: 1,
+        sqrtPriceLimitX96: sqrtPriceLimitX96
+    })
+);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault balance of input token is zero or negligible before the attack transaction</precondition>
+      <precondition type="economic" level="REQUIRED">Market value of the dust input amount is less than 1 unit of the output token</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Input token can be transferred to the vault contract by any external address</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The vault's compounding mechanism executes swaps with a static minimum output threshold of 1 unit</step>
+      <step index="2">An attacker can force the swap logic to execute by donating dust amounts of the input token to the contract</step>
+      <step index="3">When the input amount is too small to produce at least 1 unit of output, the swap reverts due to slippage protection</step>
+      <step index="4">This revert cascades through the withdrawal/deposit flow, resulting in denial of service for legitimate users</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6039</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-11-redactedcartel</source_link>
+      <quality_score>5</quality_score>
+      <tags>MinOut/MaxIn Validation, Swap</tags>
+      <ingested_at>2026-02-19T00:11:48.484222+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

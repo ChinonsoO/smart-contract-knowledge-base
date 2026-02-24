@@ -1,0 +1,58 @@
+{
+  "entry_id": "business_logic/incorrect_accounting#6319",
+  "category": "business_logic",
+  "subcategory": "incorrect_accounting",
+  "vulnerability_pattern": "Aggregated accounting key causes per-user withdrawals to require transferring full aggregated balance, locking partial redemptions",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Denial of redemption for affected NFT-memorialized liquidity positions unless users perform extra liquidity moves; funds are not directly stolen but become temporarily stuck/illiquid via the normal redemption path",
+    "date": "2023-01",
+    "severity": "MEDIUM",
+    "entry_function": "PositionManager.redeemPositions",
+    "steps": [
+      "Two different users add liquidity to the same bucket/index in a pool.",
+      "Each user mints an NFT and memorializes their position for that same bucket via the manager, causing both users' positions to be represented under a shared lender identity at the pool level.",
+      "Either user calls redeem for their NFT position; the manager attempts to transfer only that user's LP amount.",
+      "The pool-side transfer routine checks against the aggregated lender LP balance and reverts because the transfer amount is less than the total balance, so redemption fails for any user sharing that bucket."
+    ],
+    "code_snippet": "If multiple users memorialize LPs to the same bucket, `redeemPositions` triggers `pool.transferLPs(...)` which reverts with `NoAllowance` because the transfer amount is lower than the total aggregated `lenderLpBalance` for the manager-mapped lender."
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "At least two distinct users have memorialized positions into NFTs that reference the same pool bucket/index and are accounted under a shared/aggregated lender key",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The redemption path attempts to transfer only a subset of the aggregated LP balance for that bucket (i.e., per-user amount < total aggregated lender LP balance)",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "An affected user can call the manager redemption function for their own NFT position (no privileged role required)",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The manager contract centralizes multiple users' pool LP positions under a single pool-level lender identity.",
+    "When more than one user memorializes into the same bucket, the pool observes a single lender with an aggregated LP balance for that bucket.",
+    "The redemption flow tries to transfer only the caller's memorialized LP amount back, not the full aggregated amount.",
+    "The pool-side transfer/allowance logic rejects transfers smaller than the total lender LP balance, so `redeemPositions` reverts and direct redemption becomes impossible while the bucket remains shared."
+  ],
+  "metadata": {
+    "solodit_id": "6319",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic",
+      "Mapping"
+    ],
+    "ingested_at": "2026-02-18T18:22:20.859488+00:00",
+    "title": "M-22: Memorializing an NFT position on the same bucket of a previously memorialized NFT locks redemption",
+    "impact": "MEDIUM"
+  }
+}

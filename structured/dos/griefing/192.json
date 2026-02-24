@@ -1,0 +1,58 @@
+{
+  "entry_id": "dos/griefing#192",
+  "category": "dos",
+  "subcategory": "griefing",
+  "vulnerability_pattern": "Unbounded Storage Array Traversal",
+  "exploit_instance": {
+    "protocol": "Visor",
+    "loss": "Griefing/DoS (Denial of Service)",
+    "date": "2021-05",
+    "severity": "HIGH",
+    "entry_function": "onERC721Received",
+    "steps": [
+      "Attacker deploys malicious NFT contract that reverts on safeTransferFrom attempts",
+      "Attacker mints and transfers excessive NFTs to the vault via onERC721Received, inflating the nfts storage array to arbitrary length",
+      "Legitimate user invokes transferERC721 or timeUnlockERC721 to remove their NFT, triggering _removeNft",
+      "Unbounded linear search loop iterates through attacker-inflated array, consuming excessive gas or exceeding block gas limit and causing transaction revert"
+    ],
+    "code_snippet": "for (uint256 i = 0; i < nfts.length; i++) {\n    if (nfts[i].nftContract == nftContract && nfts[i].tokenId == tokenId) {\n        // removal logic requiring full array traversal\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "onERC721Received function accepts NFTs from arbitrary external contracts without access control or whitelist",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "nfts array length exceeds safe iteration threshold for block gas limits",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Malicious NFT contract implements reverting behavior on safeTransferFrom to prevent removal from array",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Permissionless acceptance of ERC721 tokens allows any external contract to append entries to the nfts storage array without restriction",
+    "The _removeNft function implements O(n) linear search over the unbounded nfts array without pagination or length checks",
+    "Malicious NFTs that revert on transfer operations cannot be removed from the array, permanently inflating its size",
+    "Legitimate removal operations must traverse the entire attacker-inflated array, causing gas exhaustion or block limit violations resulting in denial of service for benign users"
+  ],
+  "metadata": {
+    "solodit_id": "192",
+    "source_link": "https://code4rena.com/reports/2021-05-visorfinance",
+    "quality_score": 5,
+    "tags": [
+      "Broken Loop",
+      "DOS"
+    ],
+    "ingested_at": "2026-02-18T23:33:21.972680+00:00",
+    "title": "[H-04] Unbounded loop in _removeNft could lead to a griefing/DOS attack",
+    "impact": "HIGH"
+  }
+}

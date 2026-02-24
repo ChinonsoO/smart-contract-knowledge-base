@@ -1,0 +1,150 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="arithmetic" subcategory="type_casting_truncation">
+  <vulnerability category="arithmetic" subcategory="type_casting_truncation">
+    <pattern>Arithmetic result is computed at higher precision but then downcast to a smaller unsigned integer type without enforcing an upper bound, causing truncation/overflow and an incorrect payout/value transfer.</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Buyer receives fewer output tokens than expected due to overflow/truncation in payout calculation (potential fund loss to buyer).</loss>
+      <date>2024-03</date>
+      <severity>MEDIUM</severity>
+      <entry_function>_purchase</entry_function>
+      <steps>
+        <step index="1">Select a market where quote token has low decimals (e.g., 6) and base token has high decimals (e.g., 18), and a sufficiently low fixed price.</step>
+        <step index="2">Submit a very large purchase amount (uint96 input) such that `amount * 10^baseTokenDecimals / price` exceeds `uint96.max`.</step>
+        <step index="3">During payout computation, the oversized intermediate result is downcast to `uint96`, truncating/overflowing to a smaller number.</step>
+        <step index="4">Finalize purchase and receive a falsified (reduced) payout; if `minAmountOut` is unset/too low, the transaction succeeds with the incorrect amount.</step>
+      </steps>
+      <code_snippet>FPAM.sol: `_purchase(uint96 amount_, ...)` computes payout as `amount * 10**baseTokenDecimals / price` and then casts/stores the result into `uint96`, allowing overflow/truncation when the computed value exceeds `uint96.max`.</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">Computed payout `amount * 10^baseTokenDecimals / price` must exceed `uint96.max` for truncation/overflow to occur.</precondition>
+      <precondition type="economic" level="REQUIRED">Token decimals/price configuration must amplify the payout (e.g., base decimals high, quote decimals low, and/or price sufficiently low).</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Purchase amount must be allowed to be large enough (near uint96 upper range / within auction capacity constraints).</precondition>
+      <precondition type="access" level="AMPLIFYING">Buyer sets `minAmountOut` to zero or too low so the truncated payout is not rejected by slippage protection.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The payout formula multiplies a user-supplied amount by a decimals scaling factor and divides by price, which can create a value larger than 96-bit range under certain decimal/price combinations.</step>
+      <step index="2">Because the function uses `uint96` for the amount and (per finding) ultimately stores/casts the payout into `uint96`, results above `uint96.max` cannot be represented safely.</step>
+      <step index="3">Downcasting an out-of-range value to a smaller unsigned integer causes truncation/overflow, producing an incorrect (typically much smaller) payout amount.</step>
+      <step index="4">If the transaction does not enforce a sufficiently high `minAmountOut`, the buyer can unknowingly accept the incorrect payout and suffer a loss versus the expected fixed-price output.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>31911</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Type casting</tags>
+      <ingested_at>2026-02-18T18:16:01.389738+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="type_casting_truncation">
+    <pattern>Unsafe signed-to-unsigned integer cast of a potentially negative value, causing truncation/wrap to a huge uint and triggering downstream arithmetic overflow/revert</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Denial of service: market rebalancing execution reverts, malfunctioning core market operation</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>_rebalancePoolsAndExecuteBatchedActions()</entry_function>
+      <steps>
+        <step index="1">Drive pool accounting such that combined value change loss and funding fee make the signed pool value (int256) negative at the end of an epoch.</step>
+        <step index="2">Call/trigger the epoch rebalance path that computes a price using `uint256(poolValue)` while `poolValue &lt; 0`.</step>
+        <step index="3">The cast wraps the negative int256 into a huge uint256 (~2**255), and the fixed-point division routine multiplies by 1e18, overflowing and reverting.</step>
+        <step index="4">Because the rebalance function reverts, the batched actions and market maintenance logic cannot complete, causing prolonged market malfunction/DoS.</step>
+      </steps>
+      <code_snippet>At L163: `uint256 price = uint256(poolValue).div(tokenSupply);` where `poolValue` is `int256` and may be negative; `MathUintFloat.div()` overflows when multiplying a huge wrapped value by 1e18.</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">poolValue must become negative (poolValue &lt; 0) before casting, due to combined funding and valueChange exceeding 100% loss in an iteration</precondition>
+      <precondition type="economic" level="REQUIRED">Funding rate and epoch length (and/or imbalance) must be high enough that funding fee plus capped valueChange loss can exceed total pool value (e.g., ~1% funding per epoch plus 99% valueChange loss)</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">tokenSupply must be non-zero so execution reaches the fixed-point div/mul path (otherwise a different revert would occur earlier)</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">The vulnerable computation occurs during epoch rebalance processing (i.e., when the system runs the rebalance/batched-actions routine)</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">poolValue is stored/handled as a signed integer to combine with other signed deltas (valueChange and funding).</step>
+      <step index="2">In extreme parameterizations, the pool can lose up to 99% from valueChange and additionally pay funding in the same epoch, making poolValue negative.</step>
+      <step index="3">Casting a negative int256 to uint256 does not clamp; it wraps, producing a massive uint close to 2**255.</step>
+      <step index="4">The downstream fixed-point division multiplies the wrapped value by 1e18, which overflows for numbers near 2**255 and causes a revert.</step>
+      <step index="5">Because the revert happens inside the rebalance-and-execute routine, it can block market maintenance and effectively DoS the market.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3509</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Signed/Unsigned, Type casting</tags>
+      <ingested_at>2026-02-18T18:16:15.387873+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="type_casting_truncation">
+    <pattern>Inconsistent rounding/truncation across equivalent valuation paths leads to inequality checks failing, causing state-transition logic (e.g., debt forgiveness) to be skipped despite full asset liquidation</pattern>
+    <exploit>
+      <protocol>Sherlock (Isomorph / Velo Vault)</protocol>
+      <loss>Residual bad debt can persist after a full collateral liquidation, leaving accounting inconsistent (debt not forgiven even though collateral is exhausted).</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>liquidate (Vault_Velo.sol liquidation flow around proposedLiquidationAmount vs totalUserCollateral check)</entry_function>
+      <steps>
+        <step index="1">A borrower holds multiple collateral items (e.g., NFTs) whose priced values include fractional components that will be truncated in integer math.</step>
+        <step index="2">The system computes total collateral value by summing pooled tokens first and pricing once, producing a value truncated only once (totalUserCollateral).</step>
+        <step index="3">A liquidator proposes to liquidate all collateral, and the system computes proposed returned capital by pricing each item individually and summing, causing multiple truncations (proposedLiquidationAmount).</step>
+        <step index="4">Because per-item truncation reduces the summed result, proposedLiquidationAmount can be strictly less than totalUserCollateral even when all collateral is taken.</step>
+        <step index="5">The liquidation proceeds but the condition intended to detect full liquidation (`proposedLiquidationAmount &gt;= totalUserCollateral`) fails, so the bad-debt clearing branch is not executed and residual debt remains.</step>
+      </steps>
+      <code_snippet>uint256 totalUserCollateral = totalCollateralValue(_collateralAddress, _loanHolder);
+uint256 proposedLiquidationAmount;
+{
+    uint256 liquidationAmount = viewLiquidatableAmount(totalUserCollateral, 1 ether, isoUSDBorrowed, liquidatableMargin);
+    require(liquidationAmount &gt; 0 , &quot;Loan not liquidatable&quot;);
+    proposedLiquidationAmount = _calculateProposedReturnedCapital(_collateralAddress, _loanNFTs, _partialPercentage);
+    require(proposedLiquidationAmount &lt;= liquidationAmount, &quot;excessive liquidation suggested&quot;);
+}
+uint256 isoUSDreturning = proposedLiquidationAmount*LIQUIDATION_RETURN/LOAN_SCALE;
+if(proposedLiquidationAmount &gt;= totalUserCollateral){
+    //@audit bad debt cleared here
+}
+
+function totalCollateralValue(address _collateralAddress, address _owner) public view returns(uint256){
+    NFTids memory userNFTs = loanNFTids[_collateralAddress][_owner];
+    IDepositReceipt depositReceipt = IDepositReceipt(_collateralAddress);
+    uint256 totalPooledTokens;
+    for(uint256 i =0; i &lt; NFT_LIMIT; i++){
+        if (userNFTs.ids[i] != 0){
+            totalPooledTokens += depositReceipt.pooledTokens(userNFTs.ids[i]);
+        }
+    }
+    return(depositReceipt.priceLiquidity(totalPooledTokens));
+}
+
+function _calculateProposedReturnedCapital(address _collateralAddress, CollateralNFTs calldata _loanNFTs, uint256 _partialPercentage) internal view returns(uint256){
+    uint256 proposedLiquidationAmount;
+    require(_partialPercentage &lt;= LOAN_SCALE, &quot;partialPercentage greater than 100%&quot;);
+    for(uint256 i = 0; i &lt; NFT_LIMIT; i++){
+        if(_loanNFTs.slots[i] &lt; NFT_LIMIT){
+            if((i == NFT_LIMIT -1) &amp;&amp; (_partialPercentage &gt; 0) &amp;&amp; (_partialPercentage &lt; LOAN_SCALE) ){
+                proposedLiquidationAmount += ((_priceCollateral(IDepositReceipt(_collateralAddress), _loanNFTs.ids[i]) * _partialPercentage)/ LOAN_SCALE);
+            } else {
+                proposedLiquidationAmount += _priceCollateral(IDepositReceipt(_collateralAddress), _loanNFTs.ids[i]);
+            }
+        }
+    }
+    return proposedLiquidationAmount;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Borrower must be liquidatable and end up with insufficient collateral value to cover the entire debt (bad debt scenario possible).</precondition>
+      <precondition type="state" level="REQUIRED">Collateral value computation uses integer math with truncation/rounding down, and the borrower holds multiple collateral items so per-item pricing truncates multiple times.</precondition>
+      <precondition type="economic" level="REQUIRED">Price/amounts must be such that truncation causes proposedLiquidationAmount to fall below totalUserCollateral while still representing liquidation of all collateral (e.g., fractional per-item values).</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Debt forgiveness is gated by an inequality check intended to detect when all collateral is liquidated (`proposedLiquidationAmount &gt;= totalUserCollateral`).</step>
+      <step index="2">The two compared quantities are computed via different aggregation orders: sum-then-price (single truncation) vs price-then-sum (multiple truncations).</step>
+      <step index="3">With truncating integer arithmetic, price-then-sum can undercount relative to sum-then-price even for the same underlying collateral set.</step>
+      <step index="4">Therefore the full-liquidation condition can evaluate false even when all collateral is actually taken, skipping the bad-debt clearing branch and leaving residual debt recorded.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5701</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Array, Truncation</tags>
+      <ingested_at>2026-02-18T18:16:34.688315+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

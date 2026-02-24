@@ -1,0 +1,67 @@
+{
+  "entry_id": "dos/griefing#3339",
+  "category": "dos",
+  "subcategory": "griefing",
+  "vulnerability_pattern": "Flash Loan Manipulation of Dynamic Threshold for Permissionless Settlement Griefing",
+  "exploit_instance": {
+    "protocol": "Notional",
+    "loss": "Denial of Service (vault lockup), protocol revenue loss, reputational damage",
+    "date": "2022-09",
+    "severity": "MEDIUM",
+    "entry_function": "TwoTokenPoolUtils._joinPoolAndStake",
+    "steps": [
+      "Attacker flash loans large amount of assets and joins external liquidity pool to artificially inflate total token supply",
+      "Attacker enters target vault while dynamic threshold is temporarily increased, acquiring shares without triggering limit",
+      "Attacker exits liquidity pool to deflate total supply, causing vault holdings to exceed the newly reduced threshold",
+      "Attacker triggers permissionless emergency settlement function, forcing vault into locked state",
+      "Attacker redeems vault shares and repays flash loan, completing griefing attack at minimal cost"
+    ],
+    "code_snippet": "uint256 bptThreshold = strategyContext.vaultSettings._bptThreshold(poolContext.basePool.pool.totalSupply());\nuint256 bptHeldAfterJoin = strategyContext.totalBPTHeld + bptMinted;\nif (bptHeldAfterJoin > bptThreshold) revert Errors.BalancerPoolShareTooHigh(bptHeldAfterJoin, bptThreshold);"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Emergency settlement function must be permissionless and callable by any external account",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Vault entry threshold must be dynamically calculated as percentage of external protocol's total supply",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Entry and exit operations must be possible within the same transaction block",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Flash loan fees and slippage costs must be negligible compared to attacker's griefing benefit",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The vault implements a safety threshold calculated as a percentage of an external liquidity pool's total supply to limit concentration risk",
+    "This dynamic threshold depends on the total supply state which can be manipulated through flash loan liquidity provision",
+    "By temporarily inflating the total supply, the threshold increases proportionally, allowing the attacker to enter the vault without triggering the limit check",
+    "After the attacker enters, withdrawing liquidity reduces the total supply and thus the threshold, causing the vault's holdings to exceed the safe limit",
+    "Once the threshold is exceeded, the permissionless emergency settlement can be triggered, locking the vault and preventing new entries",
+    "The attacker can then exit their position with minimal economic cost, successfully executing a denial of service attack"
+  ],
+  "metadata": {
+    "solodit_id": "3339",
+    "source_link": "https://github.com/sherlock-audit/2022-09-notional-judging/issues/66",
+    "quality_score": 5,
+    "tags": [
+      "DOS",
+      "Denial-Of-Service"
+    ],
+    "ingested_at": "2026-02-18T23:38:23.869680+00:00",
+    "title": "M-14: Attackers Can DOS Balancer Vaults By Bypassing The BPT Threshold",
+    "impact": "MEDIUM"
+  }
+}

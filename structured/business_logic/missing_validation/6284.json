@@ -1,0 +1,64 @@
+{
+  "entry_id": "business_logic/missing_validation#6284",
+  "category": "business_logic",
+  "subcategory": "missing_validation",
+  "vulnerability_pattern": "Missing validation on proportional accounting where rounding-to-zero lets state variables drift out of sync, enabling arithmetic underflow/revert in downstream logic",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Denial of service: rolling/refinancing a loan can be made to revert due to underflow after repeated tiny repayments that reduce debt without releasing collateral",
+    "date": "2023-01",
+    "severity": "MEDIUM",
+    "entry_function": "repay(uint256 loanID, uint256 repaid)",
+    "steps": [
+      "Open or target an existing loan where collateral and debt tokens have disparate decimals or where loan.amount is large relative to small repay increments.",
+      "Call repay(loanID, repaid) repeatedly with repaid small enough that (loan.collateral * repaid / loan.amount) rounds down to 0, so loan.amount decreases but loan.collateral stays unchanged.",
+      "Continue until loan.collateral becomes greater than collateralFor(loan.amount, req.loanToCollateral) for the reduced loan.amount.",
+      "Attempt to call roll(loanID); the computation collateralFor(...) - loan.collateral underflows and reverts, preventing rolling the loan."
+    ],
+    "code_snippet": "uint256 decollateralized = loan.collateral * repaid / loan.amount;\n...\nloan.amount -= repaid;\nloan.collateral -= decollateralized;\n...\nuint256 newCollateral = collateralFor(loan.amount, req.loanToCollateral) - loan.collateral;"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Loan must not be expired when repay/roll is called (block.timestamp <= loan.expiry).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Loan must be rollable (loan.rollable == true) to reach the underflowing newCollateral computation in roll.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker can choose repaid values such that loan.collateral * repaid < loan.amount, causing decollateralized to round down to 0 while still decreasing loan.amount.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Effect is amplified when collateral and debt tokens have significantly different decimals, increasing the likelihood of rounding-to-zero for small repaid amounts.",
+      "required": false,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The repay function computes decollateralized using integer division, which truncates toward zero.",
+    "For sufficiently small repaid, decollateralized becomes 0, so collateral is not reduced while debt (loan.amount) is reduced.",
+    "This creates an inconsistent state where the stored collateral exceeds the collateral required for the now-lower debt amount.",
+    "The roll function subtracts loan.collateral from the required collateral; if loan.collateral is larger, subtraction underflows and the transaction reverts, blocking roll."
+  ],
+  "metadata": {
+    "solodit_id": "6284",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 4,
+    "tags": [
+      "Missing Check",
+      "Overflow/Underflow"
+    ],
+    "ingested_at": "2026-02-18T18:44:36.624156+00:00",
+    "title": "M-3: Repaying loans with small amounts of debt tokens can lead to underflowing in the `roll` function",
+    "impact": "MEDIUM"
+  }
+}

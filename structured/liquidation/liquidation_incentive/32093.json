@@ -1,0 +1,60 @@
+{
+  "entry_id": "liquidation/liquidation_incentive#32093",
+  "category": "liquidation",
+  "subcategory": "liquidation_incentive",
+  "vulnerability_pattern": "Inconsistent Collateral Valuation Between Withdrawal and Liquidation",
+  "exploit_instance": {
+    "protocol": "Wise Lending",
+    "loss": "Protocol bad debt accumulation / Position deterioration (withdrawal allowed while liquidatable)",
+    "date": "2024-02",
+    "severity": "MEDIUM",
+    "entry_function": "checksWithdraw",
+    "steps": [
+      "Attacker ensures position is liquidatable under weighted collateral metrics but appears healthy under bare collateral metrics",
+      "Attacker initiates withdrawal of tokens from an uncollateralized deposit pool",
+      "System detects uncollateralized pool and sets powerFarmCheck=true, triggering bare collateral health validation",
+      "Health check passes because bare collateral value exceeds borrow amount despite position being underwater",
+      "Attacker successfully withdraws funds while position remains in liquidation mode, avoiding forced liquidation"
+    ],
+    "code_snippet": "function checksWithdraw(...) {\n    if (_isUncollateralized(_nftId, _poolToken) == true) {\n        return true;\n    }\n}\n\nfunction _getState(uint256 _nftId, bool _powerFarm) internal view returns (bool) {\n    uint256 overallCollateral = _powerFarm == true\n        ? overallETHCollateralsBare(_nftId)\n        : overallETHCollateralsWeighted(_nftId);\n    return overallCollateral * BORROW_PERCENTAGE_CAP / PRECISION_FACTOR_E18 < borrowAmount;\n}\n\nfunction checksLiquidation(...) {\n    canLiquidate(borrowETHTotal, weightedCollateralETH);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Position must be liquidatable under weighted collateral but healthy under bare collateral assessment",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Withdrawal must target an uncollateralized deposit pool",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "User must hold sufficient balance in the uncollateralized deposit pool",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Liquidation logic determines position health using weightedCollateral which applies collateral risk factors",
+    "Uncollateralized withdrawal logic explicitly sets powerFarmCheck=true, causing health checks to use bareCollateral (full collateral value without risk adjustment)",
+    "Since bareCollateral is strictly greater than weightedCollateral when collateralFactor < 1, the withdrawal health check is inherently weaker than the liquidation check",
+    "Therefore, positions that are liquidatable under weighted metrics will pass health checks under bare metrics",
+    "This discrepancy allows users to withdraw assets even when the protocol should enforce liquidation-only mode for insolvent positions"
+  ],
+  "metadata": {
+    "solodit_id": "32093",
+    "source_link": "https://code4rena.com/reports/2024-02-wise-lending",
+    "quality_score": 5,
+    "tags": [
+      "Bypass limit",
+      "Liquidation"
+    ],
+    "ingested_at": "2026-02-19T01:18:07.012252+00:00",
+    "title": "[M-04] Withdrawing uncollateralized deposits is possible even though the position is in liquidation mode",
+    "impact": "MEDIUM"
+  }
+}

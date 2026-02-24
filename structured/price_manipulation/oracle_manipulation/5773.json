@@ -1,0 +1,60 @@
+{
+  "entry_id": "price_manipulation/oracle_manipulation#5773",
+  "category": "price_manipulation",
+  "subcategory": "oracle_manipulation",
+  "vulnerability_pattern": "Incorrect decimal scaling assumption in oracle price ratio calculation",
+  "exploit_instance": {
+    "protocol": "Y2k Finance",
+    "loss": "Potential for incorrect depeg detection leading to wrongful insurance payouts or missed hedging opportunities",
+    "date": "2022-09",
+    "severity": "HIGH",
+    "entry_function": "PegOracle.latestRoundData()",
+    "steps": [
+      "Protocol configures oracle with price feed having decimals != 8 (e.g., 6 for USDC or 18 for ETH-denominated feeds)",
+      "Contract calculates price ratio using hardcoded decimal adjustments assuming 8 decimals: (price1 * 10000 / price2) * 10^(18-d) / 10^6",
+      "Mathematical error produces price values off by orders of magnitude (10^4 inflation for 6 decimals, or zero for 18 decimals)",
+      "Corrupted price data triggers false depeg events or fails to detect real depegs, manipulating insurance settlements or liquidations"
+    ],
+    "code_snippet": "nowPrice = (price1 * 10000) / price2;\nnowPrice = nowPrice * int256(10**(18 - priceFeed1.decimals()));\nreturn nowPrice / 1000000;"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Price feed decimals() returns value other than 8",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Protocol logic depends on precise price ratios for critical state transitions such as depeg detection or liquidation thresholds",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Markets or vaults rely on the affected oracle for price discovery and settlement",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The vulnerability stems from fixed decimal assumptions in the calculation: (price1 * 10000 / price2) * 10^(18-d) / 10^6",
+    "Net decimal adjustment equals (4 + 18 - d - 6) = 16 - d, which only yields 8 decimals when d=8",
+    "For d=6, result has 10 decimals (10^4 inflation); for d=18, result has -2 decimals (effectively zero due to integer division)",
+    "This breaks price comparability across different feed types, specifically affecting ETH-denominated feeds (18 decimals) and certain stablecoin feeds (6 decimals)",
+    "The incorrect pricing propagates to downstream depeg checks, causing systemic failure of mechanisms relying on accurate price ratios"
+  ],
+  "metadata": {
+    "solodit_id": "5773",
+    "source_link": "https://code4rena.com/reports/2022-09-y2k-finance",
+    "quality_score": 5,
+    "tags": [
+      "Decimals",
+      "Oracle",
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-19T01:50:26.996168+00:00",
+    "title": "[H-01] Incorrect handling of `pricefeed.decimals()`",
+    "impact": "HIGH"
+  }
+}

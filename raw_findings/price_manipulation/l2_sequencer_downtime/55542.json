@@ -1,0 +1,75 @@
+{
+  "assignment": {
+    "category": "price_manipulation",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "price_manipulation.l2_sequencer_downtime"
+    ],
+    "subcategory": "l2_sequencer_downtime"
+  },
+  "finding": {
+    "auditfirm_id": "11",
+    "auditfirms_auditfirm": {
+      "logo_square": "Cyfrin_square.jpg",
+      "name": "Cyfrin"
+    },
+    "bookmarked": false,
+    "content": "**Description:** On L2, the `YToken` exchange rate is provided by custom Chainlink oracles. The exchange rate is queried in [`OracleAdapter::fetchExchangeRate`](https://github.com/YieldFiLabs/contracts/blob/40caad6c60625d750cc5c3a5a7df92b96a93a2fb/contracts/core/OracleAdapter.sol#L52-L77):\n\n```solidity\nfunction fetchExchangeRate(address token) external view override returns (uint256) {\n    address oracle = oracles[token];\n    require(oracle != address(0), \"Oracle not set\");\n\n    (, /* uint80 roundId */ int256 answer, , /* uint256 startedAt */ uint256 updatedAt /* uint80 answeredInRound */, ) = IOracle(oracle).latestRoundData();\n\n    require(answer > 0, \"Invalid price\");\n    require(updatedAt > 0, \"Round not complete\");\n    require(block.timestamp - updatedAt < staleThreshold, \"Stale price\");\n\n    // Get decimals and normalize to 1e18 (PINT)\n    uint8 decimals = IOracle(oracle).decimals();\n\n    if (decimals < 18) {\n        return uint256(answer) * (10 ** (18 - decimals));\n    } else if (decimals > 18) {\n        return uint256(answer) / (10 ** (decimals - 18));\n    } else {\n        return uint256(answer);\n    }\n}\n```\n\nHowever, this protocol is intended to be deployed on L2 networks such as Arbitrum and Optimism, where it's important to verify that the [sequencer is up](https://docs.chain.link/data-feeds/l2-sequencer-feeds). Without this check, if the sequencer goes down, the latest round data may appear fresh, when in fact it is stale, for advanced users submitting transactions from L1.\n\n**Impact:** If the L2 sequencer goes down, oracle data will stop updating. Actually stale prices can appear fresh and be relied upon incorrectly. This could be exploited if significant price movement occurs during the downtime.\n\n**Recommended Mitigation:** Consider implementing a sequencer uptime check, as shown in the [Chainlink example](https://docs.chain.link/data-feeds/l2-sequencer-feeds#example-consumer-contract), to prevent usage of stale oracle data during sequencer downtime.\n\n**YieldFi:** Fixed in commits [`bb26a71`](https://github.com/YieldFiLabs/contracts/commit/bb26a71e9c57685996f6c853af6df6ed961c2f98) and [`e9c160f`](https://github.com/YieldFiLabs/contracts/commit/e9c160fdfd6dd90650c9537fba73c17cb3c53ea5)\n\n**Cyfrin:** Verified. Sequencer uptime is now verified on L2s.",
+    "contest_id": "",
+    "contest_link": "",
+    "contest_prize_txt": "",
+    "finders_count": 2,
+    "firm_logo_square": "Cyfrin_square.jpg",
+    "firm_name": "Cyfrin",
+    "general_score": 2,
+    "github_link": "",
+    "id": "55542",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Immeas"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Jorge"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "L2 Sequencer"
+        }
+      }
+    ],
+    "kind": "MARKDOWN",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "2887",
+    "protocol_name": "Yieldfi",
+    "protocols_protocol": {
+      "name": "Yieldfi",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "missing-l2-sequencer-uptime-check-in-oracleadapter-cyfrin-none-yieldfi-markdown",
+    "source_link": "https://github.com/solodit/solodit_content/blob/main/reports/Cyfrin/2025-04-24-cyfrin-yieldfi-v2.0.md",
+    "sponsor_link": "",
+    "sponsor_name": null,
+    "summary": "\nThe report discusses a bug in the `YToken` exchange rate on L2 networks such as Arbitrum and Optimism. The protocol relies on custom Chainlink oracles to provide the exchange rate, but does not check if the L2 sequencer is up and running. This could lead to stale prices being used, which could be exploited during sequencer downtime. The recommended mitigation is to implement a sequencer uptime check, as shown in the Chainlink example, to prevent usage of stale oracle data. The bug has been fixed and verified by YieldFi and Cyfrin.",
+    "title": "Missing L2 sequencer uptime check in `OracleAdapter`"
+  }
+}

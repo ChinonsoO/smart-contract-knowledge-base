@@ -1,0 +1,69 @@
+{
+  "entry_id": "business_logic/incorrect_accounting#6841",
+  "category": "business_logic",
+  "subcategory": "incorrect_accounting",
+  "vulnerability_pattern": "Incorrect accounting in token-gated mints where eligibility is proven by holding a token but redemption/consumption is not bound to a unique holder or is re-obtainable via freshly minted tokens, allowing recursive/cyclic eligibility to mint beyond intended per-wallet or per-holder limits (especially across self-referential or mutually-referential gating sets).",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "One actor can drain the stage allocation up to maxTokenSupplyForStage for one or more token-gated drops, capturing disproportionate mint supply and denying intended distribution.",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "mintAllowedTokenHolder",
+    "steps": [
+      "Acquire a single eligible token for an active token-gated stage (or for a different stage that can mint a token used as eligibility in the next stage).",
+      "Mint a new token via the token-gated mint using the held eligible token as proof, then transfer the eligible token (or the newly minted token if it becomes eligible) to a fresh wallet to bypass max-mints-per-wallet accounting.",
+      "Use the transferred token as eligibility to mint again (self-referential gating) or alternate between two simultaneous drops that accept each other's tokens (mutual gating), repeating until the stage maxTokenSupplyForStage is exhausted."
+    ],
+    "code_snippet": "while (stageSupplyNotExhausted) {\n  if (walletMaxedOut) { eligibleToken.transfer(currentWallet, newWallet, tokenId); currentWallet = newWallet; }\n  tokenId = seaDrop.mintAllowedTokenHolder(dropToken, feeRecipient, currentWallet, {allowedNft: gatingToken, allowedTokenIds: [tokenId]});\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The drop stage uses token holding (allowed NFT + tokenId) as the gating condition and does not permanently consume/redact eligibility in a way that prevents reusing transferred tokens across wallets or newly minted tokens as fresh eligibility.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "A self-referential or cyclic allowed-token configuration exists (the drop token itself is allowed, or two/more drops mutually allow each other), enabling recursive eligibility.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker can acquire at least one eligible NFT tokenId and can freely transfer it between wallets they control.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "Token-gated stages are active simultaneously or back-to-back such that a token minted in one stage can be used as eligibility in the next (or in the same stage for self-allowed setups).",
+      "required": false,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker is willing to pay mint fees/gas across multiple wallets to bypass per-wallet limits and iterate until maxTokenSupplyForStage is reached.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Eligibility is checked by ownership of an allowed NFT tokenId at mint time, but per-wallet limits can be bypassed by moving the eligibility token to new wallets.",
+    "If the drop token itself (or another concurrently mintable token) is also an allowed gating token, each successful mint can create new eligibility that can be re-used to mint again.",
+    "This creates a feedback loop: mint -> obtain/retain an eligible token -> transfer to a new wallet -> mint again, which is constrained only by the stage supply cap rather than intended distribution controls.",
+    "In mutual-gating setups, alternating mints between two projects preserves the loop even if each project tracks redemption independently, because the other project's token can serve as the next eligibility input.",
+    "Therefore the accounting of 'who should be allowed to mint how many' is incorrect under self/cyclic gating, enabling a single actor to drain the token-gated stage allocation."
+  ],
+  "metadata": {
+    "solodit_id": "6841",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Seadrop-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T18:23:06.380880+00:00",
+    "title": "Token gated drops with a self-allowed ERC721SeaDrop or a variant of that can lead to the drop getting drained by one person.",
+    "impact": "MEDIUM"
+  }
+}

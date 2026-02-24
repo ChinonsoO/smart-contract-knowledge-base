@@ -1,0 +1,109 @@
+{
+  "assignment": {
+    "category": "token_integration",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "token_integration.nonstandard_approve"
+    ],
+    "subcategory": "nonstandard_approve"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2022-09-notional-judging/issues/59 \n\n## Found by \nxiaoming90, 0x52, csanuragjain\n\n## Summary\n\nAllowance was not set to zero first before changing the allowance.\n\n## Vulnerability Detail\n\nSome ERC20 tokens (like USDT) do not work when changing the allowance from an existing non-zero allowance value. For example Tether (USDT)'s `approve()` function will revert if the current approval is not zero, to protect against front-running changes of approvals.\n\nThe following  attempt to call the `approve()` function without setting the allowance to zero first.\n\nhttps://github.com/sherlock-audit/2022-09-notional/blob/main/leveraged-vaults/contracts/utils/TokenUtils.sol#L18\n\n```solidity\nFile: TokenUtils.sol\n18:     function checkApprove(IERC20 token, address spender, uint256 amount) internal {\n19:         if (address(token) == address(0)) return;\n20: \n21:         IEIP20NonStandard(address(token)).approve(spender, amount);\n22:         _checkReturnCode();\n23:     }\n```\n\nHowever, if the token involved is an ERC20 token that does not work when changing the allowance from an existing non-zero allowance value, it will break a number of key functions or features of the protocol as the `TokenUtils.checkApprove` function is utilised extensively within the vault as shown below.\n\nhttps://github.com/sherlock-audit/2022-09-notional/blob/main/leveraged-vaults/contracts/vaults/balancer/internal/pool/TwoTokenPoolUtils.sol#L159\n\n```solidity\nFile: TwoTokenPoolUtils.sol\n157:     function _approveBalancerTokens(TwoTokenPoolContext memory poolContext, address bptSpender) internal {\n158:         IERC20(poolContext.primaryToken).checkApprove(address(Deployments.BALANCER_VAULT), type(uint256).max);\n159:         IERC20(poolContext.secondaryToken).checkApprove(address(Deployments.BALANCER_VAULT), type(uint256).max);\n160:         // Allow BPT spender to pull BALANCER_POOL_TOKEN\n161:         IERC20(address(poolContext.basePool.pool)).checkApprove(bptSpender, type(uint256).max);\n162:     }\n```\n\nhttps://github.com/sherlock-audit/2022-09-notional/blob/main/leveraged-vaults/contracts/vaults/balancer/internal/pool/Boosted3TokenPoolUtils.sol#L225\n\n```solidity\nFile: Boosted3TokenPoolUtils.sol\n222:     function _approveBalancerTokens(ThreeTokenPoolContext memory poolContext, address bptSpender) internal {\n223:         poolContext.basePool._approveBalancerTokens(bptSpender);\n224: \n225:         IERC20(poolContext.tertiaryToken).checkApprove(address(Deployments.BALANCER_VAULT), type(uint256).max);\n226: \n227:         // For boosted pools, the tokens inside pool context are AaveLinearPool tokens.\n228:         // So, we need to approve the _underlyingToken (primary borrow currency) for trading.\n229:         IBoostedPool underlyingPool = IBoostedPool(poolContext.basePool.primaryToken);\n230:         address primaryUnderlyingAddress = BalancerUtils.getTokenAddress(underlyingPool.getMainToken());\n231:         IERC20(primaryUnderlyingAddress).checkApprove(address(Deployments.BALANCER_VAULT), type(uint256).max);\n232:     }\n```\n\nhttps://github.com/sherlock-audit/2022-09-notional/blob/main/leveraged-vaults/contracts/trading/TradingUtils.sol#L115\n\n```solidity\nFile: TradingUtils.sol\n110:     /// @notice Approve exchange to pull from this contract\n111:     /// @dev approve up to trade.amount for EXACT_IN trades and up to trade.limit\n112:     /// for EXACT_OUT trades\n113:     function _approve(Trade memory trade, address spender) private {\n114:         uint256 allowance = _isExactIn(trade) ? trade.amount : trade.limit;\n115:         IERC20(trade.sellToken).checkApprove(spender, allowance);\n116:     }\n```\n\nhttps://github.com/sherlock-audit/2022-09-notional/blob/main/leveraged-vaults/contracts/vaults/balancer/internal/strategy/StrategyUtils.sol#L85\n\n```solidity\nFile: StrategyUtils.sol\n85:             IERC20(buyToken).checkApprove(address(Deployments.WRAPPED_STETH), amountBought);\n86:             uint256 wrappedAmount = Deployments.WRAPPED_STETH.balanceOf(address(this));\n87:             /// @notice the amount returned by wrap is not always accurate for some reason\n88:             Deployments.WRAPPED_STETH.wrap(amountBought);\n89:             amountBought = Deployments.WRAPPED_STETH.balanceOf(address(this)) - wrappedAmount;\n```\n\n## Impact\n\nA number of features within the vaults will not work if the `approve` function reverts.\n\n## Code Snippet\n\nhttps://github.com/sherlock-audit/2022-09-notional/blob/main/leveraged-vaults/contracts/utils/TokenUtils.sol#L18\nhttps://github.com/sherlock-audit/2022-09-notional/blob/main/leveraged-vaults/contracts/vaults/balancer/internal/pool/TwoTokenPoolUtils.sol#L159\nhttps://github.com/sherlock-audit/2022-09-notional/blob/main/leveraged-vaults/contracts/vaults/balancer/internal/pool/Boosted3TokenPoolUtils.sol#L225\nhttps://github.com/sherlock-audit/2022-09-notional/blob/main/leveraged-vaults/contracts/trading/TradingUtils.sol#L115\nhttps://github.com/sherlock-audit/2022-09-notional/blob/main/leveraged-vaults/contracts/vaults/balancer/internal/strategy/StrategyUtils.sol#L85\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nIt is recommended to set the allowance to zero before increasing the allowance and use safeApprove/safeIncreaseAllowance.\n\n## Discussion\n\n**jeffywu**\n\n@weitianjie2000",
+    "contest_id": "2",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/2",
+    "contest_prize_txt": "100000 USDC",
+    "finders_count": 3,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 5,
+    "github_link": "https://github.com/sherlock-audit/2022-09-notional-judging/issues/59",
+    "id": "3342",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "csanuragjain"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0x52"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "xiaoming90"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "USDT"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Approve"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "137",
+    "protocol_name": "Notional",
+    "protocols_protocol": {
+      "name": "Notional",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Bridge"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield Aggregator"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-17-did-not-approve-to-zero-first-sherlock-notional-notional-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Notional",
+    "summary": "\nThis bug report is about an issue with the `approve()` function of the ERC20 token USDT. The issue is that when attempting to call the `approve()` function without setting the allowance to zero first, it will break a number of key functions or features of the protocol. This is because the `TokenUtils.checkApprove` function is used extensively within the vault. The issue impacts a number of features within the vaults, such as the ability to pull BALANCER_POOL_TOKEN, the ability to approve the _underlyingToken, and the ability to approve exchange to pull from the contract. The bug was found by xiaoming90, 0x52, and csanuragjain. It was found using manual review. The recommendation given is to set the allowance to zero before increasing the allowance and use safeApprove/safeIncreaseAllowance.",
+    "title": "M-17: Did Not Approve To Zero First"
+  }
+}

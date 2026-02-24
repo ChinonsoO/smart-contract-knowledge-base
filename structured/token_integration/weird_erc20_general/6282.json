@@ -1,0 +1,51 @@
+{
+  "entry_id": "token_integration/weird_erc20_general#6282",
+  "category": "token_integration",
+  "subcategory": "weird_erc20_general",
+  "vulnerability_pattern": "Unconditional zero-value token transfer in collateral calculation",
+  "exploit_instance": {
+    "protocol": "Cooler",
+    "loss": "Denial of service for loan extension; forced loan extension without collateral deposit",
+    "date": "2023-01",
+    "severity": "MEDIUM",
+    "entry_function": "roll",
+    "steps": [
+      "Borrower maintains an active loan with sufficiently small remaining principal that collateralFor(loan.amount, req.loanToCollateral) equals the current loan.collateral, resulting in newCollateral = 0 due to rounding",
+      "Borrower invokes roll() to extend the loan duration and accrue additional interest",
+      "The collateral.transferFrom(msg.sender, address(this), 0) call executes, causing immediate revert for ERC20 tokens implementing revert-on-zero-transfer behavior, blocking legitimate loan extensions"
+    ],
+    "code_snippet": "collateral.transferFrom(msg.sender, address(this), newCollateral);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "newCollateral calculates to zero due to rounding in the collateralFor formula when loan.amount is small",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Collateral token contract implements revert-on-zero-value-transfer behavior",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The roll() function calculates newCollateral as the difference between the collateral required for the current loan amount and the collateral already deposited",
+    "When the remaining loan principal is sufficiently small, integer division arithmetic in collateralFor() results in newCollateral rounding down to zero",
+    "The function unconditionally executes an external call to collateral.transferFrom() using the calculated newCollateral value without validating the amount is non-zero",
+    "ERC20 tokens that revert on zero-value transfers cause the entire transaction to revert, denying the borrower the ability to extend the loan and potentially trapping the position in a state where extension is impossible"
+  ],
+  "metadata": {
+    "solodit_id": "6282",
+    "source_link": "https://github.com/sherlock-audit/2023-01-cooler-judging/issues/320",
+    "quality_score": 4,
+    "tags": [
+      "Revert On 0 Transfer",
+      "Weird ERC20"
+    ],
+    "ingested_at": "2026-02-19T04:53:47.177019+00:00",
+    "title": "M-1: `Cooler.roll()` wouldn't work as expected when `newCollateral = 0`.",
+    "impact": "MEDIUM"
+  }
+}

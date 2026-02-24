@@ -1,0 +1,99 @@
+{
+  "assignment": {
+    "category": "business_logic",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "business_logic.incorrect_accounting"
+    ],
+    "subcategory": "incorrect_accounting"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2022-10-rage-trade-judging/issues/62 \n\n## Found by \n0x52, clems4ever\n\n## Summary\n\nDnGmxJuniorVaultManager#_rebalanceBorrow fails to rebalance correctly if only one of the two assets needs a rebalance. In the case where one assets increases rapidly in price while the other stays constant, the vault may be liquidated.\n\n## Vulnerability Detail\n\n        // If both eth and btc swap amounts are not beyond the threshold then no flashloan needs to be executed | case 1\n        if (btcAssetAmount == 0 && ethAssetAmount == 0) return;\n\n        if (repayDebtBtc && repayDebtEth) {\n            // case where both the token assets are USDC\n            // only one entry required which is combined asset amount for both tokens\n            assets = new address[](1);\n            amounts = new uint256[](1);\n\n            assets[0] = address(state.usdc);\n            amounts[0] = (btcAssetAmount + ethAssetAmount);\n        } else if (btcAssetAmount == 0 || ethAssetAmount == 0) {\n            // Exactly one would be true since case-1 excluded (both false) | case-2\n            // One token amount = 0 and other token amount > 0\n            // only one entry required for the non-zero amount token\n            assets = new address[](1);\n            amounts = new uint256[](1);\n\n            if (btcAssetAmount == 0) {\n                assets[0] = (repayDebtBtc ? address(state.usdc) : address(state.wbtc));\n                amounts[0] = btcAssetAmount;\n            } else {\n                assets[0] = (repayDebtEth ? address(state.usdc) : address(state.weth));\n                amounts[0] = ethAssetAmount;\n            }\n\nThe logic above is used to determine what assets to borrow using the flashloan. If the rebalance amount is under a threshold then the assetAmount is set equal to zero. The first check `if (btcAssetAmount == 0 && ethAssetAmount == 0) return;` is a short circuit that returns if neither asset is above the threshold. The third check `else if (btcAssetAmount == 0 || ethAssetAmount == 0)`  is the point of interest. Since we short circuit if both are zero then to meet this condition exactly one asset needs to be rebalanced. The logic that follows is where the error is. In the comments it indicates that it needs to enter with the non-zero amount token but the actual logic reflects the opposite. If `btcAssetAmount == 0` it actually tries to enter with wBTC which would be the zero amount asset.\n\nThe result of this can be catastrophic for the vault. If one token increases in value rapidly while the other is constant the vault will only ever try to rebalance the one token but because of this logical error it will never actually complete the rebalance. If the token increase in value enough the vault would actually end up becoming liquidated.\n\n## Impact\n\nVault is unable to rebalance correctly if only one asset needs to be rebalanced, which can lead to the vault being liquidated\n\n## Code Snippet\n\nhttps://github.com/sherlock-audit/2022-10-rage-trade/blob/main/dn-gmx-vaults/contracts/libraries/DnGmxJuniorVaultManager.sol#L353-L458\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nSmall change to reverse the logic and make it correct:\n\n    -       if (btcAssetAmount == 0) {\n    +       if (btcAssetAmount != 0) {\n                assets[0] = (repayDebtBtc ? address(state.usdc) : address(state.wbtc));\n                amounts[0] = btcAssetAmount;\n            } else {\n                assets[0] = (repayDebtEth ? address(state.usdc) : address(state.weth));\n                amounts[0] = ethAssetAmount;\n            }",
+    "contest_id": "16",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/16",
+    "contest_prize_txt": "50000 USDC",
+    "finders_count": 2,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 3,
+    "github_link": "https://github.com/sherlock-audit/2022-10-rage-trade-judging/issues/62",
+    "id": "3512",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "clems4ever"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0x52"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Business Logic"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "104",
+    "protocol_name": "Rage Trade",
+    "protocols_protocol": {
+      "name": "Rage Trade",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Staking Pool"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "h-2-dngmxjuniorvaultmanager_rebalanceborrow-logic-is-flawed-and-could-result-in-vault-liquidation-sherlock-rage-trade-rage-trade-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Rage Trade",
+    "summary": "\nThis bug report is about a flaw in the DnGmxJuniorVaultManager#_rebalanceBorrow logic which could result in vault liquidation. It was found by 0x52 and clems4ever and the code snippet can be found at the given URL. \n\nThe flaw is that when only one of the two assets needs to be rebalanced, the logic fails and the vault may be liquidated. This is because the code tries to enter with the zero-amount asset, instead of the non-zero amount one. \n\nThe impact of this flaw is that vault is unable to rebalance correctly if only one asset needs to be rebalanced, which can lead to the vault being liquidated. The recommendation to fix this is to reverse the logic and make it correct.",
+    "title": "H-2: DnGmxJuniorVaultManager#_rebalanceBorrow logic is flawed and could result in vault liquidation"
+  }
+}

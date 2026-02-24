@@ -1,0 +1,59 @@
+{
+  "entry_id": "dos/gas_limit#26528",
+  "category": "dos",
+  "subcategory": "gas_limit",
+  "vulnerability_pattern": "Global withdrawal delay can be triggered by user-controlled volume thresholds, enabling low-cost griefing that forces all users into a queue (gas/throughput DoS).",
+  "exploit_instance": {
+    "protocol": "TrailOfBits",
+    "loss": "Denial-of-service / degraded bridge UX; forced delay for unrelated users' withdrawals",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "withdraw(...) leading to global queue activation via capacity/threshold checks",
+    "steps": [
+      "Attacker monitors pending withdrawals from other users.",
+      "Attacker submits one large withdrawal or multiple smaller withdrawals that cumulatively exceed the configured capacity within the predefined period (or meets the large transfer threshold).",
+      "The system activates a global withdrawal queue state that applies to all tokens.",
+      "Victim and other users' withdrawals are forced to wait the queue delay before finalization, hindering bridge operation."
+    ],
+    "code_snippet": "// Pseudocode\nif (!flowRateConfigured[token] || amount >= largeTransferThreshold[token] || withdrawnInPeriod[token] + amount >= capacity[token]) {\n    withdrawalQueueActive = true; // global\n}\nif (withdrawalQueueActive) {\n    enqueueWithdrawal(msg.sender, token, amount, block.timestamp + queueDelay);\n} else {\n    finalizeWithdrawal(msg.sender, token, amount);\n}\n// controller may also call: activateWithdrawalQueue() => withdrawalQueueActive = true;"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Global withdrawal queue affects all tokens once activated (not per-token).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker can source sufficient token amount (or repeated smaller withdrawals) to exceed per-period capacity or the large transfer threshold; cost is acceptable relative to griefing impact.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attacker can get their withdrawal processed before or within the same period as targeted users to ensure the queue is active when victims' withdrawals are handled.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The design activates a withdrawal queue when configurable thresholds/capacity are exceeded or manually toggled.",
+    "For capacity/period and manual activation cases, the queue becomes globally active, impacting unrelated tokens and users.",
+    "An attacker can intentionally exceed these thresholds by initiating large or repeated withdrawals, which is a user-controlled trigger.",
+    "Because global activation forces a delay on all withdrawals, the attack yields a denial-of-service via throughput reduction and increased finalization latency (gas/operational DoS)."
+  ],
+  "metadata": {
+    "solodit_id": "26528",
+    "source_link": "https://github.com/trailofbits/publications/blob/master/reviews/2023-08-immutable-securityreview.pdf",
+    "quality_score": 5,
+    "tags": [
+      "1/64 Rule",
+      "Business Logic",
+      "Denial-Of-Service"
+    ],
+    "ingested_at": "2026-02-18T19:02:50.956487+00:00",
+    "title": "Withdrawal queue can be forcibly activated to hinder bridge operation",
+    "impact": "MEDIUM"
+  }
+}

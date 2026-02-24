@@ -1,0 +1,353 @@
+{
+  "assignment": {
+    "category": "business_logic",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "business_logic.missing_validation"
+    ],
+    "subcategory": "missing_validation"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2024-02-radicalxchange-judging/issues/14 \n\n## Found by \n0rpse, 0xKartikgiri00, 0xPwned, 0xShitgem, 0xboriskataa, 0xbrivan, 14si2o\\_Flint, 404666, AMOW, Aamirusmani1552, AgileJune, Al-Qa-qa, Atharv, CarlosAlbaWork, DMoore, DenTonylifer, Dots, FSchmoede, FassiSecurity, FastTiger, Krace, Marcologonz, SovaSlava, Tendency, Tricko, aycozynfada, cats, cawfree, cocacola, cu5t0mPe0, dipp, ethernal, fugazzi, ge6a, jah, jasonxiale, ke1caM, koreanspicygarlic, kuprum, ljj, merlin, mrBmbastic, neocrao, neon2835, offside0011, psb01, pseudoArtist, pynschon, sammy, sandy, tedox, thank\\_you, theFirstElder, theOwl, thisvishalsingh, turvec, valentin2304, zraxx, zzykxx\n## Summary\n\nA bidder with the highest bid cannot cancel his bid since this would break the auction. A check to ensure this was implemented in `_cancelBid`.\n\nHowever, this check was not implemented in `_cancelAllBids`, allowing the highest bidder to withdraw his collateral and win the auction for free.  \n\n## Vulnerability Detail\n\nThe highest bidder should not be able to cancel his bid, since this would break the entire auction mechanism. \n\nIn `_cancelBid` we can find a require check that ensures this:\n\n```solidity\n        require(\n            bidder != l.highestBids[tokenId][round].bidder,\n            'EnglishPeriodicAuction: Cannot cancel bid if highest bidder'\n        );\n\n```\nYet in `_cancelAllBids`, this check was not implemented. \n```solidity\n     * @notice Cancel bids for all rounds\n     */\n    function _cancelAllBids(uint256 tokenId, address bidder) internal {\n        EnglishPeriodicAuctionStorage.Layout\n            storage l = EnglishPeriodicAuctionStorage.layout();\n\n        uint256 currentAuctionRound = l.currentAuctionRound[tokenId];\n\n        for (uint256 i = 0; i <= currentAuctionRound; i++) {\n            Bid storage bid = l.bids[tokenId][i][bidder];\n\n            if (bid.collateralAmount > 0) {\n                // Make collateral available to withdraw\n                l.availableCollateral[bidder] += bid.collateralAmount;\n\n                // Reset collateral and bid\n                bid.collateralAmount = 0;\n                bid.bidAmount = 0;\n            }\n        }\n    }\n\n```\nExample: \nUser Bob bids 10 eth and takes the highest bidder spot. \nBob calls `cancelAllBidsAndWithdrawCollateral`.\n\nThe `_cancelAllBids` function is called and this makes all the collateral from all his bids from every round available to Bob. This includes the current round `<=` and does not check if Bob is the current highest bidder. Nor is `l.highestBids[tokenId][round].bidder` reset, so the system still has Bob as the highest bidder. \n\nThen `_withdrawCollateral` is automatically called and Bob receives his 10 eth  back. \n\nThe auction ends. If Bob is still the highest bidder, he wins the auction and his bidAmount of 10 eth is added to the availableCollateral of the oldBidder. \n\nIf there currently is more than 10 eth in the contract (ongoing auctions, bids that have not withdrawn), then the oldBidder can withdraw 10 eth. But this means that in the future a withdraw will fail due to this missing 10 eth. \n\n## Impact\n\nA malicious user can win an auction for free. \n\nAdditionally, either the oldBidder or some other user in the future will suffer the loss.  \n\nIf this is repeated multiple times, it will drain the contract balance and all users will lose their locked collateral. \n\n## Code Snippet\nhttps://github.com/sherlock-audit/2024-02-radicalxchange/blob/main/pco-art/contracts/auction/EnglishPeriodicAuctionInternal.sol#L416-L436\n\nhttps://github.com/sherlock-audit/2024-02-radicalxchange/blob/main/pco-art/contracts/auction/EnglishPeriodicAuctionInternal.sol#L380-L413\n\nhttps://github.com/sherlock-audit/2024-02-radicalxchange/blob/main/pco-art/contracts/auction/EnglishPeriodicAuctionInternal.sol#L468-L536\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nImplement the require check from _cancelBid to _cancelAllBids.",
+    "contest_id": "191",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/191",
+    "contest_prize_txt": "12000 USDC",
+    "finders_count": 59,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 2,
+    "github_link": "https://github.com/sherlock-audit/2024-02-radicalxchange-judging/issues/14",
+    "id": "31913",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "neocrao"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "cu5t0mPe0"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Aamirusmani1552"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "jasonxiale"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "sy"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "DenTonylifer"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xShitgem"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "14si2o\\_Flint"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Tendency"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xKartikgiri00"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "FSchmoede"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "cats"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "SovaSlava"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "zzykxx"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "cawfree"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "offside0011"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "psb01"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "zraxx"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ke1caM"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Marcologonz"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ge6a"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "jah"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "AMOW"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "404666"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "aycozynfada"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ljj"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "pseudoArtist"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xboriskataa"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "cocacola"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0rpse"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "thisvishalsingh"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xbrivan"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ethernal"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "mrBmbastic"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Tricko"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "kuprum"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xPwned"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "valentin2304"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "turvec"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "koreanspicygarlic"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "tedox"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Dots"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "theOwl"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "FassiSecurity"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "AgileJune"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "theFirstElder"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "CarlosAlbaWork"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "neon2835"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "sammy"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Al-Qa-qa"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "thank\\_you"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "FastTiger"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "fugazzi"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Krace"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "DMoore"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "pynschon"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "dipp"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "merlin"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Atharv"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Validation"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "1333",
+    "protocol_name": "RadicalxChange",
+    "protocols_protocol": {
+      "name": "RadicalxChange",
+      "protocols_protocolcategoryscore": []
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "h-1-highest-bidder-can-withdraw-his-collateral-due-to-a-missing-check-in-_cancelallbids-sherlock-radicalxchange-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "",
+    "summary": "\nThe bug report is about a vulnerability found in an auction mechanism. The issue is that the highest bidder can withdraw their collateral and win the auction for free due to a missing check in the code. This was found by multiple users and can be exploited by a malicious user. The impact of this bug is that it can drain the contract balance and cause loss for all users. The code snippet where the bug is located is provided in the report. The recommendation is to implement the missing check in the affected function. ",
+    "title": "H-1: Highest bidder can withdraw his collateral due to a missing check in _cancelAllBids"
+  }
+}

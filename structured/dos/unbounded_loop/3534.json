@@ -1,0 +1,57 @@
+{
+  "entry_id": "dos/unbounded_loop#3534",
+  "category": "dos",
+  "subcategory": "unbounded_loop",
+  "vulnerability_pattern": "Unbounded loop with unhandled revert in iteration causing transaction DoS",
+  "exploit_instance": {
+    "protocol": "Bond Protocol",
+    "loss": "Functional DoS; inability to query valid markets; missed trading opportunities for market makers",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "BondAggregator.findMarketFor",
+    "steps": [
+      "User invokes findMarketFor with an amountIn_ parameter that causes the payout calculation to exceed maxPayout for at least one market in the iteration array",
+      "The function enters an unbounded for-loop iterating over all market IDs associated with the specified payout/quote token pair",
+      "During iteration, the internal call to payoutFor reverts with Auctioneer_MaxPayoutExceeded when checking the specific market conditions",
+      "The revert propagates unchecked (no try-catch), causing the entire transaction to abort and the function to become unusable for that query"
+    ],
+    "code_snippet": "File: BondAggregator.sol\n237: for (uint256 i; i < len; ++i) {\n244:     payouts[i] = minAmountOut_ <= maxPayout\n245:         ? payoutFor(amountIn_, ids[i], address(0))\n246:         : 0;\n\nFile: BondBaseSDA.sol\n710: if (payout > markets[id_].maxPayout) {\n711:     revert Auctioneer_MaxPayoutExceeded();"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "At least one market ID in the queried array exists where payoutFor(amountIn_, id, ...) would compute a payout exceeding markets[id].maxPayout",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Caller can invoke the external view function findMarketFor",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "amountIn_ is sufficiently large relative to the market's price and scale such that (amountIn_ - fee) * scale / price > maxPayout",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The vulnerability stems from findMarketFor using an unbounded for-loop to iterate over all markets for a token pair without handling individual iteration failures gracefully.",
+    "Inside the loop, the call to payoutFor enforces a strict invariant that reverts if the calculated payout exceeds the market's configured maxPayout limit.",
+    "Because the code lacks try-catch or low-level call handling, a revert in any single iteration immediately bubbles up and aborts the entire transaction.",
+    "This results in a denial of service where the find market feature becomes completely unusable for a token pair if any single market in the list triggers the revert condition, regardless of other valid markets."
+  ],
+  "metadata": {
+    "solodit_id": "3534",
+    "source_link": "https://github.com/sherlock-audit/2022-11-bond-judging/issues/14",
+    "quality_score": 5,
+    "tags": [
+      "Broken Loop"
+    ],
+    "ingested_at": "2026-02-18T23:59:27.923925+00:00",
+    "title": "M-10: `BondAggregator.findMarketFor` Function Will Break In Certain Conditions",
+    "impact": "MEDIUM"
+  }
+}

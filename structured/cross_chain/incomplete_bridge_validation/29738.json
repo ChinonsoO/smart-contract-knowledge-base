@@ -1,0 +1,64 @@
+{
+  "entry_id": "cross_chain/incomplete_bridge_validation#29738",
+  "category": "cross_chain",
+  "subcategory": "incomplete_bridge_validation",
+  "vulnerability_pattern": "Cross-chain bridge fails to clear per-token transfer approvals during burn/mint or lock migration, allowing a previously-approved operator to seize the asset after it is re-materialized on another chain",
+  "exploit_instance": {
+    "protocol": "Codehawks",
+    "loss": "Attacker can steal ownership of a bridged lock/NFT (and thus its underlying value) from the recipient after it returns or appears on a chain where prior approvals persist",
+    "date": "",
+    "severity": "HIGH",
+    "entry_function": "handleOutgoingRESDL(address,uint256,address)",
+    "steps": [
+      "Attacker owns lockId and sets an approval for an alternate address they control (approved operator for that tokenId).",
+      "Lock is bridged out via the bridge flow that calls handleOutgoingRESDL; the contract deletes lock ownership/state but does not delete the tokenId approval.",
+      "Victim becomes owner of the same lockId when the lock is bridged/minted back on the original chain (or re-created on another chain).",
+      "Previously-approved attacker-controlled operator calls transferFrom(victim, attacker, lockId) and steals the lock because the stale approval is still valid."
+    ],
+    "code_snippet": "function handleOutgoingRESDL(\n    address _sender,\n    uint256 _lockId,\n    address _sdlReceiver\n)\n    external\n    onlyCCIPController\n    onlyLockOwner(_lockId, _sender)\n    updateRewards(_sender)\n    updateRewards(ccipController)\n    returns (Lock memory)\n{\n    Lock memory lock = locks[_lockId];\n\n    delete locks[_lockId].amount;\n    delete lockOwners[_lockId];\n    balances[_sender] -= 1;\n\n    uint256 totalAmount = lock.amount + lock.boostAmount;\n    effectiveBalances[_sender] -= totalAmount;\n    effectiveBalances[ccipController] += totalAmount;\n\n    sdlToken.safeTransfer(_sdlReceiver, lock.amount);\n\n    emit OutgoingRESDL(_sender, _lockId);\n\n    return lock;\n}\n// Missing: delete tokenApprovals[_lockId];"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "A tokenId-specific approval (or equivalent operator allowance) is stored and remains set when the lock is bridged out and later re-instantiated/returned with the same tokenId.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker controls an address that is approved for the specific tokenId (not necessarily an all-operator approval), enabling transferFrom without victim consent after victim becomes owner.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Victim must bridge the lock back (or otherwise cause the lockId to exist again on a chain where the stale approval mapping is still present) before the attacker attempts the theft.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "There is positive value to stealing the lock (e.g., underlying locked tokens/boost/rewards or resale value), making the attack profitable.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The outgoing bridge handler deletes ownership and some lock state but does not clear the per-token approval for the lockId.",
+    "Per-token approvals allow the approved address to call transferFrom for that tokenId regardless of current owner, until cleared.",
+    "After cross-chain transfer, the same lockId can be re-created and assigned to a new owner (the victim) while the stale approval entry still points to the attacker-controlled operator.",
+    "The attacker then uses the still-valid approval to transfer the tokenId from the victim to themselves, stealing the bridged asset."
+  ],
+  "metadata": {
+    "solodit_id": "29738",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Approve",
+      "Cross Chain"
+    ],
+    "ingested_at": "2026-02-18T18:55:31.014266+00:00",
+    "title": "A user can steal an already transfered and bridged reSDL lock because of approval",
+    "impact": "HIGH"
+  }
+}

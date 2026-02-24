@@ -1,0 +1,57 @@
+{
+  "entry_id": "business_logic/incorrect_state_transition#3512",
+  "category": "business_logic",
+  "subcategory": "incorrect_state_transition",
+  "vulnerability_pattern": "Incorrect state transition due to inverted condition when selecting the non-zero rebalance leg, causing required rebalancing to be skipped and leaving the system in an unsafe collateralization state",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Vault remains imbalanced when only one asset needs rebalancing; collateral/debt drifts until liquidation becomes possible",
+    "date": "unknown",
+    "severity": "HIGH",
+    "entry_function": "DnGmxJuniorVaultManager#_rebalanceBorrow",
+    "steps": [
+      "System computes per-asset rebalance amounts and zeroes any amount under a threshold, producing a case where exactly one of the two asset amounts is non-zero.",
+      "Function passes the early return check because not both amounts are zero, then enters the branch intended to create a single flashloan entry for the non-zero amount.",
+      "Due to an inverted conditional, the code selects the asset corresponding to the zero amount and sets the flashloan amount to zero, failing to borrow/repay/swap the needed leg.",
+      "Repeated rebalances continue to no-op for the required asset leg while market prices move, increasing leverage/health risk until a liquidation event can occur."
+    ],
+    "code_snippet": "else if (btcAssetAmount == 0 || ethAssetAmount == 0) {\n    assets = new address[](1);\n    amounts = new uint256[](1);\n\n    if (btcAssetAmount == 0) {\n        assets[0] = (repayDebtBtc ? address(state.usdc) : address(state.wbtc));\n        amounts[0] = btcAssetAmount;\n    } else {\n        assets[0] = (repayDebtEth ? address(state.usdc) : address(state.weth));\n        amounts[0] = ethAssetAmount;\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Exactly one rebalance amount is non-zero (the other is zeroed by the threshold logic), so the function takes the single-asset flashloan path.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Sustained or sharp price movement in one asset relative to the other causes the vault to require repeated single-leg rebalances and pushes the position toward unsafe collateralization.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "Rebalance attempts occur while the market remains moved such that the same single-leg rebalance remains necessary, allowing drift to persist until liquidation thresholds are crossed.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The function returns early only when both computed rebalance amounts are zero, so cases with exactly one non-zero amount proceed into a special single-entry flashloan branch.",
+    "That branch is intended to request a flashloan for the non-zero asset/amount, but the conditional checks for the zero side and then assigns the corresponding amount (which is zero).",
+    "Borrowing an amount of zero for the chosen asset prevents the corrective state transition (repay/borrow/swap) from occurring for the asset that actually needs rebalancing.",
+    "If one asset price rises quickly while the other is stable, the vault repeatedly needs a one-sided rebalance; the inverted selection causes repeated failure to correct leverage, increasing liquidation risk."
+  ],
+  "metadata": {
+    "solodit_id": "3512",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T18:28:36.914963+00:00",
+    "title": "H-2: DnGmxJuniorVaultManager#_rebalanceBorrow logic is flawed and could result in vault liquidation",
+    "impact": "HIGH"
+  }
+}

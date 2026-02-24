@@ -1,0 +1,164 @@
+{
+  "assignment": {
+    "category": "price_manipulation",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "price_manipulation.donation_attack"
+    ],
+    "subcategory": "donation_attack"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/151 \n\n## Found by \nrvierdiiev, minhtrng, Dug, Jeiwan, obront, chaduke, koxuan, sinarette, Ch\\_301, cergyk, evan, berndartmueller, 0x52, Bauer\n\n## Summary\n\nWhen users withdraw their assets from `IchiVaultSpell.sol`, the function unwinds their position and sends them back their assets, but it never sends them back the amount they requested to withdraw, leaving the tokens stuck in the Spell contract.\n\n## Vulnerability Detail\n\nWhen a user withdraws from `IchiVaultSpell.sol`, they either call `closePosition()` or `closePositionFarm()`, both of which make an internal call to `withdrawInternal()`.\n\nThe following arguments are passed to the function:\n- strategyId: an index into the `strategies` array, which specifies the Ichi vault in question\n- collToken: the underlying token, which is withdrawn from Compound\n- amountShareWithdraw: the number of underlying tokens to withdraw from Compound\n- borrowToken: the token that was borrowed from Compound to create the position, one of the underlying tokens of the vault\n- amountRepay: the amount of the borrow token to repay to Compound\n- amountLpWithdraw: the amount of the LP token to withdraw, rather than trade back into borrow tokens\n\nIn order to accomplish these goals, the contract does the following...\n\n1) Removes the LP tokens from the ERC1155 holding them for collateral.\n```solidity\ndoTakeCollateral(strategies[strategyId].vault, lpTakeAmt);\n```\n2) Calculates the number of LP tokens to withdraw from the vault.\n```solidity\nuint256 amtLPToRemove = vault.balanceOf(address(this)) - amountLpWithdraw;\nvault.withdraw(amtLPToRemove, address(this));\n```\n\n3) Converts the non-borrowed token that was withdrawn in the borrowed token (not copying the code in, as it's not relevant to this issue).\n\n4) Withdraw the underlying token from Compound.\n```solidity\ndoWithdraw(collToken, amountShareWithdraw);\n```\n\n5) Pay back the borrowed token to Compound.\n```solidity\ndoRepay(borrowToken, amountRepay);\n```\n\n6) Validate that this situation does not put us above the maxLTV for our loans.\n```solidity\n_validateMaxLTV(strategyId);\n```\n\n7) Sends the remaining borrow token that weren't paid back and withdrawn underlying tokens to the user.\n```solidity\ndoRefund(borrowToken);\ndoRefund(collToken);\n```\n\nCrucially, the step of sending the remaining LP tokens to the user is skipped, even though the function specifically does the calculations to ensure that `amountLpWithdraw` is held back from being taken out of the vault.\n\n## Impact\n\nUsers who close their positions and choose to keep LP tokens (rather than unwinding the position for the constituent tokens) will have their LP tokens stuck permanently in the IchiVaultSpell contract.\n\n## Code Snippet\n\nhttps://github.com/sherlock-audit/2023-02-blueberry/blob/main/contracts/spell/IchiVaultSpell.sol#L276-L330\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nAdd an additional line to the `withdrawInternal()` function to refund all LP tokens as well:\n\n```diff\n  doRefund(borrowToken);\n  doRefund(collToken);\n+ doRefund(address(vault));\n```\n\n## Discussion\n\n**Gornutz**\n\nduplicate of 34",
+    "contest_id": "41",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/41",
+    "contest_prize_txt": "50000 USDC",
+    "finders_count": 14,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 4,
+    "github_link": "https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/151",
+    "id": "6640",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "cergyk"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Bauer"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0x52"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Ch\\_301"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "sinarette"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Jeiwan"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Dug"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "koxuan"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "berndartmueller"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "evan"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "chaduke"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "rvierdiiev"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "obront"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "minhtrng"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Missing-Logic"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Deposit/Reward tokens"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "32",
+    "protocol_name": "Blueberry",
+    "protocols_protocol": {
+      "name": "Blueberry",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Leveraged Farming"
+          },
+          "score": 1
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "h-3-lp-tokens-are-not-sent-back-to-withdrawing-user-sherlock-blueberry-blueberry-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Blueberry",
+    "summary": "\nThis bug report is about an issue where LP tokens are not sent back to withdrawing users when assets are withdrawn from the `IchiVaultSpell.sol` function. This issue was found by a group of people and the vulnerability detail was found by manually reviewing the code. The impact of the issue is that users who close their positions and choose to keep LP tokens will have their LP tokens stuck permanently in the IchiVaultSpell contract.\n\nThe code snippet that is relevant to this issue is located at https://github.com/sherlock-audit/2023-02-blueberry/blob/main/contracts/spell/IchiVaultSpell.sol#L276-L330. The recommendation to resolve this issue is to add an additional line to the `withdrawInternal()` function to refund all LP tokens as well.\n\nThe discussion section mentions that this issue is a duplicate of issue 34. This means that the same issue has been reported before and the same solution can be used.",
+    "title": "H-3: LP tokens are not sent back to withdrawing user"
+  }
+}

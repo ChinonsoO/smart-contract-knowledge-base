@@ -1,0 +1,63 @@
+{
+  "entry_id": "business_logic/incorrect_state_transition#6841",
+  "category": "business_logic",
+  "subcategory": "incorrect_state_transition",
+  "vulnerability_pattern": "Incorrect state transition in token-gated mint eligibility where a newly minted token can immediately become the gating credential for the same or a mutually-referential drop, enabling iterative re-qualification and bypass of per-wallet gating intent until stage supply is exhausted.",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "One actor can drain token-gated drop stage supply (mint up to maxTokenSupplyForStage), capturing disproportionate allocation and undermining distribution assumptions.",
+    "date": "",
+    "severity": "MEDIUM",
+    "entry_function": "SeaDrop.mintAllowedTokenHolder",
+    "steps": [
+      "Acquire at least one token from an initially-allowed gating collection for an active token-gated stage (e.g., via a separate token-gated stage or prior mint).",
+      "Mint one token from a drop where the minted collection is (incorrectly) accepted as an allowed gating collection for itself or where two collections mutually accept each other as gating collections.",
+      "Transfer the gating token (or newly minted gating-eligible token) across fresh wallets as needed to avoid max mint per wallet constraints, and repeatedly call the token-gated mint entrypoint using the transferred tokenId as proof of eligibility.",
+      "Continue the loop until the token-gated stage reaches its maxTokenSupplyForStage, effectively draining the stage allocation."
+    ],
+    "code_snippet": "while (haveNotReachedMaxTokenSupplyForStage) {\n  if (walletReachedMaxMint) {\n    newWallet = createOrUseAnotherWallet();\n    allowedToken.transferFrom(wallet, newWallet, tokenId);\n    wallet = newWallet;\n  }\n  tokenId = seaDrop.mintAllowedTokenHolder(dropToken, feeRecipient, wallet, { allowedNftToken, [tokenId] });\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "A token-gated stage is configured such that the drop token itself is included as an allowed gating collection, or two (or more) drop tokens form a mutual/referential allowed-gating cycle.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker can call the token-gated mint function and can transfer the gating NFT between addresses they control.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "The relevant token-gated stages are active simultaneously or back-to-back such that a token minted in one stage can be used as (or to obtain) gating eligibility for another stage before its allocation is exhausted.",
+      "required": false,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker is willing to pay mint costs/gas and any required mint price repeatedly; profitability depends on secondary value or allocation capture rather than direct protocol fund loss.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Token-gated mints intend eligibility to be tied to holding a token from an external allowed collection, with per-wallet limits acting as a soft throttle.",
+    "If the drop token itself (or a mutually-referential drop token) is treated as an allowed gating collection, minting causes a state transition that creates the next gating credential.",
+    "Because NFTs are transferable, the gating credential can be moved to fresh wallets to sidestep max-mints-per-wallet, turning gating into an iterative re-qualification loop.",
+    "The loop is bounded primarily by the stage-level maxTokenSupplyForStage, so a single actor can consume most or all of the stage allocation, draining the drop distribution."
+  ],
+  "metadata": {
+    "solodit_id": "6841",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Seadrop-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T18:32:25.311983+00:00",
+    "title": "Token gated drops with a self-allowed ERC721SeaDrop or a variant of that can lead to the drop getting drained by one person.",
+    "impact": "MEDIUM"
+  }
+}

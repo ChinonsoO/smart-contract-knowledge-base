@@ -1,0 +1,225 @@
+{
+  "assignment": {
+    "category": "token_integration",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "token_integration.weird_erc20_general"
+    ],
+    "subcategory": "weird_erc20_general"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\nWhen a rental is stopped, [`Stop.stopRent()`](https://github.com/re-nft/smart-contracts/blob/3ddd32455a849c3c6dc3c3aad7a33a6c9b44c291/src/policies/Stop.sol#L265) transfers the rented NFT back from the renter's Safe to the lender's wallet and transfers the ERC20 payments from the payment escrow contract to the respective recipients (depending on the type of rental, those can be the renter, the lender, or both).\n\nTo transfer the ERC20 payments, [`PaymentEscrow.settlePayment()`](https://github.com/re-nft/smart-contracts/blob/3ddd32455a849c3c6dc3c3aad7a33a6c9b44c291/src/modules/PaymentEscrow.sol#L320) is called.\n\n`PaymentEscrow.settlePayment()` will use [`_safeTransfer()`](https://github.com/re-nft/smart-contracts/blob/3ddd32455a849c3c6dc3c3aad7a33a6c9b44c291/src/modules/PaymentEscrow.sol#L100) (via `_settlePayment()` and `_settlePaymentProRata()` or `_settlePaymentInFull()`) to transfer the ERC20 payments to the recipients:\n\n*   If the rental was a BASE order, the payment is sent to the lender.\n*   If the rental was a PAY order and the rental period is over, the payment is sent to the renter.\n*   If the rental was a PAY order and the rental period is not over, the payment is split between the lender and the renter.\n\nIf either the payment recipient or the payment escrow contract are blocklisted in the payment ERC20, the transfer will fail and `_safeTransfer()` will revert. In this case the rental is not stopped, the rented NFT will still be in the renter's Safe, and the payment will still be in the payment escrow contract.\n\nBlocklisting is implemented by several stablecoins issued by centralized entities (e.g. USDC and USDT) to be able to comply with regulatory requirements (freeze funds that are connected to illegal activities).\n\nThere are multiple scenarios that can have impact here:\n\nA. The renter of a PAY order rental is blocklisted: Even if the renter is already blocklisted before making the rental, the rental can still start, but ending the rental will not be possible, so the lender loses the rented NFT (it will be stuck in the Safe) and at least temporarily loses access to the payment (it will be stuck in the payment escrow, but a protocol admin could recover it).\n\nB. The lender of a BASE order rental is blocklisted: Ending the rental will not be possible, so the lender loses the rented NFT and the payment. However, it is unlikely that the lender has been blocklisted arbitrarily during the rental or wasn't aware of the blocklisting before the rental, so this scenario seems unlikely.\n\nC. The payment escrow contract becomes blocklisted during the rental (if it were blocklisted before the rental, the rental couldn't start): In this case the lender loses the rented NFT and the payment is lost. However, it seems unlikely that the payment escrow contract becomes blocklisted.\n\n### Impact\n\nOut of the scenarios listed above, scenario A has the highest impact. Anyone who is blocklisted by a ERC20 contract can grief any lender of a PAY order lending offer that offers this ERC20 as payment of their rental NFT. The attacker only has to pay the gas fee to start the rental to carry out this attack.\n\nScenarios B and C are less severe (due to low likelihood) but still relevant, as the blocklisting carried out in the external payment ERC20 contract causes the loss of the rental NFT.\n\n### Proof of Concept\n\nAdd blocklisting to the [MockERC20 contract](https://github.com/re-nft/smart-contracts/blob/3ddd32455a849c3c6dc3c3aad7a33a6c9b44c291/test/mocks/tokens/standard/MockERC20.sol):\n\n<details>\n\n```diff\ndiff --git a/test/mocks/tokens/standard/MockERC20.sol b/test/mocks/tokens/standard/MockERC20.sol\nindex 3e170c1..abcfaf7 100644\n--- a/test/mocks/tokens/standard/MockERC20.sol\n+++ b/test/mocks/tokens/standard/MockERC20.sol\n@@ -4,8 +4,26 @@ pragma solidity ^0.8.20;\n import {ERC20} from \"@openzeppelin-contracts/token/ERC20/ERC20.sol\";\n\n contract MockERC20 is ERC20 {\n+    mapping(address => bool) public isBlocklisted;\n+\n     constructor() ERC20(\"MockERC20\", \"MERC20\") {}\n\n+    function setBlock(address account, bool status) public {\n+        isBlocklisted[account] = status;\n+    }\n+\n+    function transfer(address to, uint256 value) public override returns (bool) {\n+        if (isBlocklisted[to] || isBlocklisted[msg.sender])\n+          revert(\"You are blocked\");\n+        return super.transfer(to, value);\n+    }\n+\n+    function transferFrom(address from, address to, uint256 value) public override returns (bool) {\n+        if (isBlocklisted[to] || isBlocklisted[from])\n+          revert(\"You are blocked\");\n+        return super.transferFrom(from, to, value);\n+    }\n+\n     function mint(address to, uint256 amount) public {\n         _mint(to, amount);\n     }\n```\n\n</details>\n\nAdd the following import to [`StopRent.t.sol`](https://github.com/re-nft/smart-contracts/blob/3ddd32455a849c3c6dc3c3aad7a33a6c9b44c291/test/integration/StopRent.t.sol):\n\n```solidity\nimport {Errors} from \"@src/libraries/Errors.sol\";\n```\n\nAdd the following test to `StopRent.t.sol`:\n\n<Details>\n\n```solidity\n    function test_StopRent_PayOrder_InFull_StoppedByLender_RenterBlocklisted() public {\n        // Blocklist the renter\n        erc20s[0].setBlock(bob.addr, true);\n\n        // create a PAY order\n        createOrder({\n            offerer: alice,\n            orderType: OrderType.PAY,\n            erc721Offers: 1,\n            erc1155Offers: 0,\n            erc20Offers: 1,\n            erc721Considerations: 0,\n            erc1155Considerations: 0,\n            erc20Considerations: 0\n        });\n\n        // finalize the pay order creation\n        (\n            Order memory payOrder,\n            bytes32 payOrderHash,\n            OrderMetadata memory payOrderMetadata\n        ) = finalizeOrder();\n\n        // create a PAYEE order. The fulfiller will be the offerer.\n        createOrder({\n            offerer: bob,\n            orderType: OrderType.PAYEE,\n            erc721Offers: 0,\n            erc1155Offers: 0,\n            erc20Offers: 0,\n            erc721Considerations: 1,\n            erc1155Considerations: 0,\n            erc20Considerations: 1\n        });\n\n        // finalize the pay order creation\n        (\n            Order memory payeeOrder,\n            bytes32 payeeOrderHash,\n            OrderMetadata memory payeeOrderMetadata\n        ) = finalizeOrder();\n\n        // create an order fulfillment for the pay order\n        createOrderFulfillment({\n            _fulfiller: bob,\n            order: payOrder,\n            orderHash: payOrderHash,\n            metadata: payOrderMetadata\n        });\n\n        // create an order fulfillment for the payee order\n        createOrderFulfillment({\n            _fulfiller: bob,\n            order: payeeOrder,\n            orderHash: payeeOrderHash,\n            metadata: payeeOrderMetadata\n        });\n\n        // add an amendment to include the seaport fulfillment structs\n        withLinkedPayAndPayeeOrders({payOrderIndex: 0, payeeOrderIndex: 1});\n\n        // finalize the order pay/payee order fulfillment\n        (RentalOrder memory payRentalOrder, ) = finalizePayOrderFulfillment();\n\n        // speed up in time past the rental expiration\n        vm.warp(block.timestamp + 750);\n\n        // try to stop the rental order (will revert)\n        vm.prank(alice.addr);\n        vm.expectRevert(\n          abi.encodeWithSelector(\n            Errors.PaymentEscrowModule_PaymentTransferFailed.selector,\n            address(erc20s[0]),\n            bob.addr,\n            100\n          )\n        );\n        stop.stopRent(payRentalOrder);\n\n        // get the rental order hashes\n        bytes32 payRentalOrderHash = create.getRentalOrderHash(payRentalOrder);\n\n        // assert that the rental order still exists in storage\n        assertEq(STORE.orders(payRentalOrderHash), true);\n\n        // assert that the token are still rented out in storage\n        assertEq(STORE.isRentedOut(address(bob.safe), address(erc721s[0]), 0), true);\n\n        // assert that the ERC721 is still in the safe\n        assertEq(erc721s[0].ownerOf(0), address(bob.safe));\n\n        // assert that the offerer made a payment\n        assertEq(erc20s[0].balanceOf(alice.addr), uint256(9900));\n\n        // assert that the fulfiller did not received the payment\n        assertEq(erc20s[0].balanceOf(bob.addr), uint256(10000));\n\n        // assert that a payment is still in the escrow contract\n        assertEq(erc20s[0].balanceOf(address(ESCRW)), uint256(100));\n    }\n```\n</details>\n\nNow the PoC can be run with:\n\n    forge test --match-path test/integration/StopRent.t.sol --match-test test_StopRent_PayOrder_InFull_StoppedByLender_RenterBlocklisted -vvv\n\n### Recommended Mitigation Steps\n\nI see two ways to mitigate this:\n\n*   Implement a non-reverting transfer helper function used for payments when stopping the rental. In case of blocklisting, the NFT would still be returned to the lender while the payment ERC20 stays in the payment escrow contract (but could be recovered by an admin unless the payment escrow contract itself is blocklisted).\n*   Split stopping the rental and transferring the assets into separate steps, so that after stopping the rental, the lender and the renter have to call separate functions to claim their assets.\n\n**[Alec1017 (reNFT) confirmed](https://github.com/code-423n4/2024-01-renft-findings/issues/64#issuecomment-1908303940)**\n\n**[0xean (Judge) decreased severity to Medium](https://github.com/code-423n4/2024-01-renft-findings/issues/64#issuecomment-1913270795)**\n\n***\n\n",
+    "contest_id": "317",
+    "contest_link": "https://code4rena.com/reports/2024-01-renft",
+    "contest_prize_txt": "83600",
+    "finders_count": 30,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 2,
+    "github_link": "https://github.com/code-423n4/2024-01-renft-findings/issues/64",
+    "id": "30542",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "holydevoti0n"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ladboy233"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xHelium"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "peanuts"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "lanrebayode77"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ZanyBonzy"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "rbserver"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "marqymarq10"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xabhay"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "KupiaSec"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "krikolkk"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "albertwh1te"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "DeFiHackLabs"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Qkite"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "J4X"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "said"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xpiken"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "HSP"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "cccz"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "EV\\_om"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "serial-coder"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "stackachu"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "sin1st3r\\_\\_"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "evmboi32"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "oakcobalt"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Krace"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "hash"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "peter"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xc695"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "hals"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Weird ERC20"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "ERC20"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Blacklisted"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "1238",
+    "protocol_name": "reNFT",
+    "protocols_protocol": {
+      "name": "reNFT",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "NFT Lending"
+          },
+          "score": 1391.208791137663
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "m-15-blocklisting-in-payment-erc20-can-cause-rented-nft-to-be-stuck-in-safe-code4rena-renft-renft-git",
+    "source_link": "https://code4rena.com/reports/2024-01-renft",
+    "sponsor_link": "",
+    "sponsor_name": "reNFT",
+    "summary": "\nThis bug report discusses a potential issue with the transfer of ERC20 payments when a rental is stopped. This transfer is done through the `PaymentEscrow.settlePayment()` function, which uses `_safeTransfer()` to transfer the payments to the appropriate recipients. However, if either the payment recipient or the payment escrow contract is blocklisted in the payment ERC20, the transfer will fail and the rental will not be stopped. This can result in the rented NFT remaining in the renter's Safe and the payment remaining in the payment escrow contract. This issue can be exploited by someone who is blocklisted in the ERC20 contract, causing a loss of the rental NFT and temporary loss of access to the payment for the lender. The report suggests two potential mitigation steps to address this issue.",
+    "title": "[M-15]  Blocklisting in payment ERC20 can cause rented NFT to be stuck in Safe"
+  }
+}

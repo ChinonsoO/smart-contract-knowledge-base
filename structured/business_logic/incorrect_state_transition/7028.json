@@ -1,0 +1,58 @@
+{
+  "entry_id": "business_logic/incorrect_state_transition#7028",
+  "category": "business_logic",
+  "subcategory": "incorrect_state_transition",
+  "vulnerability_pattern": "Front-runnable state update that re-prices shares without time-weighted accounting, allowing opportunistic deposits/withdrawals around discrete profit/loss realization events (incorrect state transition ordering).",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Unfair value transfer: late depositors can capture previously accrued rewards; early exiters can avoid socialized losses by withdrawing/selling before negative re-pricing is applied.",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "OracleManager.setBeaconData",
+    "steps": [
+      "Attacker monitors the mempool/off-chain schedule for an upcoming oracle update that will pull rewards or apply a balance change to the system.",
+      "Just before the oracle transaction executes, attacker submits a deposit (minting shares at the pre-update price) or positions to exit (withdraw/sell) ahead of an expected negative update.",
+      "Oracle update executes and updates the system-wide balance sum, pulling profits in or reflecting losses, which changes the share price/state for all holders.",
+      "Attacker realizes profit by holding newly minted shares through an upward re-pricing, or avoids loss by exiting before the downward re-pricing is applied."
+    ],
+    "code_snippet": "function setBeaconData(...) external /* oracle */ {\n    // pulls ELFeeRecipient rewards into the system and updates BeaconValidatorBalanceSum\n    // share price/accounting changes occur discretely on this call\n}\n"
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "State-changing oracle updates that affect global accounting occur at discrete times and can be anticipated (e.g., daily), enabling transactions immediately before/after the update.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Shares are minted/redeemed based on current total system balance and total supply, without time-based accrual or per-deposit accounting that isolates prior rewards/losses.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "STATE",
+      "condition": "Oracle update can increase or decrease the reported aggregate balance (rewards pulled in, or slashing/negative balance changes), impacting share price for all holders.",
+      "required": false,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The protocol mints shares representing a fraction of total system ETH, so any discrete increase/decrease in the tracked balance changes share value for all holders.",
+    "Profits/losses are realized when the oracle calls a function that updates the aggregate beacon balance and pulls rewards, creating a predictable re-pricing event.",
+    "Because deposits/withdrawals can be placed immediately before this re-pricing, an attacker can choose the state transition boundary that determines their mint/redeem price.",
+    "This creates two business-logic exploits: capturing others' accrued rewards via last-moment deposits, and avoiding socialized losses via pre-loss exits, consistent with an incorrect state transition ordering vulnerability."
+  ],
+  "metadata": {
+    "solodit_id": "7028",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/LiquidCollective-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic",
+      "Front-Running"
+    ],
+    "ingested_at": "2026-02-18T18:33:12.466391+00:00",
+    "title": "OracleManager.setBeaconData possible front running attacks",
+    "impact": "MEDIUM"
+  }
+}

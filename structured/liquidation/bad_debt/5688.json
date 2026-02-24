@@ -1,0 +1,58 @@
+{
+  "entry_id": "liquidation/bad_debt#5688",
+  "category": "liquidation",
+  "subcategory": "bad_debt",
+  "vulnerability_pattern": "Indiscriminate Circuit Breaker Preventing Risk-Reducing Operations",
+  "exploit_instance": {
+    "protocol": "Isomorph",
+    "loss": "Forced liquidations and bad debt due to inability to add collateral or close positions during stale prices",
+    "date": "2022-11",
+    "severity": "HIGH",
+    "entry_function": "_checkIfCollateralIsActive",
+    "steps": [
+      "External price feed becomes stale or circuit breaker triggers in the underlying liquidity pool",
+      "User attempts to add collateral to improve health factor or fully close loan to repay debt",
+      "Active-check modifier reverts the transaction, preventing any position modification",
+      "Interest continues to accrue while position is frozen, potentially pushing it into liquidation territory"
+    ],
+    "code_snippet": "function _checkIfCollateralIsActive(bytes32 _currencyKey) internal view override {\n    ILiquidityPoolAvalon LiquidityPool = ILiquidityPoolAvalon(collateralBook.liquidityPoolOf(_currencyKey));\n    bool isStale;\n    uint circuitBreakerExpiry;\n    (, isStale, circuitBreakerExpiry) = LiquidityPool.getTokenPriceWithCheck();\n    require( !(isStale), \"Global Cache Stale, can't trade\");\n    require(circuitBreakerExpiry < block.timestamp, \"Lyra Circuit Breakers active, can't trade\");\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Circuit breaker is active OR price feed is stale (isStale=true OR circuitBreakerExpiry >= block.timestamp)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "User has outstanding debt in the lending vault",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "User possesses sufficient collateral assets to close position or add to it",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Circuit breakers and stale price checks are implemented to prevent price manipulation by validating price freshness before operations",
+    "When applied universally to all vault interactions, these protections incorrectly block risk-reducing actions that do not depend on current prices, such as collateral top-ups or full debt repayments",
+    "Frozen positions continue accruing interest while users are prevented from improving collateralization ratios or exiting entirely",
+    "As prices remain stale or circuit breakers persist, positions may become underwater, creating bad debt or forcing liquidation penalties on users who attempted to prevent default"
+  ],
+  "metadata": {
+    "solodit_id": "5688",
+    "source_link": "https://github.com/sherlock-audit/2022-11-isomorph-judging/issues/69",
+    "quality_score": 5,
+    "tags": [
+      "Liquidation",
+      "Stale Price"
+    ],
+    "ingested_at": "2026-02-19T01:09:25.987402+00:00",
+    "title": "H-5: Users are unable close or add to their Lyra vault positions when price is stale or circuit breaker is tripped",
+    "impact": "HIGH"
+  }
+}

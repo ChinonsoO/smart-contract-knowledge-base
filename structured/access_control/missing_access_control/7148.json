@@ -1,0 +1,58 @@
+{
+  "entry_id": "access_control/missing_access_control#7148",
+  "category": "access_control",
+  "subcategory": "missing_access_control",
+  "vulnerability_pattern": "Missing one-time access control on privileged configuration setter allows repeated reconfiguration after initial setup",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Attacker can redirect router withdrawal/recipient address to self and drain funds held/withdrawable by the router",
+    "date": "",
+    "severity": "MEDIUM",
+    "entry_function": "setRouterRecipient(address router, address recipient)",
+    "steps": [
+      "During normal setup, the router recipient is set to an intended safe address (non-zero).",
+      "An attacker compromises the router owner/signer key that is authorized by the onlyRouterOwner(router) modifier.",
+      "The attacker calls setRouterRecipient(router, attackerEOA) with a recipient different from the current recipient.",
+      "Because the function only rejects setting the exact same recipient, the update succeeds and the recipient becomes attacker-controlled.",
+      "The attacker withdraws or routes future funds to the attacker-controlled recipient, draining available liquidity."
+    ],
+    "code_snippet": "function setRouterRecipient(address router, address recipient) external onlyRouterOwner(router) {\n   // Check recipient is changing\n   address _prevRecipient = s.routerPermissionInfo.routerRecipients[router];\n   if (_prevRecipient == recipient) revert RoutersFacet__setRouterRecipient_notNewRecipient();\n\n   // Set new recipient\n   s.routerPermissionInfo.routerRecipients[router] = recipient;\n}\n\nmodifier onlyRouterOwner(address _router) {\n    address owner = s.routerPermissionInfo.routerOwners[_router];\n    if (!((owner == address(0) && msg.sender == _router) || owner == msg.sender))\n        revert RoutersFacet__onlyRouterOwner_notRouterOwner();\n    _;\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Caller must pass onlyRouterOwner(router), i.e., be the router owner address or (if owner unset) the router itself",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Recipient must already be set (non-zero) and attacker supplies a different recipient than the current one; the function only reverts on equality",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "There must be funds/liquidity that can be withdrawn/sent to the configured recipient for redirection to produce loss",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The function is documented as 'should only be able to set this once' but the implementation lacks a one-time guard.",
+    "The only functional check is `_prevRecipient == recipient` which prevents no-op updates but still allows changing to any other address.",
+    "With a compromised router owner key, the attacker satisfies the access modifier and can call the setter to point the recipient to themselves.",
+    "Once recipient is attacker-controlled, any withdrawals or routed funds that depend on this recipient can be redirected, enabling draining of available liquidity."
+  ],
+  "metadata": {
+    "solodit_id": "7148",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/ConnextNxtp-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Access Control"
+    ],
+    "ingested_at": "2026-02-18T17:49:22.938613+00:00",
+    "title": "Router recipient can be configured more than once",
+    "impact": "MEDIUM"
+  }
+}

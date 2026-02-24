@@ -1,0 +1,64 @@
+{
+  "entry_id": "business_logic/incorrect_accounting#5826",
+  "category": "business_logic",
+  "subcategory": "incorrect_accounting",
+  "vulnerability_pattern": "Privileged party can observe sealed order flow before commitment is irreversible, enabling strategic self-ordering/non-reveal to manipulate auction clearing price and settlement accounting outcomes.",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Buyers can be forced to clear at a higher-than-expected price (reserve/price-discovery integrity violated), reducing trust and causing overpayment relative to an honest clearing price.",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "bid() / finalize() (auction settlement)",
+    "steps": [
+      "Seller creates a sealed-bid auction where bids are encrypted to the seller-controlled key.",
+      "During the bidding phase, seller decrypts incoming bids early and learns the current optimal clearing price/threshold.",
+      "Seller submits additional bids via an alternate address positioned to shift the marginal (clearing) bid upward while still satisfying the fill amount.",
+      "After the auction ends, seller finalizes using an ordering of bid indices that results in a higher clearing price; alternatively, seller can refuse to reveal/decrypt to avoid honoring an unfavorable outcome."
+    ],
+    "code_snippet": "function testAuctionSellerIncreasesClearing() public {\n    bool sellerIncreases = true;\n    (uint256 sellerBeforeQuote, uint256 sellerBeforeBase) = seller.balances();\n    uint256 aid = seller.createAuction(\n        baseToSell, reserveQuotePerBase, minimumBidQuote, startTime, endTime, unlockTime, unlockEnd, cliffPercent\n    );\n    bidder1.setAuctionId(aid);\n    bidder2.setAuctionId(aid);\n    bidder1.bidOnAuctionWithSalt(9 ether, 18e6, \"bidder1\");\n    bidder2.bidOnAuctionWithSalt(1 ether, 1e6, \"bidder2\");\n    uint256[] memory bidIndices = new uint[](2);\n    bidIndices[0] = 0;\n    bidIndices[1] = 1;\n    uint128 expectedClearingPrice = 1e6;\n    if (sellerIncreases){\n        //seller's altnerate wallet\n        bidder3.setAuctionId(aid);\n        bidder3.bidOnAuctionWithSalt(1 ether, 2e6, \"seller\");\n        bidIndices = new uint[](3);\n        bidIndices[0] = 0;\n        bidIndices[1] = 2;\n        bidIndices[2] = 1;\n        expectedClearingPrice = 2e6;\n    }          \n    vm.warp(endTime + 1);\n    seller.finalize(bidIndices, 1 ether, expectedClearingPrice);\n    AuctionData memory data = auction.getAuctionData(aid);\n    emit log_named_uint(\"lowestBase\", data.lowestBase);\n    emit log_named_uint(\"lowestQuote\", data.lowestQuote);\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Seller (or an entity controlling the seller-side decryption key) can decrypt bids before the reveal/finalization phase and can also place bids via another address.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Seller can act after observing decrypted bids but before auction end/finalization to insert/adjust bids that influence the marginal clearing bid.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Auction design sets a single clearing price based on the marginal filled bid, so adding a strategically priced self-bid can raise the clearing price even if it reduces total sold quantity.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "STATE",
+      "condition": "The system does not enforce an irreversible commitment/reveal that prevents the seller from withholding the key or prevents settlement unless the seller cooperates.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Bids are encrypted to a seller-controlled key, so confidentiality is asymmetric: the seller can learn bid prices/amounts before any public reveal.",
+    "With early knowledge of the demand curve, the seller can choose actions that maximize their preferred objective (higher unit price vs. quantity sold) rather than accepting the honest market-clearing outcome.",
+    "The only explicit self-bidding check (disallowing the auction-creator address) is bypassable by using alternate addresses, enabling wash-bid insertion without protocol friction.",
+    "By inserting a bid just below the optimal threshold and ordering bids at finalization, the seller can move the marginal filled bid upward, increasing the clearing price paid by honest bidders.",
+    "Even if total proceeds do not strictly increase, the accounting outcome for buyers worsens (overpayment vs. expected clearing), and the reserve/price-discovery guarantees are effectively undermined."
+  ],
+  "metadata": {
+    "solodit_id": "5826",
+    "source_link": "https://code4rena.com/reports/2022-11-size",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T18:20:35.993637+00:00",
+    "title": "[M-05] Seller's ability to decrypt bids before reveal could result in a much higher clearing price than anticpated and make buyers distrust the system",
+    "impact": "MEDIUM"
+  }
+}

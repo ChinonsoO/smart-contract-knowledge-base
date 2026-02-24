@@ -1,0 +1,57 @@
+{
+  "entry_id": "token_integration/nonstandard_approve#3511",
+  "category": "token_integration",
+  "subcategory": "nonstandard_approve",
+  "vulnerability_pattern": "Arbitrary From Parameter in Delegated Withdrawal",
+  "exploit_instance": {
+    "protocol": "Rage Trade",
+    "loss": "Theft of approved vault tokens",
+    "date": "2022-10",
+    "severity": "HIGH",
+    "entry_function": "withdrawToken",
+    "steps": [
+      "User approves the periphery contract to spend their junior vault shares via standard ERC20/ERC4626 approval",
+      "Attacker calls withdrawToken() or redeemToken() specifying the victim's address as the 'from' parameter and attacker-controlled receiver address",
+      "Contract executes withdrawal from victim's balance to attacker without validating that msg.sender is the victim"
+    ],
+    "code_snippet": "function withdrawToken(\n    address from,\n    address token,\n    address receiver,\n    uint256 sGlpAmount\n) external returns (uint256 amountOut) {\n    // user has approved periphery to use junior vault shares\n    dnGmxJuniorVault.withdraw(sGlpAmount, address(this), from);\n    // Missing authorization: require(msg.sender == from)\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Victim must have granted token approval to the periphery contract",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Victim must hold a positive balance of vault tokens",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "For partial approvals, attacker must frontrun the legitimate withdrawal transaction",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The periphery contract provides utility functions for withdrawing from an underlying ERC4626 vault on behalf of users",
+    "The withdrawToken and redeemToken functions accept a 'from' parameter to identify the token owner but fail to verify that msg.sender equals the from address",
+    "While the underlying vault checks that the periphery has approval from the owner, it does not verify the initiator of the call",
+    "Consequently, any caller can invoke these functions to drain tokens from any address that has granted approval to the periphery contract"
+  ],
+  "metadata": {
+    "solodit_id": "3511",
+    "source_link": "https://github.com/sherlock-audit/2022-10-rage-trade-judging/issues/79",
+    "quality_score": 4,
+    "tags": [
+      "Approve",
+      "Front-Running"
+    ],
+    "ingested_at": "2026-02-19T03:41:07.158727+00:00",
+    "title": "H-1: If a user approves junior vault tokens to WithdrawPeriphery, anyone can withdraw/redeem his/her token",
+    "impact": "HIGH"
+  }
+}

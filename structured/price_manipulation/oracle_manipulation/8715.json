@@ -1,0 +1,61 @@
+{
+  "entry_id": "price_manipulation/oracle_manipulation#8715",
+  "category": "price_manipulation",
+  "subcategory": "oracle_manipulation",
+  "vulnerability_pattern": "Oracle Sandwich Exploitation via Stale Price Front-running",
+  "exploit_instance": {
+    "protocol": "Olympus BLVaultLido",
+    "loss": "Recurring drainage of vault assets via arbitrage extraction",
+    "date": "2023-03",
+    "severity": "HIGH",
+    "entry_function": "withdrawal logic utilizing getTknOhmPrice",
+    "steps": [
+      "Attacker monitors mempool for pending Chainlink oracle update crossing deviation threshold (0.5%)",
+      "Attacker front-runs oracle update by manipulating DEX pool price to match the soon-to-be-stale oracle rate",
+      "Attacker deposits liquidity or initiates vault interaction at the manipulated price alignment",
+      "Oracle update executes, updating the protocol's internal price reference to the new market rate",
+      "Attacker back-runs oracle update to withdraw assets, exploiting the discrepancy between the updated oracle price and the manipulated pool price to extract excess value"
+    ],
+    "code_snippet": "uint256 wstethOhmPrice = manager.getTknOhmPrice();\nuint256 expectedWstethAmountOut = (ohmAmountOut * wstethOhmPrice) / _OHM_DECIMALS;\nuint256 wstethToReturn = wstethAmountOut > expectedWstethAmountOut ? expectedWstethAmountOut : wstethAmountOut;"
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "Attacker must sandwich the oracle update transaction between entry and exit operations",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Oracle must employ a deviation threshold mechanism allowing predictable pending updates before on-chain execution",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker requires sufficient liquidity to move DEX pool price to match pre-update oracle price within slippage tolerances",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The protocol implements arbitrage protection by comparing actual swap output against an oracle-derived expected amount",
+    "Oracle price feeds update only when price deviations exceed specific thresholds, creating predictable update windows",
+    "An attacker can observe the pending oracle update in the mempool and manipulate the DEX pool to match the current (soon-to-be-stale) oracle price",
+    "When the oracle update executes, the protocol's price reference updates but the pool remains at the manipulated ratio",
+    "The arbitrage protection mechanism now uses the updated oracle price while the pool operates at the inverse ratio, allowing the attacker to withdraw excess value that appears legitimate under the new price but reflects the old manipulated state",
+    "This temporal price mismatch enables repeated extraction of value from the vault each time the oracle updates"
+  ],
+  "metadata": {
+    "solodit_id": "8715",
+    "source_link": "https://github.com/sherlock-audit/2023-03-olympus-judging/issues/1",
+    "quality_score": 5,
+    "tags": [
+      "Oracle",
+      "Sandwich Attack"
+    ],
+    "ingested_at": "2026-02-19T01:55:12.501158+00:00",
+    "title": "H-1: Adversary can sandwich oracle updates to exploit vault",
+    "impact": "HIGH"
+  }
+}

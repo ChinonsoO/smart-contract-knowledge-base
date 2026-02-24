@@ -1,0 +1,64 @@
+{
+  "entry_id": "business_logic/incorrect_state_transition#6239",
+  "category": "business_logic",
+  "subcategory": "incorrect_state_transition",
+  "vulnerability_pattern": "Incorrect state transition due to stale/invalid queue head after deletion, causing guard logic to misclassify an active position as inactive and block critical state-dependent actions",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Borrower can create an unliquidatable borrowing state (liquidation/repayment/claim flows disabled), potentially enabling default without liquidation and causing system-wide impairment for the credit line.",
+    "date": "",
+    "severity": "HIGH",
+    "entry_function": "borrow(bytes32 id, uint256 amount)",
+    "steps": [
+      "Create two credit line identifiers so the internal ids queue has length 2 (addCredit twice).",
+      "Close the first credit line id1 so its slot in ids is deleted/zeroed (ids becomes [0x0, id2]).",
+      "Borrow from the second credit line id2; the queue-sorting routine fails to move id2 into position 0 because it skips empty elements.",
+      "Trigger any function protected by a 'whileBorrowing' style modifier; it checks ids[0] which is zero and incorrectly reverts NotBorrowing, preventing liquidation and other flows."
+    ],
+    "code_snippet": "modifier whileBorrowing() {\n    if(count == 0 || credits[ids[0]].principal == 0) { revert NotBorrowing(); }\n    _;\n}\n\n// Attack sequence (conceptual)\n// 1) addCredit() => id1\n// 2) addCredit() => id2\n// 3) close(id1) => ids[0] becomes 0\n// 4) borrow(id2, amount) => _sortIntoQ does not move id2 into ids[0]\n"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "At least two credit line ids must exist in the queue so that deleting the first leaves a zero/empty head followed by a valid id.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The implementation of id removal leaves a zero/empty slot at ids[0] rather than compacting the array, and the subsequent sort operation does not consider empty slots as swap targets.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must control the borrower role (or otherwise be authorized) to call close() on id1 and borrow() on id2.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "To demonstrate blocked liquidation/insolvency declaration, sufficient time may need to pass for the position to become liquidatable per healthcheck rules.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Core invariant: many actions assume ids[0] is the oldest active borrow with non-zero principal; guards reference ids[0] to determine whether borrowing is active.",
+    "Deletion via the list manager can leave ids[0] equal to the zero identifier while another valid id remains later in the array.",
+    "Borrowing on the later id triggers queue sorting, but the sorting logic skips empty entries, so it fails to move the newly-active borrow into ids[0].",
+    "As a result, credits[ids[0]].principal evaluates to credits[0x0].principal = 0, so the 'whileBorrowing' modifier incorrectly reverts NotBorrowing despite an outstanding borrow.",
+    "This incorrect state transition (active borrow -> treated as not borrowing) disables liquidation and other state-dependent functions, making the borrow effectively unliquidatable and impairing protocol functionality."
+  ],
+  "metadata": {
+    "solodit_id": "6239",
+    "source_link": "https://code4rena.com/reports/2022-11-debtdao",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T18:31:15.243990+00:00",
+    "title": "[H-05] Borrower can craft a borrow that cannot be liquidated, even by arbiter.",
+    "impact": "HIGH"
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "entry_id": "access_control/missing_access_control#12288",
+  "category": "access_control",
+  "subcategory": "missing_access_control",
+  "vulnerability_pattern": "Missing access control in cross-chain message authentication due to accepting unset trusted sender mappings and zero-address origin sender, enabling unauthorized cross-domain message execution",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Unauthorized cross-chain calls can corrupt controller/vault state (allocations, exchange rates, totals), potentially enabling vault draining or permanently disrupting rebalancing",
+    "date": "2023-01",
+    "severity": "HIGH",
+    "entry_function": "XProvider.xReceive",
+    "steps": [
+      "Attacker selects an origin domain that is supported by the messaging bridge but not configured as trusted by the destination contract, so the trusted-sender mapping returns the zero address.",
+      "Attacker sends a cross-chain message that will be executed via the bridge's unauthenticated/fast delivery attempt, causing the bridge to call the destination with `_originSender` set to `address(0)`.",
+      "The destination authentication modifier compares `_originSender` to the (unset) trusted mapping value and passes because both are zero, while `msg.sender` is the bridge contract.",
+      "Using the now-authorized `xReceive` call, attacker triggers internal self-call dispatch to privileged handlers (e.g., allocation/exchange-rate/total-underlying/state feedback setters) and disrupts or manipulates vault/controller state."
+    ],
+    "code_snippet": "modifier onlySource(address _originSender, uint32 _origin) {\n  require(_originSender == trustedRemoteConnext[_origin] && msg.sender == connext, \"Not trusted\");\n  _;\n}\n\n// Connext fast-path sets originSender to zero when not authenticated\n// ... abi.encodeWithSelector(\n//   IXReceiver.xReceive.selector,\n//   ...,\n//   _reconciled ? _params.originSender : address(0),\n//   _params.originDomain,\n//   _params.callData\n// )"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "The trusted-sender mapping for the provided origin domain is unset (returns address(0)), allowing a zero origin sender to satisfy the equality check",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "The cross-chain bridge attempts an unauthenticated execution path that supplies `_originSender = address(0)` while `msg.sender` equals the bridge contract",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The destination contract exposes privileged state-mutating handlers reachable through `xReceive` (e.g., allocation, exchange rate, totals, vault state), so a successful bypass can impact system state",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Authentication relies on `_originSender == trustedRemoteConnext[_origin]` and `msg.sender == connext` without checking that the trusted address is configured and non-zero.",
+    "When the mapping entry is missing, `trustedRemoteConnext[_origin]` evaluates to `address(0)`.",
+    "The bridge's fast/unauthenticated attempt can call the receiver with `_originSender` set to `address(0)`.",
+    "Therefore the equality check can succeed for an untrusted origin domain, granting an attacker access to `xReceive` and downstream privileged state-changing functions."
+  ],
+  "metadata": {
+    "solodit_id": "12288",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 4,
+    "tags": [
+      "Access Control"
+    ],
+    "ingested_at": "2026-02-18T17:44:10.837644+00:00",
+    "title": "H-6: Cross-chain message authentication can be bypassed, allowing an attacker to disrupt the state of vaults",
+    "impact": "HIGH"
+  }
+}

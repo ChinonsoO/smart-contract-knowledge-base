@@ -1,0 +1,57 @@
+{
+  "entry_id": "business_logic/incorrect_state_transition#7144",
+  "category": "business_logic",
+  "subcategory": "incorrect_state_transition",
+  "vulnerability_pattern": "EIP-712 domain separator cache not invalidated on mutable token metadata, causing incorrect state transition between identity versions and signature verification context",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Inconsistent EIP-712 signing/verification context after name/symbol update can cause unexpected permit() behavior (e.g., signatures produced against updated DOMAIN_SEPARATOR() failing against cached _domainSeparatorV4(), or continued acceptance against an old cached domain), leading to incorrect authorization state.",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "setDetails(string,string)",
+    "steps": [
+      "Owner updates token metadata via setDetails(newName, newSymbol), changing the externally reported DOMAIN_SEPARATOR() output.",
+      "Off-chain signer (wallet/integrator) computes EIP-712 digest using DOMAIN_SEPARATOR() that reflects the new name (and/or symbol expectations), then signs a permit.",
+      "On-chain permit() verifies using _hashTypedDataV4() which relies on _domainSeparatorV4() returning a stale _CACHED_DOMAIN_SEPARATOR, producing a different digest than the signer intended.",
+      "Resulting mismatch creates an incorrect transition in authorization state: permits may unexpectedly fail (denial of expected approvals) or, depending on how signatures were created, continue to validate under an old domain context after metadata changes."
+    ],
+    "code_snippet": "function setDetails(string calldata _newName, string calldata _newSymbol) external override onlyOwner {\n    token.name = _newName;\n    token.symbol = _newSymbol;\n    emit UpdateDetails(_newName, _newSymbol);\n}\n\nfunction _domainSeparatorV4() internal view returns (bytes32) {\n    if (address(this) == _CACHED_THIS && block.chainid == _CACHED_CHAIN_ID) {\n        return _CACHED_DOMAIN_SEPARATOR;\n    } else {\n        return _buildDomainSeparator(_TYPE_HASH, _HASHED_NAME, _HASHED_VERSION);\n    }\n}\n\nfunction permit(...) ... {\n    bytes32 _hash = _hashTypedDataV4(_structHash);\n    ...\n}\n\nfunction DOMAIN_SEPARATOR() external view override returns (bytes32) {\n    return keccak256(\n        abi.encode(_TYPE_HASH, keccak256(abi.encode(token.name)), _HASHED_VERSION, block.chainid, address(this))\n    );\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Token metadata (name and/or symbol) must be mutable after deployment, and a metadata update must occur to create divergence between cached and computed domain separators.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "An authorized actor (e.g., owner/admin) must be able to call the metadata update function that changes name/symbol.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "STATE",
+      "condition": "permit() must rely on EIP-712 hashing via _hashTypedDataV4() which uses a cached domain separator that is not recomputed on metadata change.",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The contract exposes a state transition that mutates token identity fields (name/symbol) without synchronizing EIP-712 cached domain separator state.",
+    "_domainSeparatorV4() returns _CACHED_DOMAIN_SEPARATOR when chain id and contract address match cached values, so metadata changes do not invalidate the cached domain.",
+    "DOMAIN_SEPARATOR() is computed from current token.name, so it changes after setDetails(), creating two different domain separator values in the same contract depending on which accessor is used.",
+    "permit() uses _hashTypedDataV4() -> _domainSeparatorV4(), so signature verification can occur under a stale domain even though external callers observe an updated DOMAIN_SEPARATOR(), causing incorrect authorization state transitions (unexpected reverts or validation under an unintended domain context)."
+  ],
+  "metadata": {
+    "solodit_id": "7144",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/ConnextNxtp-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Don't update state"
+    ],
+    "ingested_at": "2026-02-18T18:33:57.577708+00:00",
+    "title": "_domainSeparatorV4() not updated after name /symbol change",
+    "impact": "MEDIUM"
+  }
+}

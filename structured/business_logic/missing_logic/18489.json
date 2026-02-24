@@ -1,0 +1,61 @@
+{
+  "entry_id": "business_logic/missing_logic#18489",
+  "category": "business_logic",
+  "subcategory": "missing_logic",
+  "vulnerability_pattern": "Missing post-swap validation of received amount (no explicit minimum-out check), so a price-limit parameter that causes partial fills is incorrectly treated as slippage protection",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Partial swap fills can leave residual tokens in the contract; funds may be lost due to ineffective slippage protection and potentially stealable leftovers",
+    "date": "unknown",
+    "severity": "HIGH",
+    "entry_function": "IchiSpell.sol swap via UniswapV3Pool.swap (around L209-L223)",
+    "steps": [
+      "User initiates an operation that triggers swapping with a computed sqrtRatioLimit-based boundary intended to cap slippage.",
+      "The pool price moves such that the swap reaches the specified sqrtRatioLimit; the swap terminates early without reverting, resulting in a partial fill.",
+      "The contract does not verify the actual amount received against a user-supplied minimum, so execution continues despite insufficient output.",
+      "Residual input/output tokens can remain in the contract; depending on surrounding logic, these leftovers may be extractable by arbitrary callers or lead to user loss."
+    ],
+    "code_snippet": "if (amountToSwap > 0) {\n    SWAP_POOL = IUniswapV3Pool(vault.pool());\n    uint160 deltaSqrt = (param.sqrtRatioLimit *\n        uint160(param.sellSlippage)) / uint160(Constants.DENOMINATOR);\n    SWAP_POOL.swap(\n        address(this),\n        // if withdraw token is Token0, then swap token1 -> token0 (false)\n        !isTokenA,\n        amountToSwap.toInt256(),\n        isTokenA\n            ? param.sqrtRatioLimit + deltaSqrt\n            : param.sqrtRatioLimit - deltaSqrt, // slippaged price cap\n        abi.encode(address(this))\n    );\n}"
+  },
+  "constraints": [
+    {
+      "type": "ECONOMIC",
+      "condition": "Market price must move (or be moved) such that the swap hits the specified price limit before fully filling the intended amount",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The contract must proceed without checking the swap output against a user-specified minimum received amount (no minOut enforcement)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Any leftover tokens must be reachable by an external party (e.g., via unrestricted token-sweep/withdraw paths or other callable flows) for theft to occur",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The implementation treats a price-limit parameter as slippage protection by bounding sqrtRatioLimit with an additional delta derived from sellSlippage.",
+    "In the underlying swap mechanism, reaching the price limit does not revert; it can end the swap early and return a partial fill instead.",
+    "Because the calling code does not compare actual received output to a user-provided minimum, partial fills are accepted silently.",
+    "Accepting partial fills can create leftover token balances inside the contract and/or cause users to receive less than expected, leading to potential loss or theft depending on token-handling logic."
+  ],
+  "metadata": {
+    "solodit_id": "18489",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Configuration",
+      "Missing-Logic",
+      "Slippage",
+      "Swap",
+      "Uniswap"
+    ],
+    "ingested_at": "2026-02-18T18:35:05.604760+00:00",
+    "title": "H-9: UniswapV3 sqrtRatioLimit doesn't provide slippage protection and will result in partial swaps",
+    "impact": "HIGH"
+  }
+}

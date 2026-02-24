@@ -1,0 +1,99 @@
+{
+  "assignment": {
+    "category": "frontrunning_mev",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "frontrunning_mev.tx_ordering_dependence"
+    ],
+    "subcategory": "tx_ordering_dependence"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "## Lines of code\n\nhttps://github.com/with-backed/papr/blob/9528f2711ff0c1522076b9f93fba13f88d5bd5e6/src/PaprController.sol#L486\n\n\n## Vulnerability details\n\n## Impact\n\nAn attacker can apply grieving attack by preventing users from interacting with some of the protocol functions. In other words whenever a user is going to reduce his debt, or buy and reduce his debt in one tx, it can be failed by the attacker.\n\n## Proof of Concept\nIn the following scenario, I am explaining how it is possible to fail user's transaction to reduce their debt fully. Failing other transaction (buy and reduce the debt in one tx) can be done similarly.\n\n - Suppose Alice (an honest user) has debt of 1000 `PaprToken` and she intends to repay her debt fully: \n - So, she calls the function `reduceDebt` with the following parameters:\n   - `account`: Alice's address\n   - `asset`: The NFT which was used as collateral\n   - `amount`: 1000 * 10**18 (decimal of `PaprToken` is 18).\n```\nfunction reduceDebt(address account, ERC721 asset, uint256 amount) external override {\n        _reduceDebt({account: account, asset: asset, burnFrom: msg.sender, amount: amount});\n    }\n```\nhttps://github.com/with-backed/papr/blob/9528f2711ff0c1522076b9f93fba13f88d5bd5e6/src/PaprController.sol#L148\n - Bob (a malicious user who owns a small amount of `PaprToken`) notices Alice's transaction in the Mempool. So, Bob applies front-run attack and calls the function `reduceDebt` with the following parameters:\n   - `account`: Alice's address\n   - `asset`: The NFT which was used as collateral\n   - `amount`: 1\n - By doing so, Bob repays only **1** `PaprToken` on behalf of Alice, so Alice's debt becomes `1000 * 10**18 - 1`.\n```\nfunction _reduceDebt(address account, ERC721 asset, address burnFrom, uint256 amount) internal {\n        _reduceDebtWithoutBurn(account, asset, amount);\n        PaprToken(address(papr)).burn(burnFrom, amount);\n    }\n```\nhttps://github.com/with-backed/papr/blob/9528f2711ff0c1522076b9f93fba13f88d5bd5e6/src/PaprController.sol#L481\n```\nfunction _reduceDebtWithoutBurn(address account, ERC721 asset, uint256 amount) internal {\n        _vaultInfo[account][asset].debt = uint200(_vaultInfo[account][asset].debt - amount);\n        emit ReduceDebt(account, asset, amount);\n    }\n```\nhttps://github.com/with-backed/papr/blob/9528f2711ff0c1522076b9f93fba13f88d5bd5e6/src/PaprController.sol#L486\n - Then, when Alice's transaction is going to be executed, it fails because of `Underflow Error`. Since Alice's debt is `1000 * 10**18 - 1` while Alice's transaction was going to repay `1000 * 10**18`.\n```\n_vaultInfo[account][asset].debt = uint200(_vaultInfo[account][asset].debt - amount);\n```\nhttps://github.com/with-backed/papr/blob/9528f2711ff0c1522076b9f93fba13f88d5bd5e6/src/PaprController.sol#L487\n - Bob only pays a very small value of 1 `PaprToken` (consider that the decimal is 18) to apply this grieving attack.\n - Bob can repeat this attack for Alice, if Alice is going to call this function again with correct parameter.\n\n***In summary, Bob could prevent the user from paying her debt fully by just repaying a very small amount of the user's debt in advance and as a result causing underflow error. Bob can apply this attack for all other users who are going to repay their debt fully. Please note that if a user is going to repay her debt partially, the attack can be expensive and not financially reasonable, but in case of full repayment of debt, it is very cheap to apply this grieving attack.***\n\n***This attack can be applied on the transactions that are going to interact with the function `_reduceDebt`. The transactions interacting with this specific function are:***\n - `buyAndReduceDebt(...)`\nhttps://github.com/with-backed/papr/blob/9528f2711ff0c1522076b9f93fba13f88d5bd5e6/src/PaprController.sol#L229\n - `reduceDebt(...)`\nhttps://github.com/with-backed/papr/blob/9528f2711ff0c1522076b9f93fba13f88d5bd5e6/src/PaprController.sol#L149\n\n***It means that the attacker can prevent users from calling the functions above.***\n\n## Tools Used\n\n## Recommended Mitigation Steps\nThe following condition should be added to the function `_reduceDebtWithoutBurn`:\n```\nfunction _reduceDebtWithoutBurn(address account, ERC721 asset, uint256 amount) internal {\n        if(amount > _vaultInfo[account][asset].debt){\n            amount = _vaultInfo[account][asset].debt;\n        }\n        _vaultInfo[account][asset].debt = uint200(_vaultInfo[account][asset].debt - amount);\n        emit ReduceDebt(account, asset, amount);\n    }\n```\nhttps://github.com/with-backed/papr/blob/9528f2711ff0c1522076b9f93fba13f88d5bd5e6/src/PaprController.sol#L486",
+    "contest_id": "196",
+    "contest_link": "https://code4rena.com/contests/2022-12-papr-contest",
+    "contest_prize_txt": "$60,500 USDC",
+    "finders_count": 2,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 4,
+    "github_link": "https://github.com/code-423n4/2022-12-backed-findings/issues/92",
+    "id": "6208",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "HollaDieWaldfee"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "HE1M"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Front-Running"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "253",
+    "protocol_name": "Backed Protocol",
+    "protocols_protocol": {
+      "name": "Backed Protocol",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Bridge"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquidity manager"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-03-grieving-attack-by-failing-users-transactions-code4rena-backed-protocol-papr-contest-git",
+    "source_link": "https://code4rena.com/reports/2022-12-backed",
+    "sponsor_link": "https://twitter.com/backed_xyz",
+    "sponsor_name": "Backed Protocol",
+    "summary": "\nA bug has been identified in the code of the PaprController.sol, which can be found at https://github.com/with-backed/papr/blob/9528f2711ff0c1522076b9f93fba13f88d5bd5e6/src/PaprController.sol#L486. This bug can be exploited by an attacker to prevent users from interacting with some of the protocol functions. In particular, the attacker can apply a grieving attack by preventing users from reducing their debt or buying and reducing their debt in one transaction.\n\nTo demonstrate how this attack works, consider the example of Alice, an honest user who has a debt of 1000 PaprToken and intends to repay her debt fully. Alice calls the reduceDebt function with the correct parameters, but Bob, a malicious user who owns a small amount of PaprToken, notices Alice's transaction in the Mempool and applies a front-run attack. Bob calls the reduceDebt function with Alice's address, the NFT used as collateral, and an amount of 1. By doing so, Bob repays only 1 PaprToken on behalf of Alice, leaving her debt at 1000 * 10**18 - 1. When Alice's transaction is executed, it fails due to an underflow error since Alice's debt is now lower than the amount she was trying to repay.\n\nThe attacker can apply this attack for all other users who are trying to repay their debt fully, as it is very cheap to do so. This attack can be applied on transactions that are interacting with the function _reduceDebt, which includes the functions buyAndReduceDebt and reduceDebt. As a result, the attacker can prevent users from calling these functions.\n\nTo mitigate this vulnerability, the following condition should be added to the function _reduceDebtWithoutBurn:\n\n```\nfunction _reduceDebtWithoutBurn(address account, ERC721 asset, uint256 amount) internal {\n        if(amount > _vaultInfo[account][asset].debt){\n            amount = _vaultInfo[account][asset].debt;\n        }\n        _vaultInfo[account][asset].debt = uint200(_vaultInfo[account][asset].debt - amount);\n        emit ReduceDebt(account,",
+    "title": "[M-03] Grieving attack by failing user\u2019s transactions"
+  }
+}

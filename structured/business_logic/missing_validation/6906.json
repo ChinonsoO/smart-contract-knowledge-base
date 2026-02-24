@@ -1,0 +1,58 @@
+{
+  "entry_id": "business_logic/missing_validation#6906",
+  "category": "business_logic",
+  "subcategory": "missing_validation",
+  "vulnerability_pattern": "Missing validation parity with underlying protocol checks leading to bypass of safety limits via alternate execution path",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Potential for policy bypass (borrow caps / pause) and unsafe borrowing behavior; may cause downstream reverts or immediate liquidation risk rather than direct guaranteed fund loss",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "compound/PositionsManager.sol (borrow flow around L336-L344)",
+    "steps": [
+      "Wait until the underlying market has a restrictive condition active (e.g., borrow cap exceeded, borrow paused, or market deprecated).",
+      "Initiate a borrow through the wrapper/overlay's P2P path that does not trigger the underlying protocol's borrow action and therefore does not execute the underlying validation checks.",
+      "Receive funds via the overlay despite the underlying protocol being in a state that would normally revert or restrict the borrow.",
+      "As a consequence, create positions that are inconsistent with the underlying protocol's intended safety policy, potentially leading to subsequent reverts in related flows or making the position immediately liquidatable."
+    ],
+    "code_snippet": "Context: compound/PositionsManager.sol#L336-L344 (borrow validation logic differs from underlying protocol; missing checks for borrow caps, paused borrows, and related sanity flags)."
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Underlying market has an active restrictive flag/limit (e.g., borrow cap would be exceeded, borrowing is paused by guardian, or market is deprecated).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Overlay/wrapper executes a P2P borrow path that can deliver funds without calling the underlying borrow action (so underlying checks are not enforced).",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "There is sufficient available liquidity/credit within the overlay's P2P matching/liquidity mechanism to fulfill the borrow without routing to the underlying pool.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Underlying protocols often enforce safety and policy constraints (caps, pauses) during the borrow action itself.",
+    "If an overlay can satisfy a borrow via an alternate path that does not invoke the underlying borrow, those constraints may not be applied.",
+    "This creates a validation gap where users can obtain borrowed assets despite underlying restrictions, producing policy bypass and inconsistent system state.",
+    "The gap can surface as follow-on failures (reverts in delta/withdraw logic) or increased liquidation exposure (e.g., deprecated market behavior), making it a business-logic missing-validation issue."
+  ],
+  "metadata": {
+    "solodit_id": "6906",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/MorphoV1-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic",
+      "Validation"
+    ],
+    "ingested_at": "2026-02-18T18:45:46.714328+00:00",
+    "title": "Differences between Morpho and Compound borrow validation logic",
+    "impact": "MEDIUM"
+  }
+}

@@ -1,0 +1,60 @@
+{
+  "entry_id": "reentrancy/cross_contract_reentrancy#7040",
+  "category": "reentrancy",
+  "subcategory": "cross_contract_reentrancy",
+  "vulnerability_pattern": "unrestricted_low_level_call_with_cross_contract_reentrancy",
+  "exploit_instance": {
+    "protocol": "LI.FI",
+    "loss": "user_token_approvals",
+    "date": "unknown",
+    "severity": "HIGH",
+    "entry_function": "swapAndStartBridgeTokensGeneric",
+    "steps": [
+      "Attacker identifies users with token allowances granted to the LiFi Diamond contract",
+      "Attacker crafts malicious BridgeData/SwapData with callTo set to target token contract and callData encoding transferFrom(victim, attacker, amount)",
+      "Attacker invokes entry function causing execution of arbitrary low-level call to token contract",
+      "Token contract executes transferFrom, transferring approved tokens from victim to attacker",
+      "Attacker optionally reenters the Diamond contract via functions lacking nonReentrant modifiers to manipulate bridge states or cancel other users' transfers"
+    ],
+    "code_snippet": "(bool success, bytes memory res) = _bridgeData.callTo.call{ value: value }(_bridgeData.callData);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Victim must have granted positive token allowance to the contract",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "No whitelist validation on external call targets or function selectors",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Contract contains accessible functions without nonReentrant modifier or updates state after external calls",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The contract executes arbitrary low-level calls with user-controlled target addresses and calldata parameters via _bridgeData.callTo.call()",
+    "Absence of whitelist validation permits calling any external contract including ERC20 tokens and the Diamond contract itself",
+    "When targeting tokens, the arbitrary call can invoke transferFrom to drain allowances granted by users to the contract",
+    "When targeting itself, the call achieves cross-contract reentrancy into functions lacking reentrancy guards, enabling state manipulation such as transfer cancellation"
+  ],
+  "metadata": {
+    "solodit_id": "7040",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/LIFI-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Access Control",
+      "External Call",
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:37:49.139979+00:00",
+    "title": "Too generic calls in GenericBridgeFacet allow stealing of tokens",
+    "impact": "HIGH"
+  }
+}

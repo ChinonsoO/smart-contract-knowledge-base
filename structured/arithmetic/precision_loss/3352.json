@@ -1,0 +1,58 @@
+{
+  "entry_id": "arithmetic/precision_loss#3352",
+  "category": "arithmetic",
+  "subcategory": "precision_loss",
+  "vulnerability_pattern": "Precision loss and mis-scaling from using an ERC4626 vault's share decimals as the underlying asset decimals when normalizing amounts/prices, causing incorrect price computation when decimals differ",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Incorrect ERC4626 share price returned (underestimation when underlying decimals > vault decimals; overestimation when underlying decimals < vault decimals), enabling mispricing-dependent economic exploits in integrations",
+    "date": "2022-08",
+    "severity": "HIGH",
+    "entry_function": "ERC4626Oracle.getPrice(address)",
+    "steps": [
+      "Deploy or use an ERC4626 vault whose `decimals()` differs from its underlying asset token `decimals()`.",
+      "Call the oracle `getPrice(token)` which computes `previewRedeem(10**vaultDecimals)` and then divides by `10**vaultDecimals` while multiplying by the underlying asset price.",
+      "Because the divisor uses vault share decimals instead of underlying asset decimals, the normalization is off by a factor of `10**(underlyingDecimals - vaultDecimals)`.",
+      "Any consumer relying on this oracle value (e.g., collateral valuation, borrowing limits, liquidations) acts on the mispriced share value, creating potential bad debt or extraction opportunities."
+    ],
+    "code_snippet": "function getPrice(address token) external view returns (uint) {\n    uint decimals = IERC4626(token).decimals();\n    return IERC4626(token).previewRedeem(\n        10 ** decimals\n    ).mulDivDown(\n        oracleFacade.getPrice(IERC4626(token).asset()),\n        10 ** decimals\n    );\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The ERC4626 vault's `decimals()` is not equal to the underlying asset token's `decimals()`.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "A downstream system uses the returned oracle price for value-sensitive decisions (e.g., collateralization, accounting, mint/redeem limits, liquidations), so mispricing has economic impact.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Caller can invoke `getPrice(address)` (typically permissionless view access) or can cause a dependent protocol to query it.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "EIP-4626 does not require vault share decimals to match the underlying asset decimals, so a decimals mismatch is valid and can occur in practice.",
+    "The implementation retrieves `IERC4626(token).decimals()` and uses it both to size the share amount (`10**decimals`) and to normalize the multiplication/division when combining with the underlying asset price.",
+    "Normalization should be done using the underlying asset token's decimals for the asset-price scaling term; using the vault share decimals introduces a deterministic scaling error.",
+    "This creates systematic underpricing or overpricing proportional to the decimals gap, which can be exploited wherever oracle price feeds into economic constraints or accounting."
+  ],
+  "metadata": {
+    "solodit_id": "3352",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Decimals",
+      "ERC4626"
+    ],
+    "ingested_at": "2026-02-18T18:01:22.724044+00:00",
+    "title": "H-4: `ERC4626Oracle` Price will be wrong when the ERC4626's `decimals` is different from the underlying token\u2019s decimals",
+    "impact": "HIGH"
+  }
+}

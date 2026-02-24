@@ -1,0 +1,60 @@
+{
+  "entry_id": "dos/gas_limit#7263",
+  "category": "dos",
+  "subcategory": "gas_limit",
+  "vulnerability_pattern": "Atomic Multi-Recipient Transfer DoS",
+  "exploit_instance": {
+    "protocol": "CLOBER",
+    "loss": "Accumulated protocol fees become permanently inaccessible; complete denial of service on fee collection functionality",
+    "date": "N/A",
+    "severity": "MEDIUM",
+    "entry_function": "collectFees",
+    "steps": [
+      "Protocol accumulates fees across multiple token types (base and quote) in the contract",
+      "One recipient address (DAO treasury or host) becomes blacklisted by a token contract (e.g., USDC blacklist)",
+      "Authorized host invokes collectFees() which attempts atomic batch transfers to all recipients",
+      "Transfer to blacklisted address reverts, causing entire transaction to roll back",
+      "All subsequent fee collection attempts continue to revert, permanently locking funds"
+    ],
+    "code_snippet": "function _collectFees(IERC20 token, uint256 amount) internal {\n    uint256 daoFeeAmount = (amount * _DAO_FEE) / _FEE_PRECISION;\n    uint256 hostFeeAmount = amount - daoFeeAmount;\n    _transferToken(token, _daoTreasury(), daoFeeAmount);\n    _transferToken(token, _host(), hostFeeAmount);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Recipient address must be blacklisted by the ERC20 token contract",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Caller must have host privileges to invoke fee collection",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Token contract implements blacklist functionality causing transfer reverts",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The fee collection mechanism batches multiple transfers across different tokens and recipients into a single atomic operation",
+    "Solidity transactions follow all-or-nothing semantics where any internal sub-call revert propagates to the top-level transaction",
+    "External token contracts like USDC implement administrative blacklists that force transfer reversion for blocked addresses",
+    "If either the DAO treasury or host address becomes blacklisted, the atomic batch operation consistently reverts",
+    "This creates a permanent denial of service preventing any fee withdrawal, effectively locking all accumulated fees in the contract"
+  ],
+  "metadata": {
+    "solodit_id": "7263",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Clober-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Blacklisted",
+      "DOS"
+    ],
+    "ingested_at": "2026-02-18T23:29:42.314097+00:00",
+    "title": "Atomic fees delivery susceptible to funds lockout",
+    "impact": "MEDIUM"
+  }
+}

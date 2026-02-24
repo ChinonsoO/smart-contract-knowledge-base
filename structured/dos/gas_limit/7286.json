@@ -1,0 +1,67 @@
+{
+  "entry_id": "dos/gas_limit#7286",
+  "category": "dos",
+  "subcategory": "gas_limit",
+  "vulnerability_pattern": "Unrestricted Unique Resource Minting with Deterministic ID Generation",
+  "exploit_instance": {
+    "protocol": "Astaria",
+    "loss": "Denial of service for vault buyout operations; attacker intercepts lien ownership and future interest payments intended for the vault",
+    "date": "",
+    "severity": "HIGH",
+    "entry_function": "LienToken.buyoutLien",
+    "steps": [
+      "Attacker monitors mempool for pending VaultImplementation.buyoutLien transactions or crafts valid buyout parameters satisfying refinancing conditions (rate improvement or duration extension)",
+      "Attacker calls LienToken.buyoutLien directly with modified receiver address (self) while maintaining valid vault, strategy, and collateral parameters to pass validation checks",
+      "Contract deterministically mints new lien ID based on keccak256 hash of encoded parameters; attacker becomes ownerOf the lien token",
+      "Vault's subsequent transaction reverts due to duplicate ID collision, preventing the vault from buying out the lien and receiving anticipated interest",
+      "Attacker receives all future WETH payments and auction settlements associated with the hijacked lien position"
+    ],
+    "code_snippet": "LienToken.buyoutLien(LienActionBuyout({\n    incoming: incomingTerms,\n    position: position,\n    encumber: ILienToken.LienActionEncumber({\n        collateralId: collateralId,\n        amount: incomingTerms.lienRequest.amount,\n        receiver: msg.sender, // attacker address\n        lien: ILienToken.Lien({\n            token: address(s.WETH),\n            vault: incomingTerms.lienRequest.strategy.vault,\n            strategyRoot: incomingTerms.lienRequest.merkle.root,\n            collateralId: collateralId,\n            details: details\n        }),\n        stack: stack\n    })\n}))"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Function LienToken.buyoutLien lacks access control and can be invoked by any external address without vault registration",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Lien IDs are uniquely determined by keccak256 hash of encoded vault, strategy, and lien details; each ID can only be minted once",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must possess sufficient WETH to pay the buyout amount (bi) to the current lien holder via TRANSFER_PROXY",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attacker must execute minting operation before the legitimate vault transaction to cause revert, or independently craft valid parameters",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Analyze LienToken.buyoutLien access modifiers and confirm it is publicly callable without authentication or vault registry validation",
+    "Examine _createLien implementation to identify deterministic ID generation using keccak256 of encoded lien parameters",
+    "Recognize that ERC721 mint operations consume unique ID slots, making subsequent mints with identical parameters impossible",
+    "Determine that passing the vault's intended parameters with attacker as receiver satisfies all protocol validation checks (isValidRefinance, validateStack)",
+    "Conclude that this race condition creates a permanent denial of service for the vault's buyout operation and redirects financial flows to the attacker"
+  ],
+  "metadata": {
+    "solodit_id": "7286",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Astaria-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Access Control",
+      "Business Logic",
+      "DOS"
+    ],
+    "ingested_at": "2026-02-18T23:30:38.935604+00:00",
+    "title": "VaultImplementation.buyoutLien can be DoSed by calls to LienToken.buyoutLien",
+    "impact": "HIGH"
+  }
+}

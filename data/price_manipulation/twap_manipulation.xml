@@ -1,0 +1,176 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="price_manipulation" subcategory="twap_manipulation">
+  <vulnerability category="price_manipulation" subcategory="twap_manipulation">
+    <pattern>spot_price_oracle_manipulation</pattern>
+    <exploit>
+      <protocol>Behodler</protocol>
+      <loss>N/A</loss>
+      <date>2022-01</date>
+      <severity>HIGH</severity>
+      <entry_function>purchasePyroFlan()</entry_function>
+      <steps>
+        <step index="1">Attacker obtains flash loan of flan or stablecoin tokens to distort pool reserves</step>
+        <step index="2">Manipulates Uniswap pool balances to skew the spot price ratio at a single point in time</step>
+        <step index="3">Calls purchasePyroFlan() which calculates priceBefore using the manipulated instantaneous balances</step>
+        <step index="4">Growth and premium calculations use the inflated price delta, resulting in excessive pyroflan minting</step>
+        <step index="5">Attacker extracts profit from artificially inflated premium and repays flash loan</step>
+      </steps>
+      <code_snippet>uint256 priceBefore = (balanceOfFlanBefore * getMagnitude(stablecoin)) / balanceOfStableBefore;
+uint256 growth = ((priceBefore - tiltedPrice) * 100) / priceBefore;
+uint256 premium = (flanToMint * (growth / 2)) / 100;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Flash loan liquidity available for the target token pair</precondition>
+      <precondition type="state" level="REQUIRED">Pool liquidity is low relative to flash loan capacity</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Profit from premium manipulation exceeds flash loan fees and gas costs</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">Price deviation limits can be bypassed via multiple smaller transactions</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The function relies on instantaneous pool balances (spot price) rather than time-weighted averages</step>
+      <step index="2">Flash loans enable temporary distortion of pool reserves within a single atomic transaction</step>
+      <step index="3">Manipulated spot price directly affects the growth variable calculation: ((priceBefore - tiltedPrice) * 100) / priceBefore</step>
+      <step index="4">The growth variable scales the premium minted to users: (flanToMint * (growth / 2)) / 100</step>
+      <step index="5">Attackers can extract value by artificially inflating growth through flash loan manipulation of the spot price oracle</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>1363</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-01-behodler</source_link>
+      <quality_score>4</quality_score>
+      <tags>Flash Loan, Oracle, TWAP</tags>
+      <ingested_at>2026-02-19T02:09:14.936374+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="twap_manipulation">
+    <pattern>insufficient_twav_time_window</pattern>
+    <exploit>
+      <protocol>Nibbl</protocol>
+      <loss>Buyout mechanism manipulation</loss>
+      <date>2022-06</date>
+      <severity>MEDIUM</severity>
+      <entry_function>updateTWAV</entry_function>
+      <steps>
+        <step index="1">Attacker purchases sufficient tokens to inflate vault valuation above the buyout rejection threshold</step>
+        <step index="2">Attacker calls updateTWAV function across 4 consecutive blocks to record the inflated valuations in the observation array</step>
+        <step index="3">Attacker executes sell transaction in the 4th block, triggering _updateTWAV which records the final manipulated observation</step>
+        <step index="4">_getTwav calculates the average using the 4 manipulated observations, resulting in artificially high TWAV that triggers buyout rejection</step>
+      </steps>
+      <code_snippet>function _updateTWAV(uint256 _valuation, uint32 _blockTimestamp) internal {
+    uint32 _timeElapsed; 
+    unchecked {
+        _timeElapsed = _blockTimestamp - lastBlockTimeStamp;
+    }
+    uint256 _prevCumulativeValuation = twavObservations[((twavObservationsIndex + TWAV_BLOCK_NUMBERS) - 1) % TWAV_BLOCK_NUMBERS].cumulativeValuation;
+    twavObservations[twavObservationsIndex] = TwavObservation(_blockTimestamp, _prevCumulativeValuation + (_valuation * _timeElapsed));
+    twavObservationsIndex = (twavObservationsIndex + 1) % TWAV_BLOCK_NUMBERS;
+    lastBlockTimeStamp = _blockTimestamp;
+}
+
+function _getTwav() internal view returns(uint256 _twav){
+    if (twavObservations[TWAV_BLOCK_NUMBERS - 1].timestamp != 0) {
+        uint8 _index = ((twavObservationsIndex + TWAV_BLOCK_NUMBERS) - 1) % TWAV_BLOCK_NUMBERS;
+        TwavObservation memory _twavObservationCurrent = twavObservations[(_index)];
+        TwavObservation memory _twavObservationPrev = twavObservations[(_index + 1) % TWAV_BLOCK_NUMBERS];
+        _twav = (_twavObservationCurrent.cumulativeValuation - _twavObservationPrev.cumulativeValuation) / (_twavObservationCurrent.timestamp - _twavObservationPrev.timestamp);
+    }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Protocol must be in active buyout state</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker must possess sufficient capital to manipulate valuation to rejection threshold</precondition>
+      <precondition type="timing" level="REQUIRED">Transactions must be mined in 4 consecutive blocks within approximately 60 seconds</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">TWAV update functions must be externally callable by arbitrary addresses</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The TWAV implementation uses a circular buffer of exactly 4 observations rather than a fixed time duration, making it an observation-weighted average rather than time-weighted</step>
+      <step index="2">With average Ethereum block times of 15 seconds, this creates a manipulation window of only approximately 1 minute for the 4 required observations</step>
+      <step index="3">An attacker can artificially inflate the valuation and ensure this inflated value is recorded across all 4 observation slots by calling update functions across consecutive blocks</step>
+      <step index="4">The short time window prevents arbitrageurs from detecting and correcting the price manipulation before the TWAV is used for critical protocol decisions such as buyout rejection</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>2816</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-06-nibbl</source_link>
+      <quality_score>4</quality_score>
+      <tags>TWAP</tags>
+      <ingested_at>2026-02-19T02:09:52.845679+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="twap_manipulation">
+    <pattern>Spot Price Dependence in Reward Weight Calculation</pattern>
+    <exploit>
+      <protocol>Spartan Protocol</protocol>
+      <loss>Disproportionate reward extraction relative to actual deposit value</loss>
+      <date/>
+      <severity>HIGH</severity>
+      <entry_function>SynthVault.depositForMember</entry_function>
+      <steps>
+        <step index="1">Drip BASE tokens into the synth/BASE liquidity pool to artificially inflate the spot price of synth in terms of BASE</step>
+        <step index="2">Deposit a small amount of synth tokens while the spot price is manipulated, causing the weight calculation to return an inflated value</step>
+        <step index="3">Optionally repeat the price manipulation and deposit process multiple times to further accumulate inflated weight</step>
+        <step index="4">Rebalance the pool by dripping tokens back to restore the original price ratio, then claim rewards proportional to the artificially inflated weight</step>
+      </steps>
+      <code_snippet>iUTILS(_DAO().UTILS()).calcSpotValueInBase(iSYNTH(_synth).LayerONE(), _amount)</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">Cost of manipulating the pool spot price is less than the value of rewards extracted through inflated weight</precondition>
+      <precondition type="state" level="REQUIRED">Reward reserve contains sufficient BASE tokens to make exploitation profitable</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Pool liquidity is low enough to allow cost-effective price manipulation</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The deposit function calculates user weight based on the spot value of synth tokens converted to BASE at the exact moment of deposit</step>
+      <step index="2">Spot prices in liquidity pools can be temporarily manipulated by executing large trades, which is more cost-effective in low-liquidity pools</step>
+      <step index="3">By artificially inflating the spot price before depositing, a small amount of synth tokens receives a weight representing a much larger BASE value</step>
+      <step index="4">The inflated weight persists in the vault while the user only locked up a small actual value, allowing them to claim a disproportionate share of reward distributions</step>
+      <step index="5">The attack becomes profitable when the value of extracted rewards exceeds the cost of manipulating the pool price</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>491</solodit_id>
+      <source_link>https://code4rena.com/reports/2021-07-spartan</source_link>
+      <quality_score>4</quality_score>
+      <tags>TWAP</tags>
+      <ingested_at>2026-02-19T02:10:37.645517+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="twap_manipulation">
+    <pattern>Lazy Snapshot Rate Oracle Manipulation</pattern>
+    <exploit>
+      <protocol>Morpho</protocol>
+      <loss>Inflated yield extraction from P2P borrowers or griefing via rate distortion</loss>
+      <date/>
+      <severity>HIGH</severity>
+      <entry_function>_updateSPYs</entry_function>
+      <steps>
+        <step index="1">Borrow all available liquidity from the underlying lending pool using flashloaned collateral to maximize utilization rate and spike borrow/supply rates to artificial maximums</step>
+        <step index="2">Trigger the P2P rate update by depositing a minimal amount into the protocol, causing the system to snapshot the manipulated instantaneous rates as the new P2P rate</step>
+        <step index="3">Repay the flash loan within the same transaction to restore pool rates to normal levels without accruing interest on the manipulation debt</step>
+        <step index="4">Extract excess yield on existing supply positions (or force borrowers to overpay) until the next organic protocol interaction updates the rate</step>
+      </steps>
+      <code_snippet>function _updateSPYs(address _marketAddress) internal {
+    DataTypes.ReserveData memory reserveData = lendingPool.getReserveData(
+        IAToken(_marketAddress).UNDERLYING_ASSET_ADDRESS()
+    );
+    uint256 meanSPY = Math.average(
+        reserveData.currentLiquidityRate,
+        reserveData.currentVariableBorrowRate
+    ) / SECONDS_PER_YEAR; // In ray
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Attacker must hold an existing supply position in the P2P market to profit from the artificially inflated APY; without a position the attack is limited to griefing</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker must possess or flashloan sufficient capital to borrow the entire liquid supply of the underlying lending pool</precondition>
+      <precondition type="timing" level="REQUIRED">Manipulation and rate update must occur atomically within a single transaction before state reverts to prevent interest accrual on manipulation capital</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The protocol derives its internal P2P rate from an instantaneous snapshot of external lending pool supply and borrow rates rather than a time-weighted average</step>
+      <step index="2">External pool rates are highly manipulable via flash loans that temporarily maximize utilization, causing variable borrow rates to spike to protocol maximums</step>
+      <step index="3">Because the rate update mechanism is lazy and permissionless, an attacker can force the protocol to ingest these transient extreme values as the canonical rate for extended periods</step>
+      <step index="4">The attacker can subsequently revert the external manipulation while the protocol remains locked to the poisoned rate, enabling extraction of unearned yield from counterparties until organic activity triggers a rate correction</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6927</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Morpho-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>TWAP</tags>
+      <ingested_at>2026-02-19T02:11:17.723238+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

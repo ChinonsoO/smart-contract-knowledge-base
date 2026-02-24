@@ -1,0 +1,87 @@
+{
+  "assignment": {
+    "category": "arithmetic",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "arithmetic.rounding_error"
+    ],
+    "subcategory": "rounding_error"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\nBidders might fail to withdraw their unused funds after the auction was finalized because the contract doesn't have enough balance.\n\nThe main flaw is the seller might receive more quote tokens than the bidders offer after the auction was finalized.\n\nIf there is no other auctions to use the same quote token, the last bidder will fail to withdraw his funds because the contract doesn't have enough balance of quote token.\n\n### Proof of Concept\n\nAfter the auction was finalized, the seller receives the `filledQuote` amount of quote token using [data.filledBase](https://github.com/code-423n4/2022-11-size/blob/706a77e585d0852eae6ba0dca73dc73eb37f8fb6/src/SizeSealed.sol#L325).\n\n```solidity\n    // Calculate quote amount based on clearing price\n    uint256 filledQuote = FixedPointMathLib.mulDivDown(clearingQuote, data.filledBase, clearingBase);\n```\n\nBut when the bidders withdraw the funds using `withdraw()`, they offer the quote token [using this formula](https://github.com/code-423n4/2022-11-size/blob/706a77e585d0852eae6ba0dca73dc73eb37f8fb6/src/SizeSealed.sol#L375-L382).\n\n```solidity\n    // Refund unfilled quoteAmount on first withdraw\n    if (b.quoteAmount != 0) {\n        uint256 quoteBought = FixedPointMathLib.mulDivDown(baseAmount, a.data.lowestQuote, a.data.lowestBase);\n        uint256 refundedQuote = b.quoteAmount - quoteBought;\n        b.quoteAmount = 0;\n\n        SafeTransferLib.safeTransfer(ERC20(a.params.quoteToken), msg.sender, refundedQuote);\n    }\n```\n\nEven if they use the same clearing price, the total amount of quote token that the bidders offer might be less than the amount that the seller charged during finalization because the round down would happen several times with the bidders.\n\nThis is the test to show the scenario.\n\n```solidity\n    function testAuditBidderMoneyLock() public {\n        // in this scenario, we show that bidder's money can be locked due to inaccurate calculation of claimed quote tokens for a seller\n        uint128 K = 1 ether;\n        baseToSell = 4*K;\n        uint256 aid = seller.createAuction(\n            baseToSell, reserveQuotePerBase, minimumBidQuote, startTime, endTime, unlockTime, unlockEnd, cliffPercent\n        );\n\n        bidder1.setAuctionId(aid);\n        bidder1.bidOnAuctionWithSalt(3*K, 3*K+2, \"Honest bidder\");\n        bidder2.setAuctionId(aid);\n        bidder2.bidOnAuctionWithSalt(2*K, 2*K+1, \"Honest bidder\");\n\n        vm.warp(endTime);\n\n        uint256[] memory bidIndices = new uint[](2);\n        bidIndices[0] = 0;\n        bidIndices[1] = 1;\n\n        seller.finalize(bidIndices, 2*K, 2*K+1);\n        emit log_string(\"Seller claimed\");\n        // seller claimed 4*K+2\n        assertEq(quoteToken.balanceOf(address(seller)), 4*K+2);\n        // contract has K+1 quote token left\n        assertEq(quoteToken.balanceOf(address(auction)), K+1);\n\n        // bidder1 withdraws\n        bidder1.withdraw();\n        emit log_string(\"Bidder 1 withdrew\");\n        // contract has K quote token left\n        assertEq(quoteToken.balanceOf(address(auction)), K);\n        // bidder2 withdraws and he is supposed to be able to claim K+1 quote tokens\n        // but the protocol reverts because of insufficient quote tokens\n        bidder2.withdraw();\n        emit log_string(\"Bidder 2 withdrew\"); // will not happen\n    }\n```\n\nThe test result shows the seller charged more quote token than the bidders offer so the last bidder can't withdraw his unused quote token because the contract doesn't have enough balance.\n\n```solidity\n    Running 1 test for src/test/SizeSealed.t.sol:SizeSealedTest\n    [FAIL. Reason: TRANSFER_FAILED] testAuditBidderMoneyLock() (gas: 954985)\n    Logs:\n    Seller claimed\n    Bidder 1 withdrew\n\n    Test result: FAILED. 0 passed; 1 failed; finished in 6.94ms\n\n    Failing tests:\n    Encountered 1 failing test in src/test/SizeSealed.t.sol:SizeSealedTest\n    [FAIL. Reason: TRANSFER_FAILED] testAuditBidderMoneyLock() (gas: 954985)\n```\n\n### Tools Used\n\nFoundry\n\n### Recommended Mitigation Steps\n\nCurrently, the `FinalizeData` struct contains the `filledBase` only and calculates the `filledQuote` using the clearing price.\n\n```solidity\n    struct FinalizeData {\n        uint256 reserveQuotePerBase;\n        uint128 totalBaseAmount;\n        uint128 filledBase;\n        uint256 previousQuotePerBase;\n        uint256 previousIndex;\n    }\n```\n\nI think we should add one more field `filledQuote` and update it during auction finalization.\n\nAnd the seller can recieve the sum of `filledQuote` of all bidders to avoid the rounding issue.\n\nAlso, each bidder can pay the `filledQuote` of quote token and receive the `filledBase` of base token without calculating again using the clearing price.\n\n**[RagePit (SIZE) confirmed](https://github.com/code-423n4/2022-11-size-findings/issues/94#issuecomment-1319190203)**\n\n***\n\n",
+    "contest_id": "180",
+    "contest_link": "https://code4rena.com/contests/2022-11-size-contest",
+    "contest_prize_txt": "$42,500 USDC",
+    "finders_count": 2,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 4,
+    "github_link": "https://github.com/code-423n4/2022-11-size-findings/issues/94",
+    "id": "5820",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "ktg"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "hansfriese"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Rounding"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "116",
+    "protocol_name": "SIZE",
+    "protocols_protocol": {
+      "name": "SIZE",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield Aggregator"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Staking Pool"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "h-01-bidders-might-fail-to-withdraw-their-unused-funds-after-the-auction-was-finalized-because-the-contract-doesnt-have-enough-balance-code4rena-size-size-contest-git",
+    "source_link": "https://code4rena.com/reports/2022-11-size",
+    "sponsor_link": "https://twitter.com/sizemarkets",
+    "sponsor_name": "SIZE",
+    "summary": "\nThis bug report is about a vulnerability in the SizeSealed.sol contract, which is part of the code-423n4/2022-11-size repository. The vulnerability could cause bidders to fail to withdraw their unused funds after the auction is finalized. The main flaw is the seller might receive more quote tokens than the bidders offer after the auction is finalized. The proof of concept shows that the seller receives the amount of quote token based on the clearing price, while the bidders offer quote tokens based on a different formula. This could lead to the contract not having enough balance of quote token for the last bidder to withdraw their funds.\n\nFoundry was used to identify the vulnerability. To mitigate the issue, the FinalizeData struct should be updated to include a field for filledQuote, which should be updated during auction finalization. This way, the seller can receive the sum of filledQuote of all bidders, and each bidder can pay the filledQuote of quote token and receive the filledBase of base token without calculating again using the clearing price.",
+    "title": "[H-01] Bidders might fail to withdraw their unused funds after the auction was finalized because the contract doesn't have enough balance."
+  }
+}

@@ -1,0 +1,75 @@
+{
+  "assignment": {
+    "category": "reentrancy",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "reentrancy.cross_function_reentrancy"
+    ],
+    "subcategory": "cross_function_reentrancy"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2023-04-hubble-exchange-judging/issues/153 \n\n## Found by \n0x3e84fa45, 0x52\n## Summary\n\nVUSD#processWithdraw makes a call to withdrawal.usr to send the withdrawn gas token. processWithdrawals is the only nonreentrant function allowing a user to create a smart contract that uses it's receive function to deposit then immediately withdraw to indefinitely lengthen the withdrawal queue and waste large amounts of caller gas.\n\n## Vulnerability Detail\n\n[VUSD.sol#L69-L77](https://github.com/sherlock-audit/2023-04-hubble-exchange/blob/main/hubble-protocol/contracts/VUSD.sol#L69-L77)\n\n        while (i < withdrawals.length && (i - start) < maxWithdrawalProcesses) {\n            Withdrawal memory withdrawal = withdrawals[i];\n            if (reserve < withdrawal.amount) {\n                break;\n            }\n\n            (bool success, bytes memory data) = withdrawal.usr.call{value: withdrawal.amount}(\"\");\n            if (success) {\n                reserve -= withdrawal.amount;\n\nTo send the withdrawn gas token to the user VUSD#processWithdrawals utilizes a call with no data. When received by a contract this will trigger it's receive function. This can be abused to continually grief users who withdraw with no recurring cost to the attacker. To exploit this the attacker would withdraw VUSD to a malicious contract. This contract would deposit the received gas token then immediately withdraw it. This would lengthen the queue. Since the queue is first-in first-out a user would be forced to process all the malicious withdrawals before being able to process their own. While processing them they would inevitably reset the grief for the next user.\n\nNOTE: I am submitting this as a separate issue apart from my other two similar issues. I believe it should be a separate issue because even though the outcome is similar the root cause is entirely different. Those are directly related to the incorrect call parameters while the root cause of this issue is that both mintWithReserve and withdraw/withdrawTo lack the reentrant modifier allowing this malicious reentrancy.\n\n## Impact\n\nMalicious user can maliciously reenter VUSD to grief users via unnecessary gas wastage \n\n## Code Snippet\n\n[VUSD.sol#L45-L48](https://github.com/sherlock-audit/2023-04-hubble-exchange/blob/main/hubble-protocol/contracts/VUSD.sol#L45-L48)\n\n[VUSD.sol#L50-L52](https://github.com/sherlock-audit/2023-04-hubble-exchange/blob/main/hubble-protocol/contracts/VUSD.sol#L50-L52)\n\n[VUSD.sol#L58-L60](https://github.com/sherlock-audit/2023-04-hubble-exchange/blob/main/hubble-protocol/contracts/VUSD.sol#L58-L60)\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nAdd the nonreentrant modifer to mintWithReserve withdraw and withdrawTo\n\n\n\n## Discussion\n\n**asquare08**\n\nWill add the `nonreentrant` modifer to `mintWithReserve` withdraw and `withdrawTo`\n\n**ctf-sec**\n\n>To exploit this the attacker would withdraw VUSD to a malicious contract. This contract would deposit the received gas token then immediately withdraw it. \n\nI put this issue and #160 together because these two issue highlight different ways of wasting gas, but they also focus on how to waste gas in external call.\n\nRecommend checking #160 as well.\n\nand I leave the #158 as a separate issue because the root cause is the returned call data is emitted in the contract code itself\n\n**asquare08**\n\nyes noted. #160 has slightly different cause but same effect. So the solution for all these related issues is\n* don't save data in variable #158 \n* cap the gas limit of .call #160\n* [this](https://github.com/sherlock-audit/2023-04-hubble-exchange-judging/issues/153#issuecomment-1640346418)\n\n\n**IAm0x52**\n\nEscalate\n\nAs the sponsor has pointed out, this is a different issue from the dupes. While the outcome of wasting gas is similar, the root cause is completely different. The root cause for this is reentrancy across functions, while the root cause of issues marked as dupes is that there is no gas limit. I suggest that this issue be separated and the dupes groped together as separate issues.\n\nEdit:\nMissed #195. That and this should be considered a separate issue\n\n**sherlock-admin2**\n\n > Escalate\n> \n> As the sponsor has pointed out, this is a different issue from the dupes. While the outcome of wasting gas is similar, the root cause is completely different. The root cause for this is reentrancy across functions, while the root cause of issues marked as dupes is that there is no gas limit. I suggest that this issue be separated and the dupes groped together as separate issues.\n> \n> Edit:\n> Missed #195. That and this should be considered a separate issue\n\nYou've created a valid escalation!\n\nTo remove the escalation from consideration: Delete your comment.\n\nYou may delete or edit your escalation comment anytime before the 48-hour escalation window closes. After that, the escalation becomes final.\n\n**ctf-sec**\n\nSee escalation https://github.com/sherlock-audit/2023-04-hubble-exchange-judging/issues/116\n\nThere are a lot of ways to consume all gas in external call (reentrancy to expand the queue size, gas token, for loop, swap, etc....), cannot count each of them as duplicates \n\nI think grouping all these issue about wasting gas in external call to one issue make sense, root cause is gas limit not capped.\n\n**0xArcturus**\n\n Agreed with escalation, \nas also mentioned in [#195](https://github.com/sherlock-audit/2023-04-hubble-exchange-judging/issues/195), the root cause of this is the lack of reentrancy guard and the `withdrawals.length` changing during execution. This attack can bloat the queue by reentering with a single withdraw call, while the dupes are focused on consuming gas in a single call.\n\n**hrishibhat**\n\nResult:\nMedium\nHas duplicates\nAgree with the escalation that this should be a separate issue along with #195 \n\n**sherlock-admin2**\n\nEscalations have been resolved successfully!\n\nEscalation status:\n- [IAm0x52](https://github.com/sherlock-audit/2023-04-hubble-exchange-judging/issues/153/#issuecomment-1643577079): accepted",
+    "contest_id": "72",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/72",
+    "contest_prize_txt": "40000 USDC",
+    "finders_count": 2,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 5,
+    "github_link": "https://github.com/sherlock-audit/2023-04-hubble-exchange-judging/issues/153",
+    "id": "20692",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "0x52"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0x3e84fa45"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Reentrancy"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "975",
+    "protocol_name": "Hubble Exchange",
+    "protocols_protocol": {
+      "name": "Hubble Exchange",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Derivatives"
+          },
+          "score": 1
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-7-malicious-user-can-grief-withdrawing-users-via-vusd-reentrancy-sherlock-none-hubble-exchange-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": null,
+    "summary": "\nThis bug report is about malicious user griefing withdrawing users via VUSD reentrancy. Two users, 0x3e84fa45 and 0x52, found an issue in the VUSD.sol contract that allows a malicious user to withdraw VUSD to a malicious contract, deposit the received gas token, and immediately withdraw it. This would lengthen the queue and force users to process all the malicious withdrawals before being able to process their own. The root cause of this issue is that both mintWithReserve and withdraw/withdrawTo lack the reentrant modifier allowing malicious reentrancy. The impact of this vulnerability is that malicious user can maliciously reenter VUSD to grief users via unnecessary gas wastage. The recommended solution is to add the nonreentrant modifer to mintWithReserve withdraw and withdrawTo. After discussion and review, the escalations were accepted and the bug was marked as medium with duplicates.",
+    "title": "M-7: Malicious user can grief withdrawing users via VUSD reentrancy"
+  }
+}

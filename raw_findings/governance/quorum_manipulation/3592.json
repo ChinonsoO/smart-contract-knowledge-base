@@ -1,0 +1,99 @@
+{
+  "assignment": {
+    "category": "governance",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "governance.quorum_manipulation"
+    ],
+    "subcategory": "quorum_manipulation"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2022-11-frankendao-judging/issues/30 \n\n## Found by \n0x52, cccz\n\n## Summary\n\nStaking#_unstake allows any msg.sender to unstake tokens for any owner that has approved them. The issue is that even when msg.sender != owner the votes are removed from msg.sender instead of owner. The result is that the owner keeps their votes and msg.sender loses theirs. This could be abused to hijack or damage voting.\n\n## Vulnerability Detail\n\n    address owner = ownerOf(_tokenId);\n    if (msg.sender != owner && !isApprovedForAll[owner][msg.sender] && msg.sender != getApproved[_tokenId]) revert NotAuthorized();\n\nStaking#_unstake allows any msg.sender to unstake tokens for any owner that has approved them.\n\n    uint lostVotingPower;\n    for (uint i = 0; i < numTokens; i++) {\n        lostVotingPower += _unstakeToken(_tokenIds[i], _to);\n    }\n\n    votesFromOwnedTokens[msg.sender] -= lostVotingPower;\n    // Since the delegate currently has the voting power, it must be removed from their balance\n    // If the user doesn't delegate, delegates(msg.sender) will return self\n    tokenVotingPower[getDelegate(msg.sender)] -= lostVotingPower;\n    totalTokenVotingPower -= lostVotingPower;\n\nAfter looping through _unstakeToken all accumulated votes are removed from msg.sender. The problem with this is that msg.sender is allowed to unstake tokens for users other than themselves and in these cases they will lose votes rather than the user who owns the token.\n\nExample:\nUser A and User B both stake tokens and have 10 votes each. User A approves User B to unstake their tokens. User B calls unstake for User A. User B is msg.sender and User A is owner. The votes should be removed from owner but instead are removed from msg.sender. The result is that after unstaking User B has a vote balance of 0 while still having their locked token and User B has a vote balance of 10 and their token back. Now User B is unable to unstake their token because their votes will underflow on unstake, permanently trapping their NFT.\n\n## Impact\n\nVotes are removed incorrectly if msg.sender != owner. By extension this would forever trap msg.sender tokens in the contract.\n\n## Code Snippet\n\nhttps://github.com/sherlock-audit/2022-11-frankendao/blob/main/src/Staking.sol#L427-L458\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nRemove the ability for users to unstake for other users\n\n## Discussion\n\n**zobront**\n\nFixed: https://github.com/Solidity-Guild/FrankenDAO/pull/14",
+    "contest_id": "18",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/18",
+    "contest_prize_txt": "16000 USDC",
+    "finders_count": 2,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 5,
+    "github_link": "https://github.com/sherlock-audit/2022-11-frankendao-judging/issues/30",
+    "id": "3592",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "cccz"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0x52"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Vote"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "103",
+    "protocol_name": "FrankenDAO",
+    "protocols_protocol": {
+      "name": "FrankenDAO",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Launchpad"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Payments"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "h-4-staking_unstake-removes-votes-from-wrong-person-if-msgsender-owner-sherlock-3d-frankenpunks-frankendao-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "3D FrankenPunks",
+    "summary": "\nA bug was found in the Staking contract of the FrankenDAO project where any msg.sender is allowed to unstake tokens for any owner that has approved them. The issue is that even when msg.sender != owner the votes are removed from msg.sender instead of owner. This could be abused to hijack or damage voting. For example, User A and User B both stake tokens and have 10 votes each. User A approves User B to unstake their tokens. User B calls unstake for User A. User B is msg.sender and User A is owner. The votes should be removed from owner but instead are removed from msg.sender. This would result in User B having a vote balance of 0 while still having their locked token and User B having a vote balance of 10 and their token back. Now User B is unable to unstake their token because their votes will underflow on unstake, permanently trapping their NFT.\n\nThe bug was discovered by 0x52 and cccz using manual review. The code snippet can be found at https://github.com/sherlock-audit/2022-11-frankendao/blob/main/src/Staking.sol#L427-L458. The recommendation is to remove the ability for users to unstake for other users. The bug was fixed with the pull request https://github.com/Solidity-Guild/FrankenDAO/pull/14.",
+    "title": "H-4: Staking#_unstake removes votes from wrong person if msg.sender != owner"
+  }
+}

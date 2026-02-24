@@ -1,0 +1,61 @@
+{
+  "entry_id": "price_manipulation/oracle_stale_price#21841",
+  "category": "price_manipulation",
+  "subcategory": "oracle_stale_price",
+  "vulnerability_pattern": "Using DEX spot prices (slot0) for collateral valuation instead of manipulation-resistant oracles, enabling flash loan price manipulation attacks",
+  "exploit_instance": {
+    "protocol": "Astaria",
+    "loss": "Demonstrated potential for 2x collateral overvaluation (e.g., 2,000,000 USDC borrowed against 1 ETH worth of LP collateral)",
+    "date": "N/A (Audit Finding)",
+    "severity": "Medium",
+    "entry_function": "UNI_V3Validator.validateAndParse",
+    "steps": [
+      "Attacker creates minimal LP position with narrow price range near current pool price",
+      "Attacker obtains flash loan and executes large swap to manipulate pool spot price (slot0) to the edge of their LP range",
+      "Protocol queries slot0() and calculates LP value using getAmountsForLiquidity with the manipulated price, showing maximum/inflated collateral value",
+      "Attacker borrows against the inflated collateral valuation, receiving significantly more assets than the LP is worth",
+      "Attacker restores pool price through reverse swap, repays flash loan, and retains excess borrowed funds as profit"
+    ],
+    "code_snippet": "(uint160 poolSQ96, , , , , , ) = IUniswapV3PoolState(\n    V3_FACTORY.getPool(token0, token1, fee)\n).slot0();\n(uint256 amount0, uint256 amount1) = LiquidityAmounts.getAmountsForLiquidity(\n    poolSQ96,\n    TickMath.getSqrtRatioAtTick(tickLower),\n    TickMath.getSqrtRatioAtTick(tickUpper),\n    liquidity\n);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Protocol must use spot price (slot0) from DEX pool rather than TWAP or external oracle for collateral valuation",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must have access to sufficient capital (via flash loans) to significantly move the pool price within a single transaction",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must be able to create or control an LP position positioned such that price manipulation maximizes the calculated liquidity value",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The code retrieves the current pool state using slot0() which returns the instantaneous spot price (sqrtPriceX96) reflecting current reserve ratios",
+    "This spot price is passed to getAmountsForLiquidity which calculates token amounts based on the assumption that the current price represents the fair market value of the position",
+    "Because slot0 reflects the current pool reserves ratio, it can be temporarily manipulated through large swaps using flash loan capital within a single transaction",
+    "By manipulating the price to the edge of their LP range, the attacker maximizes the calculated value of their position since amount = liquidity * (upperPrice - lowerPrice) when price is at lower bound",
+    "The protocol then allows borrowing against this temporarily inflated collateral valuation, resulting in under-collateralized loans that become insolvent when the price returns to normal"
+  ],
+  "metadata": {
+    "solodit_id": "21841",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Astaria-Spearbit-Security-Review-July.pdf",
+    "quality_score": 4,
+    "tags": [
+      "Flash Loan",
+      "Stale Price",
+      "Uniswap"
+    ],
+    "ingested_at": "2026-02-19T01:57:34.865319+00:00",
+    "title": "UNI_V3Validator fetches spot prices that may lead to price manipulation attacks",
+    "impact": "MEDIUM"
+  }
+}

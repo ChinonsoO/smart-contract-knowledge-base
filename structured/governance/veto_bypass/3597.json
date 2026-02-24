@@ -1,0 +1,64 @@
+{
+  "entry_id": "governance/veto_bypass#3597",
+  "category": "governance",
+  "subcategory": "veto_bypass",
+  "vulnerability_pattern": "Unvalidated Zero-Weight Vote Enabling Economic Drain",
+  "exploit_instance": {
+    "protocol": "FrankenDAO",
+    "loss": "Drain of gas refund vault",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "Governance._castVote",
+    "steps": [
+      "Attacker identifies a proposal in Active state",
+      "Attacker calls castVote from an address with zero voting power (staking.getVotes returns 0)",
+      "Contract processes vote, updates state (receipts, community scores), and issues gas refund",
+      "Attacker repeats with numerous addresses to exhaust the refund pool"
+    ],
+    "code_snippet": "function _castVote(address _voter, uint256 _proposalId, uint8 _support) internal returns (uint) {\n    if (state(_proposalId) != ProposalState.Active) revert InvalidStatus();\n    if (_support > 2) revert InvalidInput();\n    Proposal storage proposal = proposals[_proposalId];\n    Receipt storage receipt = proposal.receipts[_voter];\n    if (receipt.hasVoted) revert AlreadyVoted();\n    uint24 votes = (staking.getVotes(_voter)).toUint24();\n    // Missing check: if (votes == 0) revert NoVotes();\n    if (_support == 0) {\n        proposal.againstVotes = proposal.againstVotes + votes;\n    } else if (_support == 1) {\n        proposal.forVotes = proposal.forVotes + votes;\n    } else if (_support == 2) {\n        proposal.abstainVotes = proposal.abstainVotes + votes;\n    }\n    receipt.hasVoted = true;\n    ++totalCommunityScoreData.votes;\n    ++userCommunityScoreData[_voter].votes;\n    return votes;\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Proposal must be in Active state",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Caller has not already voted on the target proposal",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Caller has zero voting power",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Gas refund vault contains sufficient funds",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The _castVote function retrieves voter weight via staking.getVotes() but fails to validate that votes > 0 before proceeding",
+    "State updates (marking receipt.hasVoted, incrementing community scores) execute regardless of vote weight being zero",
+    "Gas refund mechanism triggers per transaction without checking if the vote carried actual governance weight",
+    "Attacker exploits this by creating Sybil addresses to claim repeated refunds, draining the vault without contributing meaningful votes"
+  ],
+  "metadata": {
+    "solodit_id": "3597",
+    "source_link": "https://github.com/sherlock-audit/2022-11-frankendao-judging/issues/25",
+    "quality_score": 5,
+    "tags": [
+      "DAO",
+      "Vote"
+    ],
+    "ingested_at": "2026-02-19T00:55:25.892612+00:00",
+    "title": "M-5: castVote can be called by anyone even those without votes",
+    "impact": "MEDIUM"
+  }
+}

@@ -1,0 +1,119 @@
+{
+  "assignment": {
+    "category": "price_manipulation",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "price_manipulation.donation_attack"
+    ],
+    "subcategory": "donation_attack"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "_Submitted by cmichel, also found by 0xliumin, CertoraInc, Picodes, and Ruhum_\n\n> The docs/video say `ERC4626.sol` is in scope as its part of `TurboSafe`\n\nThe `ERC4626.mint` function mints `amount` instead of `shares`.\nThis will lead to issues when the `asset <> shares` are not 1-to-1 as will be the case for most vaults over time.\nUsually, the asset amount is larger than the share amount as vaults receive asset yield.\nTherefore, when minting, `shares` should be less than `amount`.\nUsers receive a larger share amount here which can be exploited to drain the vault assets.\n\n```solidity\nfunction mint(uint256 shares, address to) public virtual returns (uint256 amount) {\n    amount = previewMint(shares); // No need to check for rounding error, previewMint rounds up.\n\n    // Need to transfer before minting or ERC777s could reenter.\n    asset.safeTransferFrom(msg.sender, address(this), amount);\n    _mint(to, amount);\n\n    emit Deposit(msg.sender, to, amount, shares);\n\n    afterDeposit(amount, shares);\n}\n```\n\n### Proof of Concept\n\nAssume `vault.totalSupply() = 1000`, `totalAssets = 1500`\n\n*   call `mint(shares=1000)`. Only need to pay `1000` asset amount but receive `1000` shares => `vault.totalSupply() = 2000`, `totalAssets = 2500`.\n*   call `redeem(shares=1000)`. Receive `(1000 / 2000) * 2500 = 1250` amounts. Make a profit of `250` asset tokens.\n*   repeat until `shares <> assets` are 1-to-1\n\n### Recommended Mitigation Steps\n\nIn `deposit`:\n\n```diff\nfunction mint(uint256 shares, address to) public virtual returns (uint256 amount) {\n-    _mint(to, amount);\n+    _mint(to, shares);\n}\n```\n\n**[Alex the Entreprenerd (judge)](https://github.com/code-423n4/2022-02-tribe-turbo-findings/issues/27#issuecomment-1065919880):**\n > The warden has identified what is most likely a small oversight, which would have drastic consequences in the internal accounting of the Vault.\n> Because of impact, I agree with high severity.\n> \n> The sponsor has mitigated.\n\n\n\n***\n\n",
+    "contest_id": "92",
+    "contest_link": "https://code4rena.com/contests/2022-02-tribe-turbo-contest",
+    "contest_prize_txt": "$75,000 USDC",
+    "finders_count": 5,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 3,
+    "github_link": "https://github.com/code-423n4/2022-02-tribe-turbo-findings/issues/27",
+    "id": "1544",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "cmichel"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "CertoraInc"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Picodes"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Ruhum"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xliumin"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Share Inflation"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "ERC4626"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "239",
+    "protocol_name": "Tribe",
+    "protocols_protocol": {
+      "name": "Tribe",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Bridge"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "h-01-erc4626-mint-uses-wrong-amount-code4rena-tribe-tribe-turbo-contest-git",
+    "source_link": "https://code4rena.com/reports/2022-02-tribe-turbo",
+    "sponsor_link": "https://twitter.com/feiprotocol",
+    "sponsor_name": "Tribe",
+    "summary": "\nThis bug report is about the vulnerability in the `ERC4626.sol` code used in the `TurboSafe` project. The code has an issue where it mints `amount` instead of `shares` which can lead to issues when the `asset <> shares` are not 1-to-1. This means that users can exploit this bug to drain the vault assets. \n\nA proof-of-concept (POC) was provided to demonstrate the bug. For example, if `vault.totalSupply() = 1000` and `totalAssets = 1500`, by calling `mint(shares=1000)`, users can receive `1000` shares but only need to pay `1000` asset amount. This means that `vault.totalSupply() = 2000` and `totalAssets = 2500`. When calling `redeem(shares=1000)`, users can receive `(1000 / 2000) * 2500 = 1250` amounts, resulting in a profit of `250` asset tokens.\n\nThe recommended mitigation step to fix this issue is to change the code in `deposit` by replacing `_mint(to, amount);` with `_mint(to, shares);`.",
+    "title": "[H-01] ERC4626 mint uses wrong `amount`"
+  }
+}

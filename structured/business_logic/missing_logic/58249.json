@@ -1,0 +1,57 @@
+{
+  "entry_id": "business_logic/missing_logic#58249",
+  "category": "business_logic",
+  "subcategory": "missing_logic",
+  "vulnerability_pattern": "Incomplete state synchronization during address update",
+  "exploit_instance": {
+    "protocol": "Pashov Audit Group",
+    "loss": "Denial of service - gateway owner cannot perform privileged operations requiring address verification",
+    "date": "",
+    "severity": "Medium",
+    "entry_function": "setGatewayAddress",
+    "steps": [
+      "Gateway owner invokes setGatewayAddress() to migrate gateway ownership to a new address",
+      "Function updates gatewayByAddress mapping but omits updating ownAddress field in the Gateway struct",
+      "Owner attempts to execute allocateComputationUnits() from the new address but reverts due to stale address check"
+    ],
+    "code_snippet": "function setGatewayAddress(bytes calldata peerId, address newAddress) public {\n  (Gateway storage gateway, bytes32 peerIdHash) = _getGateway(peerId);\n  _requireOperator(gateway);\n  if (gateway.ownAddress != address(0)) {\n    delete gatewayByAddress[gateway.ownAddress];\n  }\n  if (address(newAddress) != address(0)) {\n    require(gatewayByAddress[newAddress] == bytes32(0), \"Gateway address already registered\");\n    gatewayByAddress[newAddress] = peerIdHash;\n    // Missing: gateway.ownAddress = newAddress;\n  }\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Caller must be the authorized operator of the gateway",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Gateway must have an existing registered address (non-zero)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "New address must not already exist in gatewayByAddress mapping",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The setGatewayAddress function intends to migrate a gateway's identity to a new address",
+    "It successfully updates the reverse mapping gatewayByAddress to point the new address to the peerId hash",
+    "However, it fails to synchronize the ownAddress field within the Gateway storage struct",
+    "This creates a critical state inconsistency where the authoritative struct retains the old address while auxiliary mappings reflect the new address",
+    "Subsequent access control checks in functions like allocateComputationUnits validate msg.sender against the stale ownAddress field, permanently locking out the legitimate owner"
+  ],
+  "metadata": {
+    "solodit_id": "58249",
+    "source_link": "https://github.com/pashov/audits/blob/master/team/md/Subsquid-security-review.md",
+    "quality_score": 4,
+    "tags": [
+      "Missing-Logic"
+    ],
+    "ingested_at": "2026-02-18T23:13:03.374410+00:00",
+    "title": "[M-01] `setGatewayAddress` incorrectly updates address of the gateway",
+    "impact": "MEDIUM"
+  }
+}

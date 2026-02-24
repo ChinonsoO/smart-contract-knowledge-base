@@ -1,0 +1,57 @@
+{
+  "entry_id": "arithmetic/precision_loss#3331",
+  "category": "arithmetic",
+  "subcategory": "precision_loss",
+  "vulnerability_pattern": "Missing validation on token decimals causing precision/overflow assumptions to break downstream arithmetic",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Denial of service for vault settlement and reward reinvestment; user share value can become stuck due to oracle math reverting when secondary token decimals exceed expected bounds",
+    "date": "2022-09",
+    "severity": "MEDIUM",
+    "entry_function": "TwoTokenPoolMixin.constructor(NotionalProxy notional_, AuraVaultDeploymentParams params)",
+    "steps": [
+      "Deploy/configure a two-token vault where the secondary token has decimals > 18 (or otherwise violates the intended <19 constraint).",
+      "Constructor mistakenly validates `primaryDecimals <= 18` twice, allowing `SECONDARY_DECIMALS` to be set from an unvalidated `secondaryDecimals` value.",
+      "Call any flow that requires spot pricing (e.g., settle vault or reinvest rewards) which internally calls `Stable2TokenOracleMath._getSpotPrice`.",
+      "`_getSpotPrice` enforces `require(poolContext.secondaryDecimals < 19)` and reverts, causing core vault operations to fail and effectively breaking/stalling the vault."
+    ],
+    "code_snippet": "uint256 secondaryDecimals = address(SECONDARY_TOKEN) ==\n    Deployments.ETH_ADDRESS\n    ? 18\n    : SECONDARY_TOKEN.decimals();\nrequire(primaryDecimals <= 18); // typo: should validate secondaryDecimals\nSECONDARY_DECIMALS = uint8(secondaryDecimals);\n\n// Downstream\nrequire(poolContext.primaryDecimals < 19);\nrequire(poolContext.secondaryDecimals < 19);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "A secondary token with decimals > 18 (or at least >= 19 for downstream revert condition) is added/configured for the vault pool context",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker or operator must be able to deploy/configure/whitelist a vault/pool using an arbitrary secondary token (or influence the selected secondary token)",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "Failure manifests when any function path calls spot price computation after deployment/configuration (e.g., settlement or reinvest operations)",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The constructor intends to cap both primary and secondary token decimals to <= 18 to prevent precision/overflow issues in later math.",
+    "A typo validates `primaryDecimals` twice, leaving `secondaryDecimals` unchecked while still being stored into `SECONDARY_DECIMALS`.",
+    "Oracle spot price computation later assumes both decimals are < 19 and explicitly reverts if `secondaryDecimals` violates this bound.",
+    "Because settle and reinvest flows depend on spot price, the revert propagates to core vault operations, creating a vault-breaking/stuck-share DoS condition."
+  ],
+  "metadata": {
+    "solodit_id": "3331",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 4,
+    "tags": [
+      "Decimals"
+    ],
+    "ingested_at": "2026-02-18T18:00:51.572682+00:00",
+    "title": "M-6: No Validation Check Against Decimal Of Secondary Token",
+    "impact": "MEDIUM"
+  }
+}

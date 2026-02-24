@@ -1,0 +1,104 @@
+{
+  "assignment": {
+    "category": "business_logic",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "business_logic.incorrect_state_transition"
+    ],
+    "subcategory": "incorrect_state_transition"
+  },
+  "finding": {
+    "auditfirm_id": "6",
+    "auditfirms_auditfirm": {
+      "logo_square": "spearbit_square.png",
+      "name": "Spearbit"
+    },
+    "bookmarked": false,
+    "content": "## Token Gated Drop Vulnerability Analysis\n\n## Severity: Medium Risk\n\n**Context:** `SeaDrop.sol#L345`\n\n### Description\nThere are scenarios where an actor with only 1 token from an allowed NFT can drain Token Gated Drops that are happening simultaneously or back to back.\n\n#### Scenario 1 - Self-Registration of ERC721SeaDrop\nIn this scenario, an `ERC721SeaDrop` is registered as an `allowedNftToken` for itself. \n\nThis is a simple example where an `ERC721SeaDrop` N is registered by the owner or the admin as an `allowedNftToken` for its own token gated drop. During or before this drop (let's call this drop D), there is another token gated drop (D0) for another `allowedNftToken` N0, which does not need to be necessarily an `IERC721SeaDrop` token. \n\n**Here is how an actor can drain the self-registered token gated drop:**\n1. The actor already owns or buys an N0 token `t0` with wallet `w0`.\n2. During D0, the actor mints an N token `t0` with wallet `w0`, passing `N0, t0` to `mintAllowedTokenHolder` and transfers `t0` to another wallet if necessary to avoid the max mint per wallet limit (call this wallet `w1`, which could still be `w0`).\n3. Once D starts or if it is already started, the actor mints another N token `t1` with `w1`, passing `N, t0` to `mintAllowedTokenHolder` and transfers `t1` to another wallet if necessary to avoid the max mint per wallet limit (call this wallet `w2`, which could still be `w1`).\n4. Repeat step 3 with the new parameters until we hit the `maxTokenSupplyForStage` limit for D.\n\n```solidity\n## during token gated drop D\nt = seaDrop.mintAllowedTokenHolder(N, f, w, {N, [t]})\n\n## during token gated drop D\nwhile (have not reached maxTokenSupplyForStage):\n    if (w has reached max token per wallet):\n        w' = newWallet()\n    N.transfer(w, w', t)\n    w = w'\n    t = seaDrop.mintAllowedTokenHolder(N, f, w, {N, [t]})\n```\n\n#### Scenario 2 - Simultaneous Token Gated Drops\nIn this scenario, there are 2 `ERC721SeaDrop` tokens N1 and N2 where they are running simultaneous token gated drop promotions. Each is allowing a wallet/bag holder from the other token to mint a token from their project. \n\nIf you have an N1 token, you can mint an N2 token and vice versa. Now if an actor already has an N1 or N2 token, maybe from another token gated drop or from an allow list mint, they can drain these 2 drops until one of them hits the `maxTokenSupplyForStage` limit.\n\n```solidity\n## wallet <w> already holds token <t> from N1\nwhile (have not reached N1.maxTokenSupplyForStage or N2.maxTokenSupplyForStage):\n    w = newWalletIfMaxMintReached(N1, w, t) # this also transfers t to the new wallet\n    w = newWalletIfMaxMintReached(N2, w, t) # this also transfers t to the new wallet\n    t = seaDrop.mintAllowedTokenHolder(N2, f, w, {N1, [t]})\n    t = seaDrop.mintAllowedTokenHolder(N1, f, w, {N2, [t]})\n```\nThis scenario can be extended to more complex systems, but the core logic remains the same. \n\nIt's important to note that generally, `maxTotalMintableByWallet` for token gated drops and `maxMintsPerWallet` for public mints are not fully enforceable since actors can either distribute their allowed tokens between multiple wallets to mint to their full potential for the token gated drops. For public mints, they would use different wallets. It does add extra gas for them to mint since they can't batch mint. That said, these limits are enforceable for the signed and allowed mints (or you could say the enforcing has been moved to some off-chain mechanism).\n\n### Recommendations\n\n1. **OpenSea:** In scenario 1, a check against allowing a token to register itself as an allowed token-gated drop is reasonable.\n2. In scenario 2, we could also check against allowing a token to register a second token as an allowed-token-gated drop if that token's `currentSupply < maxSupply` and has the first token registered as its own token-gated drop. \n   \n   *This has the caveat that a token could implement itself to have a changeable maxSupply, which would bypass these checks... open to other implementation ideas.*\n\nI think both cases should be documented in the comments.\n\n3. **Spearbit:** Agree with OpenSea regarding a check for a self-allowed token gated drop in scenario 1.\n\nFor scenario 2 or a more complex variant of it, like:\n```\n// N1, N2: IERC721SeaDrop tokens with token gated drop promotions\n// Each arrow in the diagram below represents an allowed mint mechanism\n// A -> B: a person with a t_a token from A can mint a token of B (B can potentially mark t_a as redeemed on mint)\nM0 -> N1 -> M1 -> M2 -> ... -> Mk -> N2 -> O1 -> O2 -> ... -> Oj -> N1\n```\nIt would be difficult to implement checks that catch such behaviors, but documentation of these scenarios in the comments would be beneficial.\n\n**OpenSea:** Added error `TokenGatedDropAllowedNftTokenCannotBeDropToken()` and added comments for scenario 2. See commit 0a91de9.",
+    "contest_id": "",
+    "contest_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Seadrop-Spearbit-Security-Review.pdf",
+    "contest_prize_txt": "",
+    "finders_count": 3,
+    "firm_logo_square": "spearbit_square.png",
+    "firm_name": "Spearbit",
+    "general_score": 4,
+    "github_link": "",
+    "id": "6841",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Sawmon and Natalie"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Dravee"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Harikrishnan Mulackal"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Business Logic"
+        }
+      }
+    ],
+    "kind": "PDF",
+    "pdf_link": "https://solodit-bucket.s3.amazonaws.com/storage/reports/spearbit/Seadrop-Spearbit-Security-Review.pdf",
+    "pdf_page_from": 12,
+    "protocol_id": "113",
+    "protocol_name": "SeaDrop",
+    "protocols_protocol": {
+      "name": "SeaDrop",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Leveraged Farming"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "token-gated-drops-with-a-self-allowed-erc721seadrop-or-a-variant-of-that-can-lead-to-the-drop-getting-spearbit-seadrop-pdf",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Seadrop-Spearbit-Security-Review.pdf",
+    "sponsor_link": "",
+    "sponsor_name": "",
+    "summary": "\nThis bug report is regarding a scenario where an actor with only 1 token from an allowed NFT can drain Token Gated Drops that are happening simultaneously or back to back. There are two scenarios that have been mentioned in the report. In the first scenario, an ERC721SeaDrop is registered as an allowedNftToken for itself. An actor can drain the self-registered token gated drop by following the steps: (1) The actor already owns or buys an N0token t0with wallet w0. (2) During D0, the actor mints an Ntoken t0with wallet w0passing N0,t0tomintAllowedTokenHolder and transfer t0to another wallet if necessary to avoid the max mint per wallet limit (call this wallet w1which could still be w0). (3) Once Dstarts or if it is already started, the actor mints another Ntoken t1with w1passing N,t0tomintAllowedTokenHolder and transfers t1to another wallet if necessary to avoid the max mint per wallet limit (call this wallet w2which could still be w1). (4) Repeat step 3 with the new parameters till we hit the maxTokenSupplyForStage limit for D.\n\nIn the second scenario, two ERC721SeaDrop tokens are doing a simultaneous token gated drop promotion. An actor can drain these 2 drops till one of them hits maxTokenSupplyForStage limit by following the steps: (1) Wallet <w> already holds token <t> from N1. (2) While ( have not reached N1.maxTokenSupplyForStage or N2.maxTokenSupplyForStage): w = newWalletIfMaxMintReached(N1, w, t) # this also transfers t to the new wallet. (3) W = newWalletIfMaxMintReached(N2, w, t) # this also transfers t to the new wallet. (4) T = seaDrop.mintAllowedTokenHolder(N2, f, w, {N1, [t]}) (5) T = seaDrop.mintAllowedTokenHolder(N1, f, w, {N2, [t]}).\n\nThe severity of this bug is medium risk. OpenSea suggested to add an error TokenGatedDropAll",
+    "title": "Token gated drops with a self-allowed ERC721SeaDrop or a variant of that can lead to the drop getting drained by one person."
+  }
+}

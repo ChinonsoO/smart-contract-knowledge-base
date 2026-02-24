@@ -1,0 +1,61 @@
+{
+  "entry_id": "reentrancy/cross_function_reentrancy#27395",
+  "category": "reentrancy",
+  "subcategory": "cross_function_reentrancy",
+  "vulnerability_pattern": "Cross-Function Reentrancy via Deferred State Update",
+  "exploit_instance": {
+    "protocol": "Real Wagmi #2",
+    "loss": "Complete vault drainage through duplicated liquidation refunds",
+    "date": "2023-10",
+    "severity": "HIGH",
+    "entry_function": "repay()",
+    "steps": [
+      "Create liquidatable borrowing position using custom callback token as collateral",
+      "Initiate liquidation via repay() which performs token swap before updating storage state",
+      "Reenter takeOverDebt() during swap callback while original borrowing state remains intact",
+      "Transfer position ownership to secondary address allowing liquidation to proceed simultaneously",
+      "Complete repay() which refunds LP funds to liquidator despite position remaining active",
+      "Liquidate same position again from secondary address to withdraw double the backing funds"
+    ],
+    "code_snippet": "LiquidityManager.sol _v3SwapExactInput (swap during repay) -> LiquidityBorrowingManager.sol takeOverDebt() (no nonReentrant modifier)"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Borrowing storage state must not be modified before the external call (swap)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Target function (takeOverDebt) must lack reentrancy protection modifier",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Key removal operation must not revert when removing non-existent entries",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The liquidation function executes an external token swap before updating the internal borrowing state",
+    "A malicious custom token implements a callback hook that transfers execution control to the attacker during the swap",
+    "The attacker calls a secondary state-dependent function which validates against the unmodified borrowing state",
+    "Position ownership transfers to a new address while the original liquidation transaction continues execution",
+    "The original function resumes and refunds liquidation proceeds based on the stale state assumption",
+    "The same position remains active on the new address, enabling a second liquidation that creates a vault deficit"
+  ],
+  "metadata": {
+    "solodit_id": "27395",
+    "source_link": "https://github.com/sherlock-audit/2023-10-real-wagmi-judging/issues/76",
+    "quality_score": 5,
+    "tags": [
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:48:13.959544+00:00",
+    "title": "H-2: Adversary can reenter takeOverDebt() during liquidation to steal vault funds",
+    "impact": "HIGH"
+  }
+}

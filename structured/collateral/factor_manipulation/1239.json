@@ -1,0 +1,66 @@
+{
+  "entry_id": "collateral/factor_manipulation#1239",
+  "category": "collateral",
+  "subcategory": "factor_manipulation",
+  "vulnerability_pattern": "reserve-payout based on manipulable spot reserves enabling engineered loss compensation",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Drain of insurance/reserve funds via artificially inflated impermanent-loss compensation; attacker profits after repaying flash loan minus fees/slippage",
+    "date": "2021-12",
+    "severity": "HIGH",
+    "entry_function": "VaderPoolV2.burn",
+    "steps": [
+      "Maintain an LP position long enough for loss protection to become substantial (scales up to 100% over time).",
+      "Take a flash loan of a large amount of one pool asset.",
+      "Swap against the pool with the flash-loaned funds to heavily skew spot reserves and the implied price.",
+      "Call burn/remove liquidity so the loss-compensation formula (based on current reserves) computes an artificially large impermanent loss.",
+      "Receive reserve payout in the reserve/insurance token, then optionally re-add liquidity and swap back to restore pool balance, repaying the flash loan and keeping excess payout as profit."
+    ],
+    "code_snippet": "function burn(...) external returns (...) {\n    // burn computes impermanent loss using current pool reserves\n    // and routes a compensation payout from a reserve to the LP\n    (uint256 reserve0, uint256 reserve1,) = getReserves();\n    uint256 il = VaderMath.calculateImpermanentLoss(reserve0, reserve1, ...);\n    // router then pays il in reserve token to LP\n    // reserve.pay(lp, il);\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must be a liquidity provider with a position eligible for impermanent-loss protection payout.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Protection must have accrued (e.g., linear vesting up to full coverage over ~1 year) to make the payout large enough to exceed fees/slippage.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must be able to access sufficient short-term capital (flash loan) to materially skew reserves and the spot price used in the payout calculation.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Impermanent-loss payout is computed from instantaneous reserves/spot price without manipulation-resistant pricing (e.g., TWAP/oracle), and a reserve holds enough funds to pay out.",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The protocol refunds impermanent loss to LPs from a reserve when liquidity is burned/removed.",
+    "The impermanent-loss amount is computed using the pool's current reserves, which reflect the current spot price and can be changed by trades.",
+    "A flash loan enables an attacker to temporarily perform large swaps that skew reserves within a single transaction/block, inflating the computed impermanent loss for their LP position.",
+    "By burning liquidity during this manipulated state, the attacker triggers an oversized reserve payout while their underlying LP value can be restored by reversing trades, leaving net profit after fees.",
+    "Using a manipulation-resistant price source (TWAP/oracle) would decouple payout computation from transient reserve manipulation and prevent this factor-manipulation drain."
+  ],
+  "metadata": {
+    "solodit_id": "1239",
+    "source_link": "https://code4rena.com/reports/2021-12-vader",
+    "quality_score": 4,
+    "tags": [
+      "Flash Loan",
+      "Lending Pool"
+    ],
+    "ingested_at": "2026-02-18T18:52:14.182020+00:00",
+    "title": "[H-06] LPs of VaderPoolV2 can manipulate pool reserves to extract funds from the reserve.",
+    "impact": "HIGH"
+  }
+}

@@ -1,0 +1,66 @@
+{
+  "entry_id": "reentrancy/cross_contract_reentrancy#5643",
+  "category": "reentrancy",
+  "subcategory": "cross_contract_reentrancy",
+  "vulnerability_pattern": "read-only-reentrancy-cross-contract",
+  "exploit_instance": {
+    "protocol": "Sentiment",
+    "loss": "Unfair liquidation of user collateral with extraction of liquidation premiums (e.g., $100k+ profit per attack cycle)",
+    "date": "2022-12",
+    "severity": "HIGH",
+    "entry_function": "remove_liquidity",
+    "steps": [
+      "Flash borrow substantial WETH (e.g., 14k ETH) and convert to native ETH",
+      "Deposit ETH into Curve wstETH-ETH pool via add_liquidity to receive LP tokens",
+      "Initiate remove_liquidity which transfers ETH to attacker before updating pool's internal balances",
+      "Reenter via receive() function while pool state is inconsistent and liquidate target accounts using manipulated virtual_price",
+      "Complete liquidity removal, swap seized collateral back to ETH, and repay flash loan"
+    ],
+    "code_snippet": "function startAttack() external payable {\n    // 1. Deposit\n    uint256[2] memory dep = [amt, 0];\n    POOL.add_liquidity{value: amt}(dep, 1);\n    // 2. Withdraw triggers reentrancy\n    uint256[2] memory dep2 = [uint256(0), uint256(0)];\n    POOL.remove_liquidity(LP.balanceOf(address(this)), dep2);\n}\nreceive() external payable {\n    // 3. Reenter here with manipulated virtual_price\n    // liquidate accounts using fakeSentimentPrice()\n}"
+  },
+  "constraints": [
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must control sufficient capital (achievable via flash loans) to manipulate virtual_price by significant margin (>40% price suppression viable)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Exploitation must occur during reentrant window after ETH transfer but before Curve pool updates internal balances and total supply",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Target accounts must hold the vulnerable Curve LP token (wstETH-ETH) as collateral with non-zero borrow positions",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Liquidation transaction must execute atomically within the same reentrant call before remove_liquidity completes state updates",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Curve's remove_liquidity implementation sends native ETH to recipient before updating pool reserves and burning LP tokens, creating a temporary state inconsistency",
+    "During reentrancy, get_virtual_price() calculates price using stale totalSupply versus actual reserves, returning artificially deflated value (as low as 9% of true price)",
+    "Sentiment's StableCurveEthOracle reads this manipulated virtual_price to determine collateral value, triggering false undercollateralization verdicts in RiskEngine",
+    "Attacker liquidates healthy positions during the price depression window, seizing collateral at discounts and profiting from liquidation incentives",
+    "Upon reentrancy exit, Curve completes state updates restoring virtual_price to normal, allowing attacker to swap seized assets and repay flash loans with net profit"
+  ],
+  "metadata": {
+    "solodit_id": "5643",
+    "source_link": "https://github.com/sherlock-audit/2022-12-sentiment-judging/issues/7",
+    "quality_score": 5,
+    "tags": [
+      "Read-only Reentrancy",
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:28:09.389734+00:00",
+    "title": "H-1: H-01 wstETH-ETH Curve LP Token Price can be manipulated to Cause Unexpected Liquidations",
+    "impact": "HIGH"
+  }
+}

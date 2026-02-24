@@ -1,0 +1,60 @@
+{
+  "entry_id": "reentrancy/cross_function_reentrancy#5825",
+  "category": "reentrancy",
+  "subcategory": "cross_function_reentrancy",
+  "vulnerability_pattern": "Reentrancy via ERC777 Token Hook Callback",
+  "exploit_instance": {
+    "protocol": "SIZE",
+    "loss": "Theft of funds from auction treasury via accounting manipulation",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "createAuction",
+    "steps": [
+      "Attacker registers ERC777TokensSender interface implementer in ERC1820Registry for their address",
+      "Attacker calls createAuction using ERC777 token with transfer tax as base token",
+      "During token transfer, the tokensToSend hook triggers before balance updates, calling back into createAuction",
+      "Reentrant execution creates additional auction with same initial capital while tax reduces actual received amount",
+      "Sum of recorded auction deposits exceeds actual contract balance, allowing attacker to withdraw excess from global pool"
+    ],
+    "code_snippet": "function tokensToSend(address operator, address from, address to, uint256 amount, bytes calldata userData, bytes calldata operatorData) external{\n    if(entry == 0){\n        entry += 1;\n        amount_cut_tax = baseToSell / 2;\n        seller.createAuction(amount_cut_tax, ...);\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Target function lacks reentrancy guard (ReentrancyGuard)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker can register interface implementer in ERC1820Registry",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Base token implements ERC777 with deflationary/tax mechanism",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Function performs external token transfer (with callback hook) before establishing final state consistency",
+    "ERC777 standard executes arbitrary attacker code via tokensToSend hook prior to transfer completion",
+    "Transfer tax creates discrepancy between recorded deposit amount and actual tokens received by contract",
+    "Reentrant call creates multiple auction records while consuming less actual capital due to tax burn",
+    "Accounting inflation allows attacker to withdraw unbacked funds from contract global pool"
+  ],
+  "metadata": {
+    "solodit_id": "5825",
+    "source_link": "https://code4rena.com/reports/2022-11-size",
+    "quality_score": 5,
+    "tags": [
+      "ERC777",
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:54:07.013121+00:00",
+    "title": "[M-04] Auction created by ERC777 Tokens with tax can be stolen by re-entrancy attack",
+    "impact": "MEDIUM"
+  }
+}

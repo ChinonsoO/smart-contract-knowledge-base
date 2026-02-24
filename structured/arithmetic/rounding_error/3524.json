@@ -1,0 +1,58 @@
+{
+  "entry_id": "arithmetic/rounding_error#3524",
+  "category": "arithmetic",
+  "subcategory": "rounding_error",
+  "vulnerability_pattern": "Timestamp-to-identifier rounding mismatch allows bypassing time-validity checks, enabling creation of instruments whose effective (rounded) expiry is in the past despite passing an unrounded future-expiry requirement.",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Bypass of future-expiry restriction; ability to mint tokens that are immediately redeemable, enabling potential downstream arbitrage/losses for integrators.",
+    "date": "2022-11",
+    "severity": "HIGH",
+    "entry_function": "BondFixedTermTeller.create()",
+    "steps": [
+      "Wait until after the start of a new rounding bucket (e.g., later in the same day) such that the latest rounded expiry boundary is already in the past relative to current time.",
+      "Call create() with expiry_ set to block.timestamp + 1 (or any value slightly in the future) so the unrounded check `expiry_ >= block.timestamp` passes.",
+      "Inside getTokenId(), the expiry_ is rounded down to the bucket start (e.g., day boundary), producing a tokenId whose associated effective expiry is earlier that day and thus already in the past.",
+      "Redeem the minted tokens immediately because the tokenId maps to an expiry that has already elapsed."
+    ],
+    "code_snippet": "if (expiry_ < block.timestamp) revert Teller_InvalidParams();\n// later: getTokenId() rounds expiry down to the day boundary, so a slightly-future expiry_ can map to a past effective expiry"
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "Caller must choose an expiry_ slightly in the future while current time is sufficiently after the rounding boundary such that rounding down maps to an already-past effective expiry.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The system derives token identity (tokenId) from expiry_ using floor rounding to a coarse time unit (e.g., 1 day), and redemption logic relies on the rounded effective expiry.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker can call the public creation function that accepts a user-supplied expiry_ parameter.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The contract enforces `expiry_ >= block.timestamp` using the raw user-provided timestamp, implying only future expiries should be mintable.",
+    "Token identity and/or stored expiry is derived by rounding the provided expiry down to a fixed interval (day), creating a mismatch between the checked value and the effective value used later.",
+    "A timestamp slightly in the future can round down into the prior interval, yielding an effective expiry that is already in the past.",
+    "Because redemption checks operate on the rounded effective expiry (via tokenId mapping), the newly minted tokens can be redeemed immediately, violating the intended invariant and enabling downstream economic exploits."
+  ],
+  "metadata": {
+    "solodit_id": "3524",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 4,
+    "tags": [
+      "Bond",
+      "Time Rounding"
+    ],
+    "ingested_at": "2026-02-18T18:10:41.352842+00:00",
+    "title": "H-1: Fixed Term Teller tokens can be created with an expiry in the past",
+    "impact": "HIGH"
+  }
+}

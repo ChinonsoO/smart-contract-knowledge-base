@@ -1,0 +1,59 @@
+{
+  "entry_id": "dos/gas_limit#30022",
+  "category": "dos",
+  "subcategory": "gas_limit",
+  "vulnerability_pattern": "Unbounded state growth in a size-limited on-chain storage account causes deposits to revert once capacity is exhausted, creating a permanent denial of service.",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Permanent loss of availability for new deposits (protocol functionality blocked) at low cost.",
+    "date": "2023-12",
+    "severity": "HIGH",
+    "entry_function": "deposit()",
+    "steps": [
+      "Identify that each successful call to deposit() appends new entries to multiple persistent storage mappings/arrays.",
+      "Call deposit() repeatedly using the minimum possible position size (dust) to minimize capital required.",
+      "Repeat until the PDA-backed storage account reaches its fixed maximum size (~10 KiB), after which further writes fail.",
+      "Observe that subsequent deposit() calls revert/fail permanently because storage cannot grow and no automatic cleanup occurs."
+    ],
+    "code_snippet": "// Each deposit grows persistent storage (positionAccounts + two maps)\nfunction deposit(...) external {\n    // ...\n    positionAccounts.push(positionAccount);\n    mapPositionAccountPdaAta[positionAccount] = pdaAta;\n    mapPositionAccountLiquidity[positionAccount] = liquidity;\n    // ...\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The program uses a data account with a fixed maximum allocated size (~10 KiB) that cannot be reallocated in the current toolchain, so storage growth eventually hits a hard limit.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Any external account can call deposit() and cause new storage entries to be created (no restrictive access control preventing spam deposits).",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "There is no meaningful minimum position size enforced, so an attacker can perform many deposits with dust amounts plus transaction fees (under ~$10 total claimed).",
+      "required": false,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The contract stores deposit-related data by appending/inserting new elements into multiple persistent storage structures on every deposit.",
+    "The underlying storage account is a PDA data account created with a hard maximum size around 10 KiB, limiting total storable state.",
+    "Because state growth is unbounded with respect to the number of deposits and there is no cleanup/resizing, repeated deposits will deterministically exhaust capacity.",
+    "Once capacity is exhausted, future deposit() calls must fail due to inability to write additional state, resulting in a permanent denial of service for new deposits at low attacker cost."
+  ],
+  "metadata": {
+    "solodit_id": "30022",
+    "source_link": "https://code4rena.com/reports/2023-12-autonolas",
+    "quality_score": 4,
+    "tags": [
+      "DOS",
+      "Denial-Of-Service",
+      "Storage Collision"
+    ],
+    "ingested_at": "2026-02-18T19:04:53.826966+00:00",
+    "title": "[H-01] Permanent DOS in `liquidity_lockbox` for under $10",
+    "impact": "HIGH"
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "entry_id": "reentrancy/cross_function_reentrancy#3383",
+  "category": "reentrancy",
+  "subcategory": "cross_function_reentrancy",
+  "vulnerability_pattern": "Cross-function reentrancy via external swap callback enabling fee evasion",
+  "exploit_instance": {
+    "protocol": "Mover",
+    "loss": "Exchange fee evasion (fee amount on large swaps)",
+    "date": "2022-10",
+    "severity": "MEDIUM",
+    "entry_function": "CardTopupPermit",
+    "steps": [
+      "Attacker initiates entry function with minimal amount, triggering external swap call to DEX aggregator that executes arbitrary calldata",
+      "During the external swap execution, attacker reenters the same entry function recursively with the actual large target amount before the first swap completes",
+      "Inner execution performs the large swap, calculates and transfers exchangeFee based on balance differences, leaving the contract in an intermediate state",
+      "Control returns to outer execution which incorrectly processes final balances or fee distribution due to confused accounting across nested contexts, allowing attacker to reclaim the fee"
+    ],
+    "code_snippet": "HardenedTopupProxy.sol#L336-L343 (CardTopupPermit entry point without reentrancy guard) calling ExchangeProxy.sol#L160-L185 (executeSwapDirect with external call at L174: swapTarget.call(swapData))"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Entry function lacks reentrancy protection (missing nonReentrant modifier)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "External swap execution allows arbitrary code execution or callbacks into the calling contract",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Fee calculation depends on before/after balance comparison vulnerable to manipulation across reentrant calls",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Identify that executeSwapDirect performs external calls to DEX aggregators which execute user-supplied calldata enabling arbitrary code execution",
+    "Recognize that entry points lack reentrancy guards, permitting recursive calls during the external swap execution",
+    "Analyze that exchangeFee calculation relies on comparing token balances before and after the swap, which can be confused by nested execution contexts",
+    "Conclude that attacker can nest a high-value swap inside a minimal-value swap via reentrancy to manipulate balance-based fee accounting and escape fee payment"
+  ],
+  "metadata": {
+    "solodit_id": "3383",
+    "source_link": "https://github.com/sherlock-audit/2022-10-mover-judging/issues/120",
+    "quality_score": 5,
+    "tags": [
+      "Calldata",
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:50:33.345422+00:00",
+    "title": "M-1: `exchangeFee` can be escaped",
+    "impact": "MEDIUM"
+  }
+}

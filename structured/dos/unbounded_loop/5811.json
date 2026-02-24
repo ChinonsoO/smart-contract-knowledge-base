@@ -1,0 +1,60 @@
+{
+  "entry_id": "dos/unbounded_loop#5811",
+  "category": "dos",
+  "subcategory": "unbounded_loop",
+  "vulnerability_pattern": "Unbounded linear search over dynamic storage array causing gas exhaustion",
+  "exploit_instance": {
+    "protocol": "Juicebox",
+    "loss": "Denial of service; high-value payments permanently revert; temporary funds locking during redemption",
+    "date": "2022-10",
+    "severity": "MEDIUM",
+    "entry_function": "recordMintBestAvailableTier",
+    "steps": [
+      "Project owner registers a large number of contribution tiers (e.g., 1000+) increasing the storage array size toward the theoretical limit of 2^16-1",
+      "User submits a payment with a leftover amount exceeding the highest tier's contribution floor, forcing the algorithm to scan the entire dataset",
+      "The entry function iterates linearly through all stored tiers performing storage reads (SLOAD) to find the best available match",
+      "Accumulated gas consumption from the unbounded loop exceeds the block gas limit, triggering an out-of-gas revert",
+      "Transaction fails permanently for high-value inputs while low-value inputs (which trigger early exit) continue to succeed"
+    ],
+    "code_snippet": "function recordMintBestAvailableTier(...) {\n  for (uint256 i = maxTierId; i != 0; i--) {\n    // Linear iteration over all tiers\n    // Storage reads accumulate gas costs\n    if (_tierContributionFloor[i] <= _amount) {\n      return i;\n    }\n  }\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Storage array must contain sufficiently large number of elements (e.g., >1000 tiers) to accumulate gas costs exceeding block limit",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Input amount must exceed the highest threshold in the array to prevent early loop termination and force full traversal",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Entity with administrative privileges must have populated the array with maximum or near-maximum elements",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The implementation uses a linear search algorithm (O(n) complexity) over a dynamic storage array without pagination or limits",
+    "Each iteration performs expensive storage read operations (SLOAD) costing 2100 gas cold or 100 gas warm, which accumulate linearly with array size",
+    "When the search value exceeds all stored thresholds, the loop cannot exit early and must traverse the entire array of up to 65,535 elements",
+    "Total gas consumption exceeds the Ethereum block gas limit (approximately 30M), causing an out-of-gas exception and transaction revert",
+    "This creates a selective denial of service where the system remains functional for small inputs but fails permanently for large inputs, breaking core protocol functionality"
+  ],
+  "metadata": {
+    "solodit_id": "5811",
+    "source_link": "https://code4rena.com/reports/2022-10-juicebox",
+    "quality_score": 4,
+    "tags": [
+      "Broken Loop",
+      "DOS"
+    ],
+    "ingested_at": "2026-02-19T00:02:21.440769+00:00",
+    "title": "[M-04] Iterations over all tiers in recordMintBestAvailableTier can render system unusable",
+    "impact": "MEDIUM"
+  }
+}

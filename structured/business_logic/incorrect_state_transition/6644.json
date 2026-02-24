@@ -1,0 +1,59 @@
+{
+  "entry_id": "business_logic/incorrect_state_transition#6644",
+  "category": "business_logic",
+  "subcategory": "incorrect_state_transition",
+  "vulnerability_pattern": "Incorrect state transition where risk and liquidation eligibility use a stale principal-based underlying balance that is not updated for accrued yield, causing the system to transition healthy positions into a liquidatable state prematurely",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Premature liquidation of user positions due to understated underlying value (users lose position value/fees due to early liquidation)",
+    "date": "2023-02",
+    "severity": "HIGH",
+    "entry_function": "getPositionRisk()",
+    "steps": [
+      "User opens a position and deposits underlying via lend(), which sets and increments pos.underlyingAmount only by deposited principal.",
+      "Time passes and the deposited underlying accrues interest/yield in the vault, increasing the true redeemable amount/value of the underlying exposure.",
+      "A liquidation check calls getPositionRisk(), which values the underlying using oracle.getUnderlyingValue(pos.underlyingToken, pos.underlyingAmount) based on the stale principal amount.",
+      "Because underlyingValue is understated, the liquidation ratio calculation crosses underlyingLiqThreshold earlier than it should, and the system marks the position liquidatable and can liquidate it prematurely."
+    ],
+    "code_snippet": "uint256 cv = oracle.getUnderlyingValue(\n    pos.underlyingToken,\n    pos.underlyingAmount\n);\n\n// Liquidatable if:\n// ((borrowsValue - collateralValue) / underlyingValue) >= underlyingLiqThreshold"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "pos.underlyingAmount is only updated on deposit (lend()) and does not track accrued interest/yield; risk logic relies on this stored amount",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Sufficient time (or yield accrual) must pass so that the difference between principal and true underlying value becomes material",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "The position is near the liquidation threshold such that understating underlyingValue is enough to push the computed ratio above underlyingLiqThreshold",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Liquidation eligibility depends on a ratio that divides by underlyingValue, making correct underlying valuation critical to state transitions between healthy and liquidatable.",
+    "The implementation computes underlyingValue from pos.underlyingAmount, which represents deposited principal rather than current claimable underlying including accrued interest.",
+    "As yield accrues, the true underlying value increases while the stored amount remains constant, so the system systematically undervalues the position's underlying component.",
+    "Undervaluation decreases the denominator in the liquidation condition, inflating the computed ratio and causing the contract to transition the position into a liquidatable state earlier than warranted.",
+    "Therefore, users can be liquidated prematurely even though their actual underlying position value should keep them above the liquidation threshold."
+  ],
+  "metadata": {
+    "solodit_id": "6644",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic",
+      "Liquidation"
+    ],
+    "ingested_at": "2026-02-18T18:32:12.137726+00:00",
+    "title": "H-7: Users can be liquidated prematurely because calculation understates value of underlying position",
+    "impact": "HIGH"
+  }
+}

@@ -1,0 +1,438 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="token_integration" subcategory="nonstandard_approve">
+  <vulnerability category="token_integration" subcategory="nonstandard_approve">
+    <pattern>Unconditional token transfer to arbitrary recipient addresses without handling recipient blacklist restrictions, causing atomic transaction failure in batch processing flows</pattern>
+    <exploit>
+      <protocol>Real Wagmi</protocol>
+      <loss>Forced loan default, inability to repay without emergency closure intervention</loss>
+      <date>2023-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>repay</entry_function>
+      <steps>
+        <step index="1">Borrower initiates repayment transaction to restore liquidity and pay accumulated fees to creditors</step>
+        <step index="2">Protocol iterates through loans and calculates liquidityOwnerReward for each creditor</step>
+        <step index="3">Protocol attempts to transfer holdToken (e.g., USDC/USDT) directly from vault to creditor address using transferToken</step>
+        <step index="4">Creditor address is blacklisted by the holdToken contract, causing the transfer to revert</step>
+        <step index="5">Revert propagates through the repayment function, failing the entire transaction and preventing loan closure</step>
+        <step index="6">Borrower is forced into default state as they cannot complete repayment while the creditor remains blacklisted</step>
+      </steps>
+      <code_snippet>Vault(VAULT_ADDRESS).transferToken(cache.holdToken, creditor, liquidityOwnerReward);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">holdToken implements a blacklist mechanism (e.g., USDC, USDT)</precondition>
+      <precondition type="state" level="REQUIRED">creditor address is blacklisted by the holdToken contract</precondition>
+      <precondition type="economic" level="REQUIRED">liquidityOwnerReward is greater than 0 (fees are owed to the creditor)</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Certain ERC20 tokens like USDC and USDT maintain a blacklist of addresses that are prohibited from sending or receiving tokens</step>
+      <step index="2">The repayment logic performs direct transfers of fee tokens to creditor addresses within an atomic transaction without checking blacklist status or using defensive patterns like try-catch</step>
+      <step index="3">If any creditor in the repayment batch is blacklisted, the token transfer reverts, causing the entire atomic repayment transaction to fail due to lack of isolation between creditor payments</step>
+      <step index="4">This creates a permanent denial of service for the borrower, who cannot repay their loan or avoid default while the blacklisted creditor remains in the payment path</step>
+      <step index="5">The root cause is the assumption that all token transfers to arbitrary addresses will succeed, failing to account for non-standard token behaviors like centralized blacklists</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>27401</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-10-real-wagmi-judging/issues/83</source_link>
+      <quality_score>4</quality_score>
+      <tags>Blacklisted, USDC, USDT</tags>
+      <ingested_at>2026-02-19T03:38:29.636583+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="token_integration" subcategory="nonstandard_approve">
+    <pattern>cross_chain_nft_approval_state_persistence</pattern>
+    <exploit>
+      <protocol>stake.link</protocol>
+      <loss>Theft of bridged reSDL lock (NFT)</loss>
+      <date>2023-12</date>
+      <severity>HIGH</severity>
+      <entry_function>handleOutgoingRESDL</entry_function>
+      <steps>
+        <step index="1">Attacker approves their alt account for the reSDL lock NFT on the source chain</step>
+        <step index="2">Attacker bridges the lock to another chain (burning/locking it on source), which deletes ownership but fails to clear the approval mapping</step>
+        <step index="3">Victim receives the lock on destination chain and later bridges it back to the source chain with the same token ID</step>
+        <step index="4">Attacker's alt account uses the lingering approval to transfer the lock from victim back to the attacker</step>
+      </steps>
+      <code_snippet>function handleOutgoingRESDL(address _sender, uint256 _lockId, address _sdlReceiver) external onlyCCIPController onlyLockOwner(_lockId, _sender) returns (Lock memory) { Lock memory lock = locks[_lockId]; delete locks[_lockId].amount; delete lockOwners[_lockId]; balances[_sender] -= 1; // Missing: delete tokenApprovals[_lockId]; uint256 totalAmount = lock.amount + lock.boostAmount; effectiveBalances[_sender] -= totalAmount; effectiveBalances[ccipController] += totalAmount; sdlToken.safeTransfer(_sdlReceiver, lock.amount); emit OutgoingRESDL(_sender, _lockId); return lock; }</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Token approval mapping persists in storage after token ownership is deleted during bridge operation</precondition>
+      <precondition type="access" level="REQUIRED">Attacker previously owned the token and set approval for an alternate address before bridging</precondition>
+      <precondition type="timing" level="REQUIRED">Victim must bridge the token back to the original chain where stale approval remains active</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">ERC721 tokens maintain approval state in a mapping indexed by tokenId separate from ownership</step>
+      <step index="2">Cross-chain bridging operations typically destroy or lock tokens on the source chain but may not clear all associated auxiliary state</step>
+      <step index="3">If the approval is not explicitly deleted during the bridge-out operation, it remains valid in storage for that tokenId</step>
+      <step index="4">When the token is later bridged back to the source chain with the same tokenId, the stale approval grants the previously approved address unauthorized rights to transfer the token from the new owner</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>29738</solodit_id>
+      <source_link>https://github.com/Cyfrin/2023-12-stake-link</source_link>
+      <quality_score>5</quality_score>
+      <tags>Approve, Cross Chain</tags>
+      <ingested_at>2026-02-19T03:39:26.564671+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="token_integration" subcategory="nonstandard_approve">
+    <pattern>Conflated Approval Mapping for Distinct Operations</pattern>
+    <exploit>
+      <protocol>Olympus DAO</protocol>
+      <loss>Unauthorized withdrawal without loan bookkeeping (accounting discrepancy)</loss>
+      <date>2022-08</date>
+      <severity>MEDIUM</severity>
+      <entry_function>withdrawReserves()</entry_function>
+      <steps>
+        <step index="1">Policy obtains loan approval via setApprovalFor() which sets withdrawApproval mapping</step>
+        <step index="2">Policy invokes withdrawReserves() rather than getLoan() to extract funds</step>
+        <step index="3">_checkApproval() validates the withdrawal against the shared approval mapping without operation-type verification</step>
+        <step index="4">Funds transfer succeeds without registering the transaction as an outstanding loan in treasury bookkeeping</step>
+      </steps>
+      <code_snippet>withdrawApproval mapping shared between withdrawReserves() and getLoan(); _checkApproval() subtracts amount without distinguishing operation type</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Target policy has active loan approval balance in withdrawApproval mapping</precondition>
+      <precondition type="access" level="REQUIRED">Caller is a registered policy with treasury access permissions</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Treasury holds sufficient token reserves to fulfill the withdrawal amount</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The treasury contract utilizes a singular withdrawApproval state variable to govern both loan and withdrawal operations</step>
+      <step index="2">The internal _checkApproval function validates spending limits and decrements allowance without inspecting the operation context or call path</step>
+      <step index="3">Because loan and withdrawal approvals share the same state namespace, a policy authorized for loans can invoke withdrawal functions which bypass loan registration logic</step>
+      <step index="4">This architectural conflation allows policies to extract funds while circumventing debt tracking mechanisms, creating accounting inconsistencies</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3233</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-08-olympus</source_link>
+      <quality_score>4</quality_score>
+      <tags>Approve, Business Logic</tags>
+      <ingested_at>2026-02-19T03:40:01.860353+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="token_integration" subcategory="nonstandard_approve">
+    <pattern>approve_without_reset_to_zero</pattern>
+    <exploit>
+      <protocol>Notional</protocol>
+      <loss>N/A</loss>
+      <date>2022-09</date>
+      <severity>MEDIUM</severity>
+      <entry_function>checkApprove</entry_function>
+      <steps>
+        <step index="1">Identify a token with non-standard approve behavior (e.g., USDT) that requires zero allowance before setting new value</step>
+        <step index="2">Ensure the contract has an existing non-zero allowance for the target spender from previous operations</step>
+        <step index="3">Trigger any vault operation that calls checkApprove to change the allowance to a new non-zero value</step>
+        <step index="4">The approve call reverts due to non-zero existing allowance, causing transaction failure and denial of service</step>
+      </steps>
+      <code_snippet>IEIP20NonStandard(address(token)).approve(spender, amount);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Existing token allowance for spender is non-zero</precondition>
+      <precondition type="access" level="REQUIRED">Token implements non-standard approve requiring zero reset (e.g., USDT)</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">New allowance value differs from current allowance</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Non-standard ERC20 tokens like USDT enforce that approve() can only be called when current allowance is zero to prevent race conditions</step>
+      <step index="2">The checkApprove utility function directly calls approve() without first setting allowance to zero</step>
+      <step index="3">After initial approval, subsequent approval attempts with non-zero values will revert on USDT</step>
+      <step index="4">This breaks core vault functionality including trading and liquidity operations that rely on token approvals</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3342</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-09-notional-judging/issues/59</source_link>
+      <quality_score>5</quality_score>
+      <tags>Approve, USDT</tags>
+      <ingested_at>2026-02-19T03:40:34.831921+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="token_integration" subcategory="nonstandard_approve">
+    <pattern>Arbitrary From Parameter in Delegated Withdrawal</pattern>
+    <exploit>
+      <protocol>Rage Trade</protocol>
+      <loss>Theft of approved vault tokens</loss>
+      <date>2022-10</date>
+      <severity>HIGH</severity>
+      <entry_function>withdrawToken</entry_function>
+      <steps>
+        <step index="1">User approves the periphery contract to spend their junior vault shares via standard ERC20/ERC4626 approval</step>
+        <step index="2">Attacker calls withdrawToken() or redeemToken() specifying the victim's address as the 'from' parameter and attacker-controlled receiver address</step>
+        <step index="3">Contract executes withdrawal from victim's balance to attacker without validating that msg.sender is the victim</step>
+      </steps>
+      <code_snippet>function withdrawToken(
+    address from,
+    address token,
+    address receiver,
+    uint256 sGlpAmount
+) external returns (uint256 amountOut) {
+    // user has approved periphery to use junior vault shares
+    dnGmxJuniorVault.withdraw(sGlpAmount, address(this), from);
+    // Missing authorization: require(msg.sender == from)
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Victim must have granted token approval to the periphery contract</precondition>
+      <precondition type="state" level="REQUIRED">Victim must hold a positive balance of vault tokens</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">For partial approvals, attacker must frontrun the legitimate withdrawal transaction</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The periphery contract provides utility functions for withdrawing from an underlying ERC4626 vault on behalf of users</step>
+      <step index="2">The withdrawToken and redeemToken functions accept a 'from' parameter to identify the token owner but fail to verify that msg.sender equals the from address</step>
+      <step index="3">While the underlying vault checks that the periphery has approval from the owner, it does not verify the initiator of the call</step>
+      <step index="4">Consequently, any caller can invoke these functions to drain tokens from any address that has granted approval to the periphery contract</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3511</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-10-rage-trade-judging/issues/79</source_link>
+      <quality_score>4</quality_score>
+      <tags>Approve, Front-Running</tags>
+      <ingested_at>2026-02-19T03:41:07.158727+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="token_integration" subcategory="nonstandard_approve">
+    <pattern>Missing approval for auxiliary conversion contract</pattern>
+    <exploit>
+      <protocol>Illuminate</protocol>
+      <loss>Permanent freezing of user principal funds</loss>
+      <date>2022-10</date>
+      <severity>HIGH</severity>
+      <entry_function>redeem()</entry_function>
+      <steps>
+        <step index="1">User deposits underlying to mint PTs via the affected protocol integration</step>
+        <step index="2">Upon maturity, redeem() is called to burn PTs and redeem underlying from external protocol</step>
+        <step index="3">Contract receives intermediate compounding tokens but lacks ERC20 allowance for the Converter contract</step>
+        <step index="4">Call to convert() reverts due to insufficient allowance, permanently locking underlying assets</step>
+      </steps>
+      <code_snippet>IConverter(converter).convert(compounding, u, IERC20(compounding).balanceOf(address(this)));</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Converter contract is configured but target token allowance remains zero</precondition>
+      <precondition type="access" level="REQUIRED">Token approval function restricted to specific authorized roles preventing emergency resolution</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Protocol integration requires converting intermediate tokens to underlying via an external Converter contract</step>
+      <step index="2">The Converter requires explicit ERC20 approval to transfer tokens from the main contract balance</step>
+      <step index="3">No approval transaction is executed for the specific compounding tokens used by this integration</step>
+      <step index="4">The existing approval mechanism is access-controlled and not callable by standard users or admin</step>
+      <step index="5">Therefore redemption transactions inevitably revert, resulting in permanent freezing of deposited funds</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3723</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-10-illuminate-judging/issues/117</source_link>
+      <quality_score>4</quality_score>
+      <tags>Approve</tags>
+      <ingested_at>2026-02-19T03:41:53.214150+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="token_integration" subcategory="nonstandard_approve">
+    <pattern>erc721_approve_permission_escalation</pattern>
+    <exploit>
+      <protocol>Holograph</protocol>
+      <loss>Unauthorized NFT transfer via approval chaining</loss>
+      <date>2022-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>approve</entry_function>
+      <steps>
+        <step index="1">Token owner grants approval to intermediary address for specific token ID</step>
+        <step index="2">Intermediary address invokes approve to grant secondary approval to attacker address</step>
+        <step index="3">Attacker uses acquired approval to transfer token to their own wallet</step>
+      </steps>
+      <code_snippet>_isApproved(msg.sender, tokenId)</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Target token is owned by a legitimate owner</precondition>
+      <precondition type="access" level="REQUIRED">Intermediary address holds token-specific approval but lacks operator status (setApprovalForAll)</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Contract implementation conflates token-specific approval with operator permissions in access control check</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">EIP-721 specification restricts approve function callers to token owners and authorized operators only</step>
+      <step index="2">Implementation incorrectly permits token-specific approved addresses to grant further approvals via _isApproved() check</step>
+      <step index="3">Approved address escalates privileges by approving attacker, bypassing intended access control constraints</step>
+      <step index="4">Attacker exploits elevated permissions to execute unauthorized token transfer</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5612</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-10-holograph</source_link>
+      <quality_score>4</quality_score>
+      <tags>Approve, ERC721</tags>
+      <ingested_at>2026-02-19T03:42:35.151509+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="token_integration" subcategory="nonstandard_approve">
+    <pattern>Orphaned Unlimited Approvals on External Contract Migration</pattern>
+    <exploit>
+      <protocol>Redacted Cartel</protocol>
+      <loss>Potential theft of full GMX balance or permanent contract dysfunction</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>configureGmxState</entry_function>
+      <steps>
+        <step index="1">Attacker compromises or obtains control of the previous stakedGmx contract address which retains unlimited GMX approval</step>
+        <step index="2">Protocol migrates to a new stakedGmx address and owner calls configureGmxState, granting max approval to the new address but failing to revoke approval from the compromised old address</step>
+        <step index="3">Attacker invokes transferFrom on the old stakedGmx contract to drain all GMX tokens from the vulnerable contract using the lingering unlimited approval</step>
+      </steps>
+      <code_snippet>gmx.safeApprove(address(stakedGmx), type(uint256).max);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Previous external contract address holds non-zero token allowance</precondition>
+      <precondition type="state" level="REQUIRED">safeApprove implementation reverts when current allowance is non-zero and new allowance is non-zero</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Attacker controls or compromises the previous external contract address</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">OpenZeppelin's safeApprove prevents changing allowance from non-zero to non-zero to mitigate front-running vectors, requiring explicit zero-reset first</step>
+      <step index="2">The configureGmxState function updates the stakedGmx state variable and approves the new address without first resetting the allowance of the previous address to zero</step>
+      <step index="3">This leaves unlimited spending approval active for the old contract address even after migration to a new address</step>
+      <step index="4">If the old address is compromised or malicious, it can drain the contract's token balance at any time, or subsequent reconfiguration attempts will revert due to safeApprove's non-zero to non-zero restriction</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6046</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-11-redactedcartel</source_link>
+      <quality_score>5</quality_score>
+      <tags>Approve Max</tags>
+      <ingested_at>2026-02-19T03:43:05.857775+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="token_integration" subcategory="nonstandard_approve">
+    <pattern>unrestricted_erc20_approval_to_arbitrary_address</pattern>
+    <exploit>
+      <protocol>LI.FI</protocol>
+      <loss>Theft of ERC20 tokens held by contract</loss>
+      <date/>
+      <severity>MEDIUM</severity>
+      <entry_function>Bridge facet functions (e.g., startBridgeTokensViaAcross, startBridgeTokensViaAmarok, swapAndStartBridgeTokensViaAnyswap)</entry_function>
+      <steps>
+        <step index="1">Attacker identifies ERC20 tokens held by the diamond contract (e.g., dust from failed transactions or direct transfers)</step>
+        <step index="2">Attacker calls a bridge function specifying the held token address and their own controlled address as the router/spender parameter</step>
+        <step index="3">The facet executes maxApproveERC20 granting infinite allowance to the attacker-controlled address for the specified token</step>
+        <step index="4">Attacker invokes transferFrom on the token contract using the granted allowance to extract tokens from the diamond</step>
+      </steps>
+      <code_snippet>LibAsset.maxApproveERC20(IERC20(token), router, amount);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Contract must hold non-zero balance of the target ERC20 token</precondition>
+      <precondition type="access" level="REQUIRED">Attacker can call public/external bridge functions with arbitrary router and token parameters</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">Token allowance for the attacker is not already at maximum (type(uint256).max)</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Bridge facet functions accept user-provided token and router addresses without validation against a whitelist</step>
+      <step index="2">LibAsset.maxApproveERC20 is invoked with these arbitrary parameters granting infinite spending allowance to the specified router</step>
+      <step index="3">If the diamond contract holds any ERC20 tokens (dust or trapped funds), the approved malicious address can spend them on behalf of the contract</step>
+      <step index="4">This enables unauthorized extraction of contract-held assets via manipulated approval targets</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7054</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/LIFI-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Approve, Validation</tags>
+      <ingested_at>2026-02-19T03:43:46.701241+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="token_integration" subcategory="nonstandard_approve">
+    <pattern>nonstandard_token_approve_nonzero_allowance_revert</pattern>
+    <exploit>
+      <protocol>Gauntlet</protocol>
+      <loss>Denial of service (deposit blocking)</loss>
+      <date/>
+      <severity>MEDIUM</severity>
+      <entry_function>depositToken</entry_function>
+      <steps>
+        <step index="1">Contract approves spender (e.g., Balancer vault) to transfer tokens using safeApprove</step>
+        <step index="2">Spender partially consumes allowance leaving residual non-zero amount due to rounding</step>
+        <step index="3">Subsequent deposit attempts to approve new amount while existing allowance is non-zero</step>
+        <step index="4">Non-standard token (e.g., USDT) reverts on approve with non-zero allowance, blocking deposits</step>
+      </steps>
+      <code_snippet>token.safeApprove(address(bVault), amount);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Token allowance for the spender is greater than zero</precondition>
+      <precondition type="state" level="REQUIRED">Token implements non-standard approve that reverts when current allowance is non-zero (e.g., USDT)</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">Previous interaction did not fully consume the approved allowance to exactly zero</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Non-standard ERC20 tokens like USDT implement approve() to revert if the current allowance is non-zero to prevent front-running</step>
+      <step index="2">The depositToken function uses safeApprove which internally calls the token's approve method with the new amount</step>
+      <step index="3">If the spender fails to reduce the allowance to exactly zero (e.g., due to rounding errors), the allowance remains positive</step>
+      <step index="4">The next call to safeApprove attempts to change a non-zero allowance to another value, triggering the revert in USDT-like tokens</step>
+      <step index="5">This results in a permanent denial of service for the deposit functionality until the allowance is manually zeroed</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7097</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Gauntlet-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>4</quality_score>
+      <tags>SafeApprove, USDT</tags>
+      <ingested_at>2026-02-19T03:44:28.485745+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="token_integration" subcategory="nonstandard_approve">
+    <pattern>missing_zero_approval_reset_for_nonstandard_tokens</pattern>
+    <exploit>
+      <protocol>Connext</protocol>
+      <loss>0</loss>
+      <date>N/A</date>
+      <severity>Medium</severity>
+      <entry_function>xcall</entry_function>
+      <steps>
+        <step index="1">User initiates cross-chain operation involving a non-standard ERC20 token (e.g., USDT) via entry function</step>
+        <step index="2">Contract attempts to increase token allowance using safeIncreaseAllowance without first resetting approval to zero</step>
+        <step index="3">Transaction reverts because token requires existing allowance to be zero before new non-zero approval</step>
+        <step index="4">Cross-chain bridge operation fails, resulting in denial of service for the specific token transfer</step>
+      </steps>
+      <code_snippet>contract BridgeFacet is BaseConnextFacet {
+    function xcall(XCallArgs calldata _args) external payable nonReentrant whenNotPaused returns (bytes32) {
+        ...
+        safeIncreaseAllowance(IERC20(bridged), address(s.bridgeRouter), bridgedAmt);
+        ...
+    }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Token contract implements non-standard ERC20 approve behavior requiring allowance to be zero before non-zero approval (e.g., USDT)</precondition>
+      <precondition type="state" level="REQUIRED">Existing allowance between the vulnerable contract and the spender is non-zero from a previous transaction</precondition>
+      <precondition type="access" level="REQUIRED">Function executes safeIncreaseAllowance or approve without prior safeApprove(..., 0)</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Standard ERC20 tokens allow increasing allowance directly, but non-standard tokens like USDT require resetting allowance to 0 first to prevent front-running</step>
+      <step index="2">The vulnerable code paths use safeIncreaseAllowance directly without checking or resetting the current allowance state</step>
+      <step index="3">If a previous operation left a residual allowance (e.g., partial pull by external pool), the subsequent safeIncreaseAllowance call will revert</step>
+      <step index="4">This creates a permanent denial of service for the affected token until the allowance is manually cleared or the code is patched to include safeApprove(..., 0)</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7236</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Connext-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>USDT</tags>
+      <ingested_at>2026-02-19T03:45:19.564593+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="token_integration" subcategory="nonstandard_approve">
+    <pattern>Asset-share approval confusion in ERC4626 vault routing operations</pattern>
+    <exploit>
+      <protocol>Astaria</protocol>
+      <loss>0</loss>
+      <date>N/A</date>
+      <severity>Medium</severity>
+      <entry_function>redeemMax, redeem, withdraw</entry_function>
+      <steps>
+        <step index="1">User invokes redeemMax (or redeem/withdraw) on the router contract to redeem vault shares</step>
+        <step index="2">Router incorrectly approves the underlying asset (WETH) instead of vault shares for the vault contract</step>
+        <step index="3">Vault contract attempts to pull vault shares from the router using safeTransferFrom during the redeem execution</step>
+        <step index="4">Transaction reverts due to insufficient allowance for vault shares (approval was set for wrong token)</step>
+      </steps>
+      <code_snippet>ERC20(vault.asset()).safeApprove(address(vault), amount);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Router contract holds vault shares but lacks approval for the vault to spend them</precondition>
+      <precondition type="access" level="REQUIRED">Vault contract implements standard ERC4626 redeem behavior using transferFrom to collect shares</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">ERC4626 vaults require transferring vault shares (not underlying assets) to the vault contract during redemption operations</step>
+      <step index="2">The router functions incorrectly approve the underlying asset token (vault.asset()) instead of the vault share token</step>
+      <step index="3">When vault.redeem() executes, it invokes safeTransferFrom to pull shares from msg.sender (the router)</step>
+      <step index="4">The approval mismatch between the token approved (underlying asset) and the token actually transferred (vault shares) causes the transfer to revert</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7311</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Astaria-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Approve, ERC4626, WETH</tags>
+      <ingested_at>2026-02-19T03:45:46.640052+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

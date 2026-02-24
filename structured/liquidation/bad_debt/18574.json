@@ -1,0 +1,57 @@
+{
+  "entry_id": "liquidation/bad_debt#18574",
+  "category": "liquidation",
+  "subcategory": "bad_debt",
+  "vulnerability_pattern": "Incorrect signed arithmetic validation in liquidation minimum debt check",
+  "exploit_instance": {
+    "protocol": "Notional V3",
+    "loss": "Accumulation of bad debt from unliquidatable positions below minimum borrow size",
+    "date": "2023-03",
+    "severity": "HIGH",
+    "entry_function": "liquidation function in vault valuation",
+    "steps": [
+      "Identify vault account with debt greater than minimum borrow size",
+      "Execute partial liquidation with deposit amount calculated to leave remaining debt positive but below minimum borrow threshold",
+      "Exploit incorrect signed arithmetic check that validates (-debt - deposit) < minBorrow instead of (abs(debt) - deposit) > minBorrow",
+      "Leave account with dust debt that is economically unprofitable to liquidate, creating protocol bad debt"
+    ],
+    "code_snippet": "require(\n    h.debtOutstanding[currencyIndex].sub(depositUnderlyingInternal) < minBorrowSize,\n    \"Must Liquidate All Debt\"\n);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Target account debt outstanding must be greater than minimum borrow size",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Partial liquidation deposit must leave remaining debt greater than zero but less than minimum borrow size",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Caller must be able to initiate liquidation (liquidator)",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The debtOutstanding value is stored as a negative signed integer while depositUnderlyingInternal and minBorrowSize are positive values",
+    "The validation incorrectly subtracts the positive deposit from the negative debt, resulting in a more negative number that erroneously satisfies the less-than comparison against minBorrowSize",
+    "This allows partial liquidations that leave remaining debt below the minimum borrow threshold to pass validation when they should revert, violating the intended invariant",
+    "Consequently, accounts are left with dust debt balances that are economically unprofitable to liquidate, leading to accumulation of bad debt and potential protocol insolvency"
+  ],
+  "metadata": {
+    "solodit_id": "18574",
+    "source_link": "https://github.com/sherlock-audit/2023-03-notional-judging/issues/194",
+    "quality_score": 4,
+    "tags": [
+      "Liquidation"
+    ],
+    "ingested_at": "2026-02-19T01:02:45.422714+00:00",
+    "title": "H-7: Possible to liquidate past the debt outstanding above the min borrow without liquidating the entire debt outstanding",
+    "impact": "HIGH"
+  }
+}

@@ -1,0 +1,60 @@
+{
+  "entry_id": "price_manipulation/oracle_stale_price#6354",
+  "category": "price_manipulation",
+  "subcategory": "oracle_stale_price",
+  "vulnerability_pattern": "Stale oracle price consumption without freshness validation against round metadata or update timestamp",
+  "exploit_instance": {
+    "protocol": "Tigris Trade",
+    "loss": "Price verification bypass allowing execution of trades at prices deviating from current market rates",
+    "date": "2022-12",
+    "severity": "MEDIUM",
+    "entry_function": "TradingLibrary.verifyPrice",
+    "steps": [
+      "Attacker initiates trade when off-chain price significantly deviates from current market price but remains within tolerance of a stale oracle price",
+      "Price verification function retrieves oracle price using interface that does not expose round ID or timestamp metadata",
+      "Contract validates off-chain price against stale oracle price within configured tolerance threshold",
+      "Trade executes based on invalid price comparison that would have failed against current market data"
+    ],
+    "code_snippet": "if (_chainlinkEnabled && _chainlinkFeed != address(0)) {\n    int256 assetChainlinkPriceInt = IPrice(_chainlinkFeed).latestAnswer();\n    if (assetChainlinkPriceInt != 0) {\n        uint256 assetChainlinkPrice = uint256(assetChainlinkPriceInt) * 10**(18 - IPrice(_chainlinkFeed).decimals());\n        require(\n            _priceData.price < assetChainlinkPrice+assetChainlinkPrice*2/100 &&\n            _priceData.price > assetChainlinkPrice-assetChainlinkPrice*2/100, \"!chainlinkPrice\"\n        );\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Oracle price feed contains stale data where answeredInRound < roundId or updatedAt is significantly outdated",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Deviation between off-chain price and current market price exceeds protocol tolerance (2%) but matches stale oracle price within tolerance",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Caller can initiate transactions triggering oracle price validation",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Protocol implements price verification by comparing off-chain oracle prices against on-chain reference prices with a tolerance check",
+    "The integration uses a deprecated function that returns only the price value without associated round metadata or freshness indicators",
+    "Absence of round ID comparison (answeredInRound >= roundId) and timestamp validation (updatedAt > 0) prevents detection of stale data propagation",
+    "During market volatility or network congestion, reference price updates may lag, causing the contract to validate against outdated reference data",
+    "This validation gap allows prices deviating significantly from current market rates to be accepted if they align with stale reference data, compromising price integrity"
+  ],
+  "metadata": {
+    "solodit_id": "6354",
+    "source_link": "https://code4rena.com/reports/2022-12-tigris",
+    "quality_score": 5,
+    "tags": [
+      "Chainlink",
+      "Oracle",
+      "Stale Price"
+    ],
+    "ingested_at": "2026-02-19T02:03:43.656266+00:00",
+    "title": "[M-24] Chainlink price feed is not sufficiently validated and can return stale price",
+    "impact": "MEDIUM"
+  }
+}

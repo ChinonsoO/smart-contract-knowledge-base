@@ -1,0 +1,65 @@
+{
+  "entry_id": "arithmetic/rounding_error#6296",
+  "category": "arithmetic",
+  "subcategory": "rounding_error",
+  "vulnerability_pattern": "Rounding/truncation mismatch between value used for debt/price calculation and value actually transferred, causing payer to cover a fractional amount but receive only the truncated integer amount",
+  "exploit_instance": {
+    "protocol": "Sherlock (Ajna)",
+    "loss": "Taker pays quote tokens to cover debt for fractional ERC721 collateral (e.g., 1.9) but receives only the truncated whole-unit collateral (e.g., 1.0), with the remaining fraction effectively retained by the borrower",
+    "date": "2023-01",
+    "severity": "HIGH",
+    "entry_function": "Auctions.take() -> Auctions._take()",
+    "steps": [
+      "A borrower ends up with fractional (18-decimal) ERC721 collateral balance due to prior partial bucketTake-style operations that do not round the collateral amount.",
+      "A taker calls take() specifying an integer amount of collateral to take (whole 1e18 units), while the borrower's available collateral includes a fractional amount (e.g., 1.9e18).",
+      "Internal flow calculations compute debt/quote required using the fractional collateral amount (min(borrowerCollateral, takerRequestedCollateral) = 1.9e18).",
+      "In the ERC721 branch, the collateral amount to transfer is truncated to a whole-unit multiple of 1e18 (e.g., 1.9e18 -> 1.0e18) without recomputing the previously calculated debt/quote amounts.",
+      "The taker pays based on the pre-truncation (fractional) collateral but only receives the truncated collateral, and the fractional remainder is not delivered to the taker."
+    ],
+    "code_snippet": "vars = _calculateTakeFlowsAndBondChange(Maths.min(params_.collateral, params_.takeCollateral), ...);\n...\nif (params_.poolType == uint8(PoolType.ERC721)) {\n    uint256 collateralTaken = (vars.collateralAmount / 1e18) * 1e18; // rounds down\n\n    if (collateralTaken != vars.collateralAmount && params_.collateral >= collateralTaken + 1e18) {\n        collateralTaken += 1e18;\n        vars.excessQuoteToken = Maths.wmul(collateralTaken - vars.collateralAmount, vars.auctionPrice);\n    }\n\n    vars.collateralAmount = collateralTaken;\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Borrower collateral is fractional in 18-decimal accounting (not an exact multiple of 1e18), e.g., produced by prior partial take logic that subtracts an unrounded fractional collateral amount from the borrower",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Asset type is non-fungible collateral with whole-unit transfer semantics enforced via rounding (collateral amount ultimately transferred must be an integer multiple of 1e18)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Any external caller can invoke the take operation (no privileged access required)",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Auction pricing/debt repayment is computed from the pre-rounded (fractional) collateral amount and not recomputed after rounding, so quote paid is higher than value delivered",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The internal debt/quote calculation uses a collateral amount that can be fractional (min(borrowerCollateral, takerRequestedCollateral)).",
+    "In the ERC721 path, the contract later truncates the collateralAmount to a whole-unit multiple of 1e18 to match ERC721 unit constraints.",
+    "Because the truncation happens after computing repayment flows, the taker\u2019s payment obligation remains based on the larger fractional amount while the delivered collateral is smaller.",
+    "This creates a systematic overpayment/under-delivery condition whenever borrower collateral contains a fractional remainder that cannot be rounded up under the branch condition.",
+    "The fractional remainder effectively stays with the borrower (or at least is not transferred to the taker), so the taker experiences direct economic loss."
+  ],
+  "metadata": {
+    "solodit_id": "6296",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 4,
+    "tags": [
+      "Rounding"
+    ],
+    "ingested_at": "2026-02-18T18:13:36.895407+00:00",
+    "title": "H-10: ERC721Pool's take will proceed with truncated collateral amount and full debt when borrower's collateral is fractional",
+    "impact": "HIGH"
+  }
+}

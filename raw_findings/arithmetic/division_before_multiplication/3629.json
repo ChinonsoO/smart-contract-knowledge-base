@@ -1,0 +1,94 @@
+{
+  "assignment": {
+    "category": "arithmetic",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "arithmetic.division_before_multiplication"
+    ],
+    "subcategory": "division_before_multiplication"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2022-11-buffer-judging/issues/95 \n\n## Found by \nCh\\_301\n\n## Summary\n _fee() function is wrongly implemented in the code so the protocol will get fewer fees and the trader will earn more\n\n## Vulnerability Detail\n```solidity\n        (uint256 unitFee, , ) = _fees(10**decimals(), settlementFeePercentage);\n        amount = (newFee * 10**decimals()) / unitFee;\n```\nlet's say we have:\n`newFee` 100 USDC\nUSDC Decimals is 6\n`settlementFeePercentage` is 20% ==> 200\n\nThe `unitFee` will be 520_000\n\n`amount` = (100 * 1_000_000) / 520_000 \n`amount` = 192 USDC\nWhich is supposed to be  `amount` = 160 USDC\n\n## Impact\nThe protocol will earn fees less than expected\n\n## Code Snippet\n```solidity\n       function checkParams(OptionParams calldata optionParams)\n        external\n        view\n        override\n        returns (\n            uint256 amount,\n            uint256 revisedFee,\n            bool isReferralValid\n        )\n    {\n        require(\n            assetCategory != AssetCategory.Forex ||\n                isInCreationWindow(optionParams.period),\n            \"O30\"\n        );\n\n        uint256 maxAmount = getMaxUtilization();\n\n        // Calculate the max fee due to the max txn limit\n        uint256 maxPerTxnFee = ((pool.availableBalance() *\n            config.optionFeePerTxnLimitPercent()) / 100e2);\n        uint256 newFee = min(optionParams.totalFee, maxPerTxnFee);\n\n        // Calculate the amount here from the new fees\n        uint256 settlementFeePercentage;\n        (\n            settlementFeePercentage,\n            isReferralValid\n        ) = _getSettlementFeePercentage(\n            referral.codeOwner(optionParams.referralCode),\n            optionParams.user,\n            _getbaseSettlementFeePercentage(optionParams.isAbove),\n            optionParams.traderNFTId\n        );\n        (uint256 unitFee, , ) = _fees(10**decimals(), settlementFeePercentage);\n        amount = (newFee * 10**decimals()) / unitFee;\n\n```\nhttps://github.com/bufferfinance/Buffer-Protocol-v2/blob/83d85d9b18f1a4d09c728adaa0dde4c37406dfed/contracts/core/BufferBinaryOptions.sol#L318-L353\n\n```solidity\n    function _fees(uint256 amount, uint256 settlementFeePercentage)\n        internal\n        pure\n        returns (\n            uint256 total,\n            uint256 settlementFee,\n            uint256 premium\n        )\n    {\n        // Probability for ATM options will always be 0.5 due to which we can skip using BSM\n        premium = amount / 2;\n        settlementFee = (amount * settlementFeePercentage) / 1e4;\n        total = settlementFee + premium;\n    }\n\n```\nhttps://github.com/bufferfinance/Buffer-Protocol-v2/blob/83d85d9b18f1a4d09c728adaa0dde4c37406dfed/contracts/core/BufferBinaryOptions.sol#L424-L437\n\n## Tool used\n\nManual Review\n\n## Recommendation\nThe `_fee()` function needs to calculate the fees in this way\n```solidity\ntotal_fee = (5000 * amount)/ (10000 - sf)\n```",
+    "contest_id": "24",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/24",
+    "contest_prize_txt": "21800 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 1,
+    "github_link": "https://github.com/sherlock-audit/2022-11-buffer-judging/issues/95",
+    "id": "3629",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Ch\\_301"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Wrong Math"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "100",
+    "protocol_name": "Buffer Finance",
+    "protocols_protocol": {
+      "name": "Buffer Finance",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield Aggregator"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Options Vault"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "m-3-the-_fee-function-is-wrongly-implemented-in-the-code-sherlock-buffer-finance-buffer-finance-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Buffer Finance",
+    "summary": "\nThis bug report is about an issue found in the code of the Buffer Protocol v2. The issue is with the `_fee()` function which is implemented incorrectly. This leads to the protocol earning fewer fees than expected and the trader earning more. The code snippet included in the report shows how the function is currently implemented. The impact of this bug is that the protocol will earn fewer fees than expected. The bug was found by manual review and the recommendation is to implement the `_fee()` function in this way: `total_fee = (5000 * amount)/ (10000 - sf)`.",
+    "title": "M-3: The `_fee()` function is wrongly implemented in the code"
+  }
+}

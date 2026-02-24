@@ -1,0 +1,99 @@
+{
+  "assignment": {
+    "category": "arithmetic",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "arithmetic.division_before_multiplication"
+    ],
+    "subcategory": "division_before_multiplication"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\n<https://github.com/code-423n4/2022-11-paraspace/blob/c6820a279c64a299a783955749fdc977de8f0449/paraspace-core/contracts/misc/UniswapV3OracleWrapper.sol#L245>\n\nUniswapV3OracleWrapper is responsible for price feed of UniswapV3 NFT tokens. Its getTokenPrice() is used by the health check calculation in GenericLogic.\n\ngetTokenPrice gets price from the oracle and then uses it to calculate value of its liquidity.\n\n    function getTokenPrice(uint256 tokenId) public view returns (uint256) {\n        UinswapV3PositionData memory positionData = getOnchainPositionData(\n            tokenId\n        );\n        PairOracleData memory oracleData = _getOracleData(positionData);\n        (uint256 liquidityAmount0, uint256 liquidityAmount1) = LiquidityAmounts\n            .getAmountsForLiquidity(\n                oracleData.sqrtPriceX96,\n                TickMath.getSqrtRatioAtTick(positionData.tickLower),\n                TickMath.getSqrtRatioAtTick(positionData.tickUpper),\n                positionData.liquidity\n            );\n        (\n            uint256 feeAmount0,\n            uint256 feeAmount1\n        ) = getLpFeeAmountFromPositionData(positionData);\n        return\n            (((liquidityAmount0 + feeAmount0) * oracleData.token0Price) /\n                10**oracleData.token0Decimal) +\n            (((liquidityAmount1 + feeAmount1) * oracleData.token1Price) /\n                10**oracleData.token1Decimal);\n    }\n\nIn `_getOracleData`,  sqrtPriceX96 of the holding is calculated, using square root of token0Price and token1Price, corrected for difference in decimals. In case they have same decimals, this is the calculation:\n\n    if (oracleData.token1Decimal == oracleData.token0Decimal) {\n        // multiply by 10^18 then divide by 10^9 to preserve price in wei\n        oracleData.sqrtPriceX96 = uint160(\n            (SqrtLib.sqrt(\n                ((oracleData.token0Price * (10**18)) /\n                    (oracleData.token1Price))\n            ) * 2**96) / 1E9\n        );\n\nThe issue is that the inner calculation, could be 0, making the whole expression zero, although price is not.\n\n    ((oracleData.token0Price * (10**18)) /\n                            (oracleData.token1Price))\n\nThis expression will be 0 if `oracleData.token1Price > token0Price * 10**18`. This is not far fetched, as there is massive difference in prices of different ERC20 tokens due to tokenomic models. For example, WETH (18 decimals) is `$1300`, while BTT (18 decimals) is `$0.00000068`.\n\nThe price is represented using X96 type, so there is plenty of room to fit the price between two tokens of different values. It is just that the number is multiplied by 2&ast;&ast;96 too late in the calculation, after the division result is zero.\n\nBack in getTokenPrice, the sqrtPriceX96 parameter which can be zero, is passed to `LiquidityAmounts.getAmountsForLiquidity()` to get liquidity values. In case price is zero, the liquidity calculator will assume all holdings are amount0, while in reality they could be all amount1, or a combination of the two.\n\n    function getAmountsForLiquidity(\n        uint160 sqrtRatioX96,\n        uint160 sqrtRatioAX96,\n        uint160 sqrtRatioBX96,\n        uint128 liquidity\n    ) internal pure returns (uint256 amount0, uint256 amount1) {\n        if (sqrtRatioAX96 > sqrtRatioBX96)\n            (sqrtRatioAX96, sqrtRatioBX96) = (sqrtRatioBX96, sqrtRatioAX96);\n        if (sqrtRatioX96 <= sqrtRatioAX96) { <- Always drop here when 0\n            amount0 = getAmount0ForLiquidity(\n                sqrtRatioAX96,\n                sqrtRatioBX96,\n                liquidity\n            );\n        } else if (sqrtRatioX96 < sqrtRatioBX96) {\n            amount0 = getAmount0ForLiquidity(\n                sqrtRatioX96,\n                sqrtRatioBX96,\n                liquidity\n            );\n            amount1 = getAmount1ForLiquidity(\n                sqrtRatioAX96,\n                sqrtRatioX96,\n                liquidity\n            );\n        } else {\n            amount1 = getAmount1ForLiquidity(\n                sqrtRatioAX96,\n                sqrtRatioBX96,\n                liquidity\n            );\n        }\n    }\n\nSince amount0 is the lower value between the two, it is easy to see that the calculated liquidity value will be much smaller than it should be, and as a result the entire Uniswapv3 holding is valuated much lower than it should. Ultimately, it will cause liquidation the moment the ratio between some uniswap pair goes over 10&ast;&ast;18.\n\nFor the sake of completeness, healthFactor is calculated by  `calculateUserAccountData`, which calls `_getUserBalanceForUniswapV3`, which queries the oracle with `_getTokenPrice`.\n\n### Impact\n\nUniswapV3 tokens of certain pairs will be wrongly valued, leading to liquidations.\n\n### Proof of Concept\n\n1.  Alice deposits a uniswap v3 liquidity token as collateral in ParaSpace (Pair A/B)\n2.  Value of B rises in comparison to A. Now PriceB = PriceA &ast; 10&ast;&ast;18\n3.  sqrtPrice resolves to 0, and entire liquidity is taken as A liquidity. In reality, price is between tickUpper and tickLower of the uniswap token. B tokens are not taken into consideration.\n4.  Liquidator Luke initiates liquidation of Alice. Alice may lose her NFT collateral although she has kept her position healthy.\n\n### Recommended Mitigation Steps\n\nMultiply by 2&ast;&ast;96 before the division operation in sqrtPriceX96 calculation.\n\n\n\n***\n\n",
+    "contest_id": "186",
+    "contest_link": "https://code4rena.com/contests/2022-11-paraspace-contest",
+    "contest_prize_txt": "$192,500 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 5,
+    "github_link": "https://github.com/code-423n4/2022-11-paraspace-findings/issues/486",
+    "id": "15982",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Trust"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Precision Loss"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Uniswap"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "94",
+    "protocol_name": "ParaSpace",
+    "protocols_protocol": {
+      "name": "ParaSpace",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Indexes"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "h-09-uniswapv3-tokens-of-certain-pairs-will-be-wrongly-valued-leading-to-liquidations-code4rena-paraspace-paraspace-contest-git",
+    "source_link": "https://code4rena.com/reports/2022-11-paraspace",
+    "sponsor_link": "https://twitter.com/ParaSpace_NFT",
+    "sponsor_name": "ParaSpace",
+    "summary": "\nThis bug report is about an issue with UniswapV3OracleWrapper, which is responsible for price feed of UniswapV3 NFT tokens. The issue is that the calculation for the price of the NFT token could be 0, although the price is not. This is due to a difference in decimals between two tokens. As a result, the liquidity calculator will assume all holdings are amount0, while in reality they could be all amount1, or a combination of the two. This will lead to incorrect valuations of UniswapV3 tokens of certain pairs, which will ultimately cause liquidation of the holding even if it is healthy. The recommended mitigation step is to multiply by 2\\*\\*96 before the division operation in sqrtPriceX96 calculation.",
+    "title": "[H-09] UniswapV3 tokens of certain pairs will be wrongly valued, leading to liquidations"
+  }
+}

@@ -1,0 +1,284 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="frontrunning_mev" subcategory="sandwich_attack">
+  <vulnerability category="frontrunning_mev" subcategory="sandwich_attack">
+    <pattern>dynamic_slippage_calculation_from_manipulated_reserves</pattern>
+    <exploit>
+      <protocol>Gacha_2025-01-27</protocol>
+      <loss>Potential value extraction through forced slippage</loss>
+      <date>2025-01-27</date>
+      <severity>HIGH</severity>
+      <entry_function>_swap()</entry_function>
+      <steps>
+        <step index="1">Attacker monitors mempool for pending transactions with significant swap amounts targeting the vulnerable function</step>
+        <step index="2">Attacker front-runs with a large buy order to inflate the token price within the DEX liquidity pool</step>
+        <step index="3">Victim transaction executes using dynamically calculated minTokens based on the manipulated reserve state</step>
+        <step index="4">Victim receives fewer output tokens than the fair pre-manipulation rate, losing value within the slippage tolerance</step>
+        <step index="5">Attacker back-runs with a sell order at the inflated price, capturing the spread as profit</step>
+      </steps>
+      <code_snippet>    function _swap(
+        address token,
+        uint256 cost
+    ) private returns (uint256 actualTokens) {
+        Storage storage $ = _getOwnStorage();
+        IUniswapV2Router01 uni = IUniswapV2Router01($.uniswapRouter);
+        IUniswapV2Factory factory = IUniswapV2Factory($.uniswapFactory);
+
+        address pair = factory.getPair($.paymentToken, token);
+        (uint256 wethReserve, uint256 tokenReserve, ) = IUniswapV2Pair(pair)
+            .getReserves();
+        if (wethReserve == 0 || tokenReserve == 0) revert InvalidPair();
+
+        uint256 maxTokens = uni.getAmountOut(cost, wethReserve, tokenReserve);
+        uint256 minTokens = Math.mulDiv(maxTokens, 95, 100); // 5% slippage
+
+        address[] memory path = new address[](2);
+        path[0] = $.paymentToken;
+        path[1] = token;
+
+        IERC20($.paymentToken).approve($.uniswapRouter, cost);
+        uint256[] memory amounts = uni.swapExactTokensForTokens(
+            cost,
+            minTokens,
+            path,
+            address(this),
+            block.timestamp + 1
+        );
+        actualTokens = amounts[amounts.length - 1];
+    }</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">DEX liquidity pool must exist with non-zero reserves for both tokens to enable price calculation</precondition>
+      <precondition type="timing" level="REQUIRED">Attacker must be able to observe pending transactions in the mempool before execution</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Slippage tolerance percentage must exceed attacker's gas costs plus minimum profit margin</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The function calculates minimum acceptable output tokens (minTokens) dynamically using getAmountOut based on the current state of DEX reserves</step>
+      <step index="2">On-chain reserve states are mutable and can be manipulated by attackers through front-running transactions that alter pool ratios</step>
+      <step index="3">An attacker can artificially inflate the expected output by pumping the token price before the victim's swap executes, causing getAmountOut to compute a higher baseline</step>
+      <step index="4">The victim's transaction accepts up to 5% slippage, providing a profit window within which the attacker can extract value by sandwiching the trade</step>
+      <step index="5">The attacker reverses their position immediately after the victim's execution, realizing risk-free profit from the temporary price distortion</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>53302</solodit_id>
+      <source_link>https://github.com/pashov/audits/blob/master/team/md/Gacha-security-review_2025-01-27.md</source_link>
+      <quality_score>5</quality_score>
+      <tags>Sandwich Attack</tags>
+      <ingested_at>2026-02-19T00:12:48.815485+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="sandwich_attack">
+    <pattern>Conditional bypass of price stability validation in liquidity management operations enabling sandwich attacks</pattern>
+    <exploit>
+      <protocol>Hyperbloom</protocol>
+      <loss>MEV extraction via sandwich attack and impermanent loss from liquidity provision at manipulated prices</loss>
+      <date>2025-06-24</date>
+      <severity>MEDIUM</severity>
+      <entry_function>withdraw</entry_function>
+      <steps>
+        <step index="1">Attacker deposits dust amount to set lastDeposit timestamp to current block</step>
+        <step index="2">Attacker waits for the next block to ensure block.timestamp differs from lastDeposit</step>
+        <step index="3">Attacker performs a large swap to manipulate the pool price</step>
+        <step index="4">Attacker triggers the withdraw function which internally calls _addLiquidity</step>
+        <step index="5">Strategy adds liquidity at the manipulated price due to bypassed calm period checks, allowing attacker to extract value</step>
+      </steps>
+      <code_snippet>function withdraw(uint256 _amount0, uint256 _amount1) external {
+    _onlyVault();
+    if (block.timestamp == lastDeposit &amp;&amp; !calmAction) _onlyCalmPeriods();
+    // ... transfers ...
+    if (!_isPaused()) _addLiquidity();
+    calmAction = false;
+}
+
+function _addLiquidity() private {
+    // ... calculate liquidity ...
+    if (liquidity &gt; 0 &amp;&amp; amountsOk) {
+        // mints liquidity without calm check
+    } else {
+        if(!calmAction) _onlyCalmPeriods();
+    }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">block.timestamp must not equal lastDeposit (one block must pass after initial deposit)</precondition>
+      <precondition type="state" level="REQUIRED">calmAction boolean must be false to bypass validation in withdraw function</precondition>
+      <precondition type="state" level="REQUIRED">Manipulated price must remain within positionMain tick bounds to skip _onlyCalmPeriods in _addLiquidity</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker must possess sufficient capital to execute the price-manipulating swap and dust deposit</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The withdraw function conditionally checks _onlyCalmPeriods only when block.timestamp equals lastDeposit and calmAction is false</step>
+      <step index="2">An attacker can bypass this validation by depositing dust to update lastDeposit, then waiting one block so the timestamp condition fails</step>
+      <step index="3">After manipulating the pool price through a large swap, the attacker triggers withdraw which calls _addLiquidity to re-add liquidity</step>
+      <step index="4">Inside _addLiquidity, the calm period validation is skipped if the price remains within positionMain tick ranges (amountsOk is true)</step>
+      <step index="5">This allows the strategy to mint liquidity at the manipulated price, creating a sandwich attack vector where the attacker extracts value from the protocol's liquidity provision</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>58277</solodit_id>
+      <source_link>https://github.com/pashov/audits/blob/master/team/md/Hyperbloom-security-review_2025-06-24.md</source_link>
+      <quality_score>4</quality_score>
+      <tags>Sandwich Attack</tags>
+      <ingested_at>2026-02-19T00:13:34.144312+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="sandwich_attack">
+    <pattern>sandwich_attack_on_exchange_rate_update</pattern>
+    <exploit>
+      <protocol>Carapace</protocol>
+      <loss>Approximately 9.09% profit on deposited principal (9,090 underlying tokens on 100,000 deposit in example scenario)</loss>
+      <date>2023-02</date>
+      <severity>HIGH</severity>
+      <entry_function>accruePremiumAndExpireProtections</entry_function>
+      <steps>
+        <step index="1">Attacker monitors mempool for accruePremiumAndExpireProtections transaction that will increase totalSTokenUnderlying by adding accrued premiums</step>
+        <step index="2">Attacker front-runs by calling deposit() to mint sToken shares at the current lower exchange rate before the premium accrual</step>
+        <step index="3">accruePremiumAndExpireProtections() executes, adding premium to totalSTokenUnderlying without minting new shares, thereby increasing the exchange rate</step>
+        <step index="4">Attacker back-runs by calling withdraw() using a previously submitted withdrawal request to redeem shares at the new higher exchange rate</step>
+        <step index="5">Attacker receives more underlying tokens than originally deposited, extracting value from the premium meant for long-term liquidity providers</step>
+      </steps>
+      <code_snippet>function accruePremiumAndExpireProtections() external { ... totalSTokenUnderlying += _accruedPremium; ... } function deposit(uint256 _underlyingAmount, address _receiver) external { ... uint256 _sTokenShares = convertToSToken(_underlyingAmount); totalSTokenUnderlying += _underlyingAmount; _safeMint(_receiver, _sTokenShares); ... } function withdraw(uint256 _sTokenShares) external { ... uint256 _underlyingAmount = convertToUnderlying(_sTokenShares); totalSTokenUnderlying -= _underlyingAmount; _safeTransfer(msg.sender, _underlyingAmount); ... }</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">ProtectionPool must be in a phase allowing deposits (not OpenToBuyers phase)</precondition>
+      <precondition type="timing" level="REQUIRED">Attacker must be able to observe and front-run the accruePremiumAndExpireProtections transaction in the public mempool</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Attacker must have an active withdrawal request submitted at least two cycles prior (or satisfy withdrawal lockup requirements)</precondition>
+      <precondition type="economic" level="AMPLIFYING">Accrued premium amount must exceed transaction costs (gas fees for deposit, accrual trigger, and withdrawal) plus desired profit margin</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The accruePremiumAndExpireProtections function atomically increases totalSTokenUnderlying by adding accrued premiums without minting corresponding new shares</step>
+      <step index="2">This action increases the exchange ratio of underlying tokens per share, effectively distributing value to existing shareholders proportionally</step>
+      <step index="3">An attacker can exploit this by depositing underlying tokens immediately before the accrual execution to obtain shares at the lower pre-accrual exchange rate</step>
+      <step index="4">After the accrual executes and raises the exchange rate, the attacker withdraws the same shares to receive a greater amount of underlying tokens than originally deposited</step>
+      <step index="5">This violates the fair distribution principle by allowing instantaneous arbitrage of the premium accrual mechanism without requiring the attacker to maintain capital exposure for the intended duration</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6621</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-02-carapace-judging/issues/26</source_link>
+      <quality_score>4</quality_score>
+      <tags>Sandwich Attack</tags>
+      <ingested_at>2026-02-19T00:14:21.576703+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="sandwich_attack">
+    <pattern>Liquidity provision to weighted AMM pools without spot price validation or slippage protection allowing value extraction through sandwich attacks</pattern>
+    <exploit>
+      <protocol>Gauntlet</protocol>
+      <loss>Potential value extraction of 330 DAI per example scenario (theoretical demonstration)</loss>
+      <date>N/A</date>
+      <severity>HIGH</severity>
+      <entry_function>deposit()</entry_function>
+      <steps>
+        <step index="1">Attacker front-runs the victim's deposit transaction by swapping into the pool (e.g., 3k DAI for 0.5 WETH), manipulating the spot price from 3k to 12k and creating an artificial imbalance</step>
+        <step index="2">Victim executes the deposit() function, adding liquidity at the manipulated unfavorable price and changing pool weights (e.g., to 0.6/0.4), receiving fewer underlying tokens than fair value</step>
+        <step index="3">Attacker back-runs by swapping back the previously acquired tokens (0.5 WETH) at the new weights to extract profit (e.g., receiving 3.33k DAI for a net gain of 330 DAI)</step>
+      </steps>
+      <code_snippet>AeraVaultV1.sol#L402-L453 (deposit), AeraVaultV1.sol#L456-L514 (withdraw)</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">Attacker must possess sufficient capital to significantly move the pool spot price and pay associated swap fees</precondition>
+      <precondition type="timing" level="REQUIRED">Attacker must be able to order transactions immediately before and after the victim's transaction within the same block</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">Pool must not have external oracle-informed spot price updates enabled that would prevent manipulation</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The deposit and withdraw functions interact with AMM pools without validating spot prices against external references or enforcing price boundaries</step>
+      <step index="2">Large deposits create predictable price impact that MEV searchers can exploit by monitoring the mempool</step>
+      <step index="3">By front-running with a swap that skews the token ratio, the attacker forces the victim to deposit at an artificially inflated or deflated price</step>
+      <step index="4">The victim's transaction executes at the manipulated state, resulting in suboptimal entry price and weight adjustments</step>
+      <step index="5">The attacker back-runs to arbitrage the pool back to equilibrium, capturing the price difference as risk-free profit</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7088</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Gauntlet-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Sandwich Attack, Slippage</tags>
+      <ingested_at>2026-02-19T00:15:15.799369+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="sandwich_attack">
+    <pattern>unsafe_spot_price_usage</pattern>
+    <exploit>
+      <protocol>Connext</protocol>
+      <loss>Complete drainage of native token reserves from vault</loss>
+      <date>N/A</date>
+      <severity>HIGH</severity>
+      <entry_function>reimburseLiquidityFees</entry_function>
+      <steps>
+        <step index="1">Attacker manipulates DEX spot price by executing a large trade to skew the exchange rate (e.g., pushing 1 ETH = 0.1 USDC)</step>
+        <step index="2">When reimburseLiquidityFees is called, getInGivenExpectedOut queries the manipulated spot price and returns an inflated amount of native tokens required (e.g., 1000 ETH for 100 USDC)</step>
+        <step index="3">SponsorVault executes swapExactIn using the inflated amount, selling native tokens at the artificially bad rate and transferring adopted tokens to the receiver</step>
+        <step index="4">Attacker executes a back-run transaction to buy back native tokens at the now-depressed price, profiting from the price difference and draining vault funds</step>
+      </steps>
+      <code_snippet>function reimburseLiquidityFees(
+    address _token,
+    uint256 _liquidityFee,
+    address _receiver
+) external override onlyConnext returns (uint256) {
+    ...
+    uint256 amountIn = tokenExchange.getInGivenExpectedOut(_token, _liquidityFee);
+    amountIn = currentBalance &gt;= amountIn ? amountIn : currentBalance;
+    // sponsored fee may end being less than _liquidityFee due to slippage
+    sponsoredFee = tokenExchange.swapExactIn{value: amountIn}(_token, msg.sender);
+    ...
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">DEX spot price must be manipulable by attacker (sufficient liquidity to skew price or flash loan availability)</precondition>
+      <precondition type="access" level="REQUIRED">SponsorVault must hold sufficient native token balance to cover the inflated manipulated price</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Profit from price manipulation must exceed transaction costs (gas fees and swap fees)</precondition>
+      <precondition type="timing" level="REQUIRED">Attack must be executed as a sandwich (front-run and back-run) around the vault's swap transaction</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Identify that the contract queries DEX spot price via getInGivenExpectedOut to determine input amount for token swaps</step>
+      <step index="2">Recognize that AMM spot prices are instantly manipulable through large trades without oracle or TWAP protection</step>
+      <step index="3">Determine that manipulated spot price causes getInGivenExpectedOut to return significantly higher native token amounts than fair market value</step>
+      <step index="4">Conclude that the vault will overpay in native tokens during swapExactIn execution, allowing attackers to extract value through sandwich arbitrage</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7214</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Connext-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Sandwich Attack</tags>
+      <ingested_at>2026-02-19T00:15:59.411227+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="sandwich_attack">
+    <pattern>Oracle Update Sandwich Attack</pattern>
+    <exploit>
+      <protocol>Olympus</protocol>
+      <loss>Arbitrage profit extraction via repeated vault manipulation</loss>
+      <date>2023-03</date>
+      <severity>HIGH</severity>
+      <entry_function>withdraw</entry_function>
+      <steps>
+        <step index="1">Attacker manipulates AMM pool price to match the pre-update oracle price by executing a large swap</step>
+        <step index="2">Attacker deposits liquidity into the vault at the manipulated price, front-running the oracle update transaction</step>
+        <step index="3">Oracle update executes, changing the reference price to reflect the post-manipulation market value</step>
+        <step index="4">Attacker withdraws liquidity from the vault, receiving the full expected amount calculated based on the new oracle price and capturing the arbitrage spread</step>
+      </steps>
+      <code_snippet>uint256 wstethOhmPrice = manager.getTknOhmPrice();
+uint256 expectedWstethAmountOut = (ohmAmountOut * wstethOhmPrice) / _OHM_DECIMALS;
+uint256 wstethToReturn = wstethAmountOut &gt; expectedWstethAmountOut
+    ? expectedWstethAmountOut
+    : wstethAmountOut;
+if (wstethAmountOut &gt; wstethToReturn)
+    wsteth.safeTransfer(TRSRY(), wstethAmountOut - wstethToReturn);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">Oracle update transaction must be pending in mempool with predictable price deviation threshold (e.g., 0.5%) triggering the update</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker must possess sufficient capital to move AMM pool price to match the pre-update oracle threshold</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">AMM pool liquidity must be manipulable such that single transactions can significantly alter price ratios</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The vault implements arbitrage protection by comparing actual output amounts against expected values calculated using current oracle prices</step>
+      <step index="2">Oracle updates are threshold-based and occur only after price deviations exceed a specific tolerance, creating a predictable update window</step>
+      <step index="3">An attacker can predict the upcoming oracle price based on the threshold and manipulate the AMM pool to match the pre-update price before the update executes</step>
+      <step index="4">By sandwiching the oracle update transaction, the attacker ensures the vault's protection mechanism uses the old price for entry and the new price for exit calculations</step>
+      <step index="5">This temporal manipulation bypasses the arbitrage protection, allowing the attacker to extract value from the price discrepancy between the manipulated pool state and the updated oracle reference</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>8715</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-03-olympus-judging/issues/1</source_link>
+      <quality_score>5</quality_score>
+      <tags>Oracle, Sandwich Attack</tags>
+      <ingested_at>2026-02-19T00:16:41.933310+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

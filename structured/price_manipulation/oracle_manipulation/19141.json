@@ -1,0 +1,58 @@
+{
+  "entry_id": "price_manipulation/oracle_manipulation#19141",
+  "category": "price_manipulation",
+  "subcategory": "oracle_manipulation",
+  "vulnerability_pattern": "Missing Stale Price Validation in Chainlink Oracle Integration",
+  "exploit_instance": {
+    "protocol": "USSD - Autonomous Secure Dollar",
+    "loss": "0 (Potential incorrect collateral valuation and rebalancing)",
+    "date": "2023-05",
+    "severity": "MEDIUM",
+    "entry_function": "StableOracleDAI.getPriceUSD()",
+    "steps": [
+      "Attacker monitors for oracle feed staleness due to network congestion, aggregator downtime, or market closure conditions",
+      "Protocol queries latestRoundData() and receives a price tuple with an outdated updatedAt timestamp",
+      "Contract uses the stale price for critical calculations such as collateral valuation or rebalancing operations",
+      "Discrepancy between stale oracle price and true market price enables arbitrage or protocol insolvency"
+    ],
+    "code_snippet": "(, int256 price, , , ) = priceFeedDAIETH.latestRoundData();\n\nreturn\n    (wethPriceUSD * 1e18) /\n    ((DAIWethPrice + uint256(price) * 1e10) / 2);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Chainlink aggregator returns stale price data where updatedAt timestamp is significantly older than block.timestamp",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Contract fails to validate the age of the oracle response before consuming the price value",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Price deviation between stale oracle data and actual market price creates arbitrage opportunity or collateral mispricing",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Chainlink price feeds return multiple values including price, roundId, and updatedAt timestamp indicating data freshness",
+    "The vulnerable implementation uses tuple destructuring with empty commas to discard the updatedAt parameter",
+    "Without explicit timestamp validation against block.timestamp or a heartbeat threshold, hours-old or days-old prices may be consumed as current",
+    "Usage of stale prices in collateral calculations leads to incorrect asset valuations, enabling economic attacks on the stablecoin peg"
+  ],
+  "metadata": {
+    "solodit_id": "19141",
+    "source_link": "https://github.com/sherlock-audit/2023-05-USSD-judging/issues/31",
+    "quality_score": 4,
+    "tags": [
+      "Oracle",
+      "Stale Price"
+    ],
+    "ingested_at": "2026-02-19T01:43:45.874082+00:00",
+    "title": "M-1: Calls to Oracles don't check for stale prices",
+    "impact": "MEDIUM"
+  }
+}

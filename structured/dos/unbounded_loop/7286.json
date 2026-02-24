@@ -1,0 +1,62 @@
+{
+  "entry_id": "dos/unbounded_loop#7286",
+  "category": "dos",
+  "subcategory": "unbounded_loop",
+  "vulnerability_pattern": "Permissionless state-modifying operations that mint deterministic unique identifiers enable transaction frontrunning and denial of service against legitimate intended operations",
+  "exploit_instance": {
+    "protocol": "Astaria",
+    "loss": "Denial of service for vault buyout operations, diversion of interest payments to attacker, unauthorized insertion of unregistered actors into protocol lien ownership",
+    "date": "Unknown",
+    "severity": "HIGH",
+    "entry_function": "LienToken.buyoutLien",
+    "steps": [
+      "Vault prepares and submits transaction to VaultImplementation.buyoutLien to acquire a lien with specific terms for a recipient",
+      "Attacker monitors mempool for pending vault buyout transactions and extracts lien parameters including collateralId, vault address, and strategyRoot",
+      "Attacker frontruns by directly calling LienToken.buyoutLien with identical parameters but modified receiver set to attacker address",
+      "Attacker's transaction executes first, minting the deterministic lien ID (computed from parameter hashes) to the attacker instead of the vault recipient",
+      "Vault's transaction subsequently reverts due to existing lien ID conflict or invalid state transition, preventing the vault from completing the intended buyout"
+    ],
+    "code_snippet": "LienActionBuyout({\n    incoming: incomingTerms,\n    position: position,\n    encumber: ILienToken.LienActionEncumber({\n        collateralId: collateralId,\n        amount: incomingTerms.lienRequest.amount,\n        receiver: msg.sender, // address of the attacker\n        lien: ILienToken.Lien({\n            token: address(s.WETH),\n            vault: incomingTerms.lienRequest.strategy.vault,\n            strategyRoot: incomingTerms.lienRequest.merkle.root,\n            collateralId: collateralId,\n            details: details\n        }),\n        stack: stack\n    })\n})"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Target minting function lacks authorization checks allowing arbitrary external invocation without vault registration",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Token identifiers are deterministically generated from transaction parameter hashes enabling prediction and collision",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Network allows transaction ordering manipulation through mempool observation and frontrunning",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "LienToken.buyoutLien is externally accessible without restrictions to registered vaults only",
+    "New lien tokens are minted with IDs computed as keccak256 hashes of their encoding parameters, making them deterministic and unique per parameter set",
+    "Vaults rely on this function to execute buyouts, expecting to receive specific lien IDs based on predetermined parameters",
+    "An attacker can observe pending vault transactions in the mempool and replicate the function call with identical parameters except for the receiver address",
+    "This frontrunning causes the attacker to mint the intended lien ID before the vault's transaction executes",
+    "The vault's subsequent transaction fails due to the lien ID already existing or invalid state transition, resulting in denial of service"
+  ],
+  "metadata": {
+    "solodit_id": "7286",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Astaria-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Access Control",
+      "Business Logic",
+      "DOS"
+    ],
+    "ingested_at": "2026-02-19T00:07:22.136974+00:00",
+    "title": "VaultImplementation.buyoutLien can be DoSed by calls to LienToken.buyoutLien",
+    "impact": "HIGH"
+  }
+}

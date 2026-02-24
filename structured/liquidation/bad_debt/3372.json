@@ -1,0 +1,60 @@
+{
+  "entry_id": "liquidation/bad_debt#3372",
+  "category": "liquidation",
+  "subcategory": "bad_debt",
+  "vulnerability_pattern": "Fee-Induced Immediate Insolvency",
+  "exploit_instance": {
+    "protocol": "Sentiment",
+    "loss": "Immediate liquidatability/bad debt",
+    "date": "2022-08",
+    "severity": "MEDIUM",
+    "entry_function": "borrow(address account, address token, uint amt)",
+    "steps": [
+      "User holds initial collateral in their account (e.g., 100 USDC)",
+      "User borrows large amount with high origination fee (e.g., 400 USDC with 30% fee)",
+      "Risk engine validates borrow using full amount as collateral addition, assuming 1:1 asset-to-debt increase",
+      "Protocol credits only net amount after fee (280 USDC) to account but records full borrow amount (400 USDC) as debt",
+      "Account becomes immediately liquidatable as debt (400) exceeds total assets (380)"
+    ],
+    "code_snippet": "function isBorrowAllowed(address account, address token, uint amt) external view returns (bool) {\n    uint borrowValue = _valueInWei(token, amt);\n    return _isAccountHealthy(\n        _getBalance(account) + borrowValue,\n        _getBorrows(account) + borrowValue\n    );\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Origination fee is configured to a significant percentage (e.g., >20%)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Borrow amount is sufficiently large relative to existing collateral that the fee deduction creates a collateral shortfall",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "User possesses an active account with existing collateral deposits",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Risk engine validates borrow eligibility by symmetrically adding the borrow amount to both assets and liabilities in the health factor calculation",
+    "The origination fee mechanism deducts a percentage of the borrowed amount before crediting it to the borrower's account",
+    "This creates a valuation mismatch where debt increases by the gross borrow amount while collateral only increases by the net amount after fees",
+    "When the origination fee exceeds the safety margin of the collateralization ratio, the immediate result is debt greater than assets",
+    "Consequently, the account becomes liquidatable immediately upon transaction execution, creating bad debt for the protocol"
+  ],
+  "metadata": {
+    "solodit_id": "3372",
+    "source_link": "https://github.com/sherlock-audit/2022-08-sentiment-judging/tree/main/501-M",
+    "quality_score": 5,
+    "tags": [
+      "Lending Pool",
+      "Liquidation"
+    ],
+    "ingested_at": "2026-02-19T01:07:11.012375+00:00",
+    "title": "M-16: `originationFee` may result in the borrower account becoming liquidatable immediately",
+    "impact": "MEDIUM"
+  }
+}

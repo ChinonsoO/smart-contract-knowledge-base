@@ -1,0 +1,66 @@
+{
+  "entry_id": "price_manipulation/donation_attack#8826",
+  "category": "price_manipulation",
+  "subcategory": "donation_attack",
+  "vulnerability_pattern": "erc4626_first_depositor_donation_attack",
+  "exploit_instance": {
+    "protocol": "GoGoPool",
+    "loss": "Theft of 25-50% of victim deposits (500 AVAX stolen from 2000 AVAX deposit in POC)",
+    "date": "2022-12",
+    "severity": "HIGH",
+    "entry_function": "depositAVAX, syncRewards",
+    "steps": [
+      "Attacker front-runs vault initialization and deposits 1 wei to mint 1 share",
+      "Attacker transfers (donates) large amount of underlying asset directly to vault contract",
+      "Attacker calls syncRewards to update totalAssets accounting, inflating the share price",
+      "Victim deposits funds but receives minimal shares due to inflated exchange rate (assets * supply / totalAssets)",
+      "Attacker withdraws shares, receiving disproportionate amount of total assets including portion of victim's deposit"
+    ],
+    "code_snippet": "function convertToShares(uint256 assets) public view virtual returns (uint256) {\n    uint256 supply = totalSupply;\n    return supply == 0 ? assets : assets.mulDivDown(supply, totalAssets());\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Vault totalSupply must be extremely low (ideally 1) and totalAssets must be manipulable via direct transfer",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must be able to interact with vault before legitimate deposits (front-running or uninitialized state)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "syncRewards must be callable with minimal cycle delays (timestamp manipulation allowing sub-second or short cycle periods)",
+      "required": false,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must possess significant capital to donate relative to expected victim deposit amounts",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "ERC4626 vaults calculate shares minted based on the ratio of existing shares to total assets (shares = assets * totalSupply / totalAssets)",
+    "When totalSupply is minimal (1 share) and totalAssets is inflated through direct donation transfers, the share price (totalAssets/totalSupply) becomes artificially high",
+    "The convertToShares function uses this inflated ratio, causing subsequent deposits to receive zero or minimal shares due to rounding down",
+    "Attacker exploits the initialization phase where supply is near zero to establish malicious exchange rate and extract value from subsequent depositors"
+  ],
+  "metadata": {
+    "solodit_id": "8826",
+    "source_link": "https://code4rena.com/reports/2022-12-gogopool",
+    "quality_score": 5,
+    "tags": [
+      "First Depositor Issue",
+      "Front-Running",
+      "Share Inflation"
+    ],
+    "ingested_at": "2026-02-19T01:36:57.569500+00:00",
+    "title": "[H-05] Inflation of ggAVAX share price by first depositor",
+    "impact": "HIGH"
+  }
+}

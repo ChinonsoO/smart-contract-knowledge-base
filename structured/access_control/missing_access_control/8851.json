@@ -1,0 +1,56 @@
+{
+  "entry_id": "access_control/missing_access_control#8851",
+  "category": "access_control",
+  "subcategory": "missing_access_control",
+  "vulnerability_pattern": "Unprotected, repeatable privileged withdrawal function allows anyone to drain funds after a time-based condition, due to missing access control and missing one-time withdrawal state.",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Excess ERC20 tokens withdrawn beyond intended protocol fee, potentially draining all quest-held funds (fees + rewards/unclaimed balances).",
+    "date": "",
+    "severity": "HIGH",
+    "entry_function": "withdrawFee()",
+    "steps": [
+      "Wait until the quest has ended (block.timestamp >= endTime) so the time-gate modifier no longer reverts.",
+      "Call withdrawFee() from any address because the modifier does not enforce admin/role checks.",
+      "Repeat calling withdrawFee() multiple times since there is no 'feesWithdrawn' state, transferring protocolFee() each time until the contract balance is depleted."
+    ],
+    "code_snippet": "function withdrawFee() public onlyAdminWithdrawAfterEnd {\n    IERC20(rewardToken).safeTransfer(protocolFeeRecipient, protocolFee());\n}\n\nmodifier onlyAdminWithdrawAfterEnd() {\n    if (block.timestamp < endTime) revert NoWithdrawDuringClaim();\n    _;\n}"
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "block.timestamp must be >= endTime (quest ended) for withdrawFee to be callable due to onlyAdminWithdrawAfterEnd.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "No caller authorization is required; any EOA/contract can call withdrawFee once the quest has ended.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Contract must retain a positive ERC20 balance after the quest ends (e.g., unclaimed rewards, leftover funds, or fee funding) to be drained by repeated withdrawals.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The withdrawal entry point transfers protocolFee() each call and does not update any state to mark fees as withdrawn.",
+    "The guarding modifier only checks endTime and does not verify an admin/owner/recipient role, so the function is publicly callable after endTime.",
+    "Because the transfer amount is constant per call, an attacker can loop calls until the contract's token balance is exhausted, extracting more than the intended single protocol fee amount.",
+    "Drained funds can include amounts earmarked for users or refundable leftovers, creating a direct loss of funds held by the contract once the time condition is satisfied."
+  ],
+  "metadata": {
+    "solodit_id": "8851",
+    "source_link": "https://code4rena.com/reports/2023-01-rabbithole",
+    "quality_score": 5,
+    "tags": [
+      "Access Control"
+    ],
+    "ingested_at": "2026-02-18T17:50:04.133381+00:00",
+    "title": "[H-02] Protocol fees can be withdrawn multiple times in Erc20Quest",
+    "impact": "HIGH"
+  }
+}

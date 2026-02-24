@@ -1,0 +1,134 @@
+{
+  "assignment": {
+    "category": "price_manipulation",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "price_manipulation.donation_attack"
+    ],
+    "subcategory": "donation_attack"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2022-10-illuminate-judging/issues/108 \n\n## Found by \npashov, Bnke0x0, Jeiwan, IllIllI, cccz, kenzo, HonorLt, Nyx, 0x52\n\n## Summary\n\nAttackers can inflate away all PT value by unlimited minting\n\n\n## Vulnerability Detail\n\n`Lender.mint()` allows anyone to exchange any supported PT for an Illuminate PT, and Illuminate PTs themselves are supported PTs by the function. By minting Illuminate PTs by providing other Illuminate PTs, an attacker can increase the total supply of Illuminate PTs without the new tokens having any asset backing. Redemptions are based on shares of the total Illuminate PT supply, rather than being redemptions of one underlying for one Illuminate PT, so as the total supply grows, the value of each share decreases.\n\n\n## Impact\n\n_Permanent freezing of funds_\n\nAn attacker is able to inflate away the value of Illuminate PTs, making redemptions worthless, which means lenders of the protocol lose all deposited principal. Since the objective of the project is to convert other projects' PTs into Illuminate PTs, PTs of all underlyings and all maturities are affected, meaning 100% of deposited/lent principal are at risk.\n\nWhile the Illuminate project does have an emergency `withdraw()` function that would allow an admin to rescue the funds and manually distribute them if they're still in the `Lender` contract, an attacker can wait for `Redeemer.redeem()` to have been called, at which point all PTs of the maturity and underlying would be in the `Redeemer` contract, which has no such rescue function. Once the attack became known, it could be prevented by calling `Lender.pause(u, m, 0, true)` for every underlying/maturity combination. Each new maturity would also need a separate call to `pause()`.\n\n\n## Code Snippet\n\nThe `mint()` function takes in any value for `p`, including `Principals.Illuminate` (`0`), and mints new Illuminate tokens back to `msg.sender`\n```solidity\n// File: src/Lender.sol : Lender.mint()   #1\n\n270        function mint(\n271            uint8 p,\n272            address u,\n273            uint256 m,\n274            uint256 a\n275        ) external unpaused(u, m, p) returns (bool) {\n276            // Fetch the desired principal token\n277 @>         address principal = IMarketPlace(marketPlace).token(u, m, p);\n278    \n279            // Transfer the users principal tokens to the lender contract\n280            Safe.transferFrom(IERC20(principal), msg.sender, address(this), a);\n281    \n282            // Mint the tokens received from the user\n283 @>         IERC5095(principalToken(u, m)).authMint(msg.sender, a);\n284    \n285            emit Mint(p, u, m, a);\n286    \n287:           return true;\n```\nhttps://github.com/sherlock-audit/2022-10-illuminate/blob/main/src/Lender.sol#L270-L287\n\n\nThe `IMarketPlace.token()` call does not exclude Illuminate PTs...:\n```solidity\n// File: src/MarketPlace.sol : MarketPlace.token()   #2\n\n605        function token(\n606            address u,\n607            uint256 m,\n608            uint256 p\n609        ) external view returns (address) {\n610 @>         return markets[u][m][p];\n611:       }\n```\nhttps://github.com/sherlock-audit/2022-10-illuminate/blob/main/src/MarketPlace.sol#L605-L611\n\n\n...and `principalToken()` always returns the Illuminate PT:\n```solidity\n// File: src/Lender.sol : Lender.principalToken()   #3\n\n1051        function principalToken(address u, uint256 m) internal returns (address) {\n1052 @>         return IMarketPlace(marketPlace).token(u, m, 0);\n1053:       }\n```\nhttps://github.com/sherlock-audit/2022-10-illuminate/blob/main/src/Lender.sol#L1051-L1053\n\n\nRedemptions of Illuminate PTs for underlyings is based on shares of each Illuminate PT's `totalSupply()` of the _available_ underlying, not the expected underlying total:\n```solidity\n// File: src/Redeemer.sol : Redeemer.redeem()   #4\n\n418            // Get the amount of tokens to be redeemed from the sender\n419            uint256 amount = token.balanceOf(msg.sender);\n420    \n421            // Calculate how many tokens the user should receive\n422 @>         uint256 redeemed = (amount * holdings[u][m]) / token.totalSupply();\n423    \n424            // Update holdings of underlying\n425            holdings[u][m] = holdings[u][m] - redeemed;\n426    \n427            // Burn the user's principal tokens\n428            token.authBurn(msg.sender, amount);\n429    \n430            // Transfer the original underlying token back to the user\n431            Safe.transfer(IERC20(u), msg.sender, redeemed);\n432:   \n```\nhttps://github.com/sherlock-audit/2022-10-illuminate/blob/main/src/Redeemer.sol#L418-L432\n\nand:\nhttps://github.com/sherlock-audit/2022-10-illuminate/blob/main/src/Redeemer.sol#L464\n\nand:\nhttps://github.com/sherlock-audit/2022-10-illuminate/blob/main/src/Redeemer.sol#L517\n\n\n## POC\n\n```diff\ndiff --git a/test/fork/Lender.t.sol b/test/fork/Lender.t.sol\nindex 999aa2c..6b97001 100644\n--- a/test/fork/Lender.t.sol\n+++ b/test/fork/Lender.t.sol\n@@ -90,7 +90,7 @@ contract LenderTest is Test {\n         // Approve lender to spend the underlying\n         IERC20(u).approve(address(l), 2**256 - 1);\n     }\n-\n+/**\n     function testYieldLend() public {\n         // Set up the market\n         deployMarket(Contracts.USDC);\n@@ -452,7 +452,7 @@ contract LenderTest is Test {\n             0\n         );\n     }\n-\n+/**/\n     function testMint() public {\n         vm.startPrank(msg.sender);\n         IERC20(Contracts.ELEMENT_TOKEN).approve(address(l), startingBalance);\n@@ -468,11 +468,19 @@ contract LenderTest is Test {\n         l.mint(uint8(3), Contracts.USDC, maturity, startingBalance);\n \n         address ipt = mp.markets(Contracts.USDC, maturity, 0);\n+        IERC20(ipt).approve(address(l), type(uint256).max);\n+        l.mint(uint8(0), Contracts.USDC, maturity, 100);\n         assertEq(startingBalance, IERC20(ipt).balanceOf(msg.sender));\n         assertEq(0, IERC20(Contracts.ELEMENT_TOKEN).balanceOf(msg.sender));\n         assertEq(\n             startingBalance,\n             IERC20(Contracts.ELEMENT_TOKEN).balanceOf(address(l))\n         );\n+        // since the user's IPT balance is still `startingBalance`\n+        // after minting using 100 IPTs, the lender shouldn't have\n+        // any IPT balance in order to not have inflation\n+        assertEq(IERC20(ipt).balanceOf(address(l)), 0,\n+                \"There must be no lender IPT balance in order \"\n+                \"to not have inflation\");\n     }\n }\n```\n\n```shell\n$ forge test --fork-url $RPC_URL --fork-block-number 15189976 --use solc:0.8.16 --via-ir --match-test testMint --match-contract Lender -vv\n[\u2803] Compiling...\nNo files changed, compilation skipped\n\nRunning 1 test for test/fork/Lender.t.sol:LenderTest\n[FAIL. Reason: Assertion failed.] testMint() (gas: 2696409)\nLogs:\n  Error: There must be no lender IPT balance in order to not have inflation\n  Error: a == b not satisfied [uint]\n    Expected: 0\n      Actual: 100\n\nTest result: FAILED. 0 passed; 1 failed; finished in 1.64s\n\nFailing tests:\nEncountered 1 failing test in test/fork/Lender.t.sol:LenderTest\n[FAIL. Reason: Assertion failed.] testMint() (gas: 2696409)\n\nEncountered a total of 1 failing tests, 0 tests succeeded\n```\n\n## Tool used\n\nManual Review\n\n\n## Recommendation\n\nDo not allow Illuminate PTs to be used to mint new Illuminate PTs, by making the following change:\n```diff\ndiff --git a/src/Lender.sol b/src/Lender.sol\nindex b4a0fa2..24a596a 100644\n--- a/src/Lender.sol\n+++ b/src/Lender.sol\n@@ -273,6 +273,11 @@ contract Lender {\n         uint256 m,\n         uint256 a\n     ) external unpaused(u, m, p) returns (bool) {\n+        // Check that the principal is NOT Illuminate\n+        if (p == uint8(MarketPlace.Principals.Illuminate)) {\n+            revert Exception(6, 0, 0, address(0), address(0));\n+        }\n+\n         // Fetch the desired principal token\n         address principal = IMarketPlace(marketPlace).token(u, m, p);\n \n```\n\nAlternatively, have the `Lender` burn the original PT if it's an Illuminate PT, before minting the new one",
+    "contest_id": "12",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/12",
+    "contest_prize_txt": "50000 USDC",
+    "finders_count": 9,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 1,
+    "github_link": "https://github.com/sherlock-audit/2022-10-illuminate-judging/issues/108",
+    "id": "3727",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "IllIllI"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "pashov"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0x52"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "cccz"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Jeiwan"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Nyx"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Bnke0x0"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "HonorLt"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "kenzo"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Share Inflation"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "114",
+    "protocol_name": "Illuminate",
+    "protocols_protocol": {
+      "name": "Illuminate",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield Aggregator"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "h-15-illuminate-pts-can-be-used-to-mint-other-illuminate-pts-sherlock-swivel-illuminate-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Swivel",
+    "summary": "\nThis bug report is about a vulnerability found in the Illuminate Project, which is a project that allows users to exchange tokens from other projects for Illuminate PTs. Attackers can exploit this vulnerability by using `Lender.mint()` to exchange any supported PT for an Illuminate PT, and then using Illuminate PTs to mint new Illuminate PTs, thus inflating away all PT value without the new tokens having any asset backing. This would lead to a permanent freezing of funds, as lenders of the protocol would lose all deposited principal. \n\nThe code snippet and POC provided in the bug report show that the `IMarketPlace.token()` call does not exclude Illuminate PTs, and `principalToken()` always returns the Illuminate PT, while redemptions of Illuminate PTs for underlyings are based on shares of each Illuminate PT's `totalSupply()` of the _available_ underlying, not the expected underlying total.\n\nThe recommendation given is to not allow Illuminate PTs to be used to mint new Illuminate PTs, by making the necessary change to the code. Alternatively, the `Lender` should burn the original PT if it's an Illuminate PT, before minting the new one.",
+    "title": "H-15: Illuminate PTs can be used to mint other Illuminate PTs"
+  }
+}

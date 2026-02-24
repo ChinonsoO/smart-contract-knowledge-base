@@ -1,0 +1,64 @@
+{
+  "entry_id": "dos/revert_on_dust#7008",
+  "category": "dos",
+  "subcategory": "revert_on_dust",
+  "vulnerability_pattern": "ERC4626 Inflation Attack via Dust Donation Leading to Zero-Share Minting and Permanent DoS",
+  "exploit_instance": {
+    "protocol": "Liquid Collective",
+    "loss": "Permanent DoS on deposit functionality and oracle consensus mechanism, resulting in frozen user funds and inability to distribute rewards",
+    "date": "",
+    "severity": "HIGH",
+    "entry_function": "deposit (or equivalent share minting function)",
+    "steps": [
+      "Attacker forcefully sends 1 wei of the underlying asset to the vault contract (e.g., via selfdestruct) before any legitimate deposits, ensuring totalAssets > 0 while totalSupply remains 0",
+      "First legitimate depositor triggers share calculation: (deposit_amount * totalSupply) / totalAssets = (X * 0) / 1 = 0 shares, resulting in a 0 share mint while the assets are transferred to the vault",
+      "With totalSupply persistently locked at 0, subsequent deposit attempts continue to mint 0 shares, and the oracle's reward distribution function reverts on the check requiring totalSupply > 0, permanently bricking the protocol"
+    ],
+    "code_snippet": "uint256 sharesToMint = (_underlyingAssetValue * _totalSupply()) / oldTotalAssetBalance;"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "totalSupply() must equal 0 (no shares minted yet)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "_assetBalance() must be greater than 0 (attacker donates dust)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attacker must deposit dust before first legitimate deposit (front-running or initial state)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must possess at least 1 wei of the underlying asset",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "In vault implementations using the proportionate share calculation (shares = amount * totalSupply / totalAssets), a zero totalSupply with non-zero totalAssets creates a calculation edge case",
+    "When an attacker donates 1 wei (dust) to an empty vault, totalAssets becomes positive while totalSupply remains zero",
+    "The first legitimate deposit calculates shares as (amount * 0) / dust = 0, minting zero shares and leaving totalSupply at zero despite increasing totalAssets",
+    "Functions that require totalSupply > 0 for reward distribution or share accounting will revert (e.g., ZeroMintedShares()), causing a permanent denial of service on deposits and oracle reporting"
+  ],
+  "metadata": {
+    "solodit_id": "7008",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/LiquidCollective-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "ERC4626",
+      "Revert By Sending Dust",
+      "totalSupply() = 0"
+    ],
+    "ingested_at": "2026-02-18T23:52:48.177118+00:00",
+    "title": "An attacker can freeze all incoming deposits and brick the oracle members' reporting system with only 1 wei",
+    "impact": "HIGH"
+  }
+}

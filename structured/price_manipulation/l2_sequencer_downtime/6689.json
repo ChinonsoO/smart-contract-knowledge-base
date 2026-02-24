@@ -1,0 +1,61 @@
+{
+  "entry_id": "price_manipulation/l2_sequencer_downtime#6689",
+  "category": "price_manipulation",
+  "subcategory": "l2_sequencer_downtime",
+  "vulnerability_pattern": "Missing L2 Sequencer Uptime Validation in Oracle Price Feeds",
+  "exploit_instance": {
+    "protocol": "Bond Protocol",
+    "loss": "Price manipulation leading to unfair trading advantage and potential protocol insolvency",
+    "date": "2023-02",
+    "severity": "MEDIUM",
+    "entry_function": "_validateAndGetPrice",
+    "steps": [
+      "L2 sequencer enters downtime state, halting state updates while allowing L1-to-L2 transaction queueing",
+      "Real market price of the referenced asset diverges significantly from the last Chainlink price reported on L2",
+      "Attacker submits transaction via L1 delayed inbox or executes immediately upon sequencer recovery",
+      "Oracle validation accepts stale price because the updatedAt timestamp remains within the updateThreshold window",
+      "Attacker executes trade, loan, or redemption at the stale price to extract value from the protocol"
+    ],
+    "code_snippet": "(uint80 roundId, int256 priceInt, , uint256 updatedAt, uint80 answeredInRound) = feed_.latestRoundData();"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "L2 sequencer must be offline or experiencing downtime",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Sequencer downtime duration must be shorter than the price feed updateThreshold to pass timestamp validation",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Real market price must deviate sufficiently from the stale oracle price to create exploitable arbitrage",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Chainlink price feeds on Layer 2 networks require the sequencer to be online to relay price updates from L1 to L2",
+    "During sequencer downtime, the price feed contract returns the last known price value but the timestamp stops updating",
+    "The existing validation logic only verifies that updatedAt is within a threshold of block.timestamp, which erroneously passes if the downtime is brief",
+    "Without an explicit check of the sequencer uptime feed, the contract cannot distinguish between legitimately fresh prices and stale prices frozen during downtime",
+    "This validation gap allows malicious actors to exploit price discrepancies that exist during the sequencer downtime window"
+  ],
+  "metadata": {
+    "solodit_id": "6689",
+    "source_link": "https://github.com/sherlock-audit/2023-02-bond-judging/issues/1",
+    "quality_score": 4,
+    "tags": [
+      "Chainlink",
+      "L2 Sequencer",
+      "Oracle"
+    ],
+    "ingested_at": "2026-02-19T01:39:51.114195+00:00",
+    "title": "M-3: _validateAndGetPrice() doesn't check If Arbitrum sequencer is down in Chainlink feeds",
+    "impact": "MEDIUM"
+  }
+}

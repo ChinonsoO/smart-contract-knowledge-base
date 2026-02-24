@@ -1,0 +1,57 @@
+{
+  "entry_id": "frontrunning_mev/tx_ordering_dependence#42062",
+  "category": "frontrunning_mev",
+  "subcategory": "tx_ordering_dependence",
+  "vulnerability_pattern": "Frontrunnable Context Parameter Substitution in Authorization Flow",
+  "exploit_instance": {
+    "protocol": "Biconomy SmartSession",
+    "loss": "Unauthorized policy installation on attacker-controlled permissionID leading to privilege escalation",
+    "date": "",
+    "severity": "HIGH",
+    "entry_function": "_enablePolicies()",
+    "steps": [
+      "User submits UserOperation containing an enable-signature to install policies for permissionID X",
+      "Attacker monitors the mempool and extracts the enableData and signature components from the pending transaction",
+      "Attacker frontruns by replacing the permissionID in userOp.signature with their own permissionID Y while keeping the valid enable-signature",
+      "Contract validates the signature against enableData (which does not bind the permissionID) and incorrectly installs the policies on permissionID Y"
+    ],
+    "code_snippet": "function _enablePolicies(PermissionId permissionId, EnableData memory enableData, bytes memory signature) internal {\n  // permissionId is decoded from userOp.signature but NOT included in the digest\n  if (!getAndVerifyDigest(enableData).isValidSignature(signature)) {\n    revert InvalidSignature();\n  }\n  // Policies are installed on the potentially manipulated permissionId\n  $sessionStates[permissionId].policies = enableData.policies;\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Attacker's target permissionID must be installed or installable for the victim smart account",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Nonce value for attacker's permissionID must match the nonce of the original intended permissionID",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Both permissionIDs must utilize compatible sessionValidator implementations",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The enable-signature cryptographically validates the enableData but critically omits the target permissionID from the signed digest",
+    "The permissionID is parsed from userOp.signature which is not incorporated into the userOpHash, allowing malleability without invalidating the signature",
+    "_enablePolicies() utilizes the decoded permissionID to determine the target session without verifying it corresponds to the validated enableData context",
+    "Consequently, a frontrunner can atomically substitute the permissionID to redirect policy installation from the intended high-privilege session to an attacker-controlled session"
+  ],
+  "metadata": {
+    "solodit_id": "42062",
+    "source_link": "https://cdn.cantina.xyz/reports/cantina_rhinestone_smartsessions_core_aug2024.pdf",
+    "quality_score": 4,
+    "tags": [
+      "Front-Running"
+    ],
+    "ingested_at": "2026-02-19T00:31:09.367216+00:00",
+    "title": "Enable mode can be frontrun to add policies for a different permissionId",
+    "impact": "HIGH"
+  }
+}

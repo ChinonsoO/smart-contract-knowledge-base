@@ -1,0 +1,58 @@
+{
+  "entry_id": "delegation_proxy/storage_gap#3341",
+  "category": "delegation_proxy",
+  "subcategory": "storage_gap",
+  "vulnerability_pattern": "Upgradeable multi-level inheritance missing storage gaps in intermediate parent contracts leading to storage layout corruption on upgrade",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Vault storage layout corruption after an upgrade may break vault logic and cause user assets to become stuck",
+    "date": "2022-09",
+    "severity": "MEDIUM",
+    "entry_function": "Upgrade execution via UUPS proxy (implementation upgrade/initializer path)",
+    "steps": [
+      "Deploy an upgradeable vault implementation that inherits multiple parent/mixin contracts where some intermediate parents do not reserve storage gaps",
+      "Later ship a new implementation that adds one or more state variables to an intermediate parent/mixin contract without a storage gap",
+      "Perform a UUPS upgrade to the new implementation; the added variables shift storage slots and overwrite existing child/parent state",
+      "Interact with the vault post-upgrade; corrupted state causes misbehavior (broken accounting/permissions/strategy behavior) and can lock funds"
+    ],
+    "code_snippet": "abstract contract BaseStrategyVault is Initializable, IStrategyVault {\n    // Storage gap for future potential upgrades\n    uint256[45] private __gap;\n}\n\nabstract contract BalancerStrategyBase is BaseStrategyVault, UUPSUpgradeable {\n    /** Immutables */\n    uint32 internal immutable SETTLEMENT_PERIOD_IN_SECONDS;\n    // Storage gap for future potential upgrades\n    uint256[100] private __gap;\n}\n\n// Missing gaps called out in report: intermediate mixins (e.g., pool/oracle/staking mixins) do not define __gap at end of storage"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "An authorized upgrader/governance role must be able to execute the proxy upgrade to the new implementation",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "STATE",
+      "condition": "The affected contract uses an upgradeable proxy pattern with persistent storage across implementations (e.g., UUPS) and multi-level inheritance",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "A future upgrade introduces new storage variables (or changes inheritance order) in an intermediate parent contract that previously had no reserved storage gap",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Upgradeable proxies keep the same storage while swapping logic, so storage layout compatibility across versions is required.",
+    "In multi-level inheritance, adding variables to an intermediate parent without reserved gap can shift slot assignments for descendants.",
+    "Some base contracts include storage gaps, but several intermediate mixin parents in the hierarchy do not, leaving no reserved slots at those levels.",
+    "A later upgrade that adds variables to those gap-less parents can overwrite existing state in the vault, causing broken behavior and potentially stuck assets."
+  ],
+  "metadata": {
+    "solodit_id": "3341",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Storage Gap",
+      "Upgradable"
+    ],
+    "ingested_at": "2026-02-18T19:00:13.196001+00:00",
+    "title": "M-16: Corruptible Upgradability Pattern",
+    "impact": "MEDIUM"
+  }
+}

@@ -1,0 +1,94 @@
+{
+  "assignment": {
+    "category": "arithmetic",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "arithmetic.division_before_multiplication"
+    ],
+    "subcategory": "division_before_multiplication"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2022-11-float-capital-judging/issues/33 \n\n## Found by \nobront\n\n## Summary\n\nAccording to the docs, the Funding Rate is intended to correspond to the gap between long and short positions that the Float Pool is required to make up. However, as its implemented, the `totalFunding` is calculated only on the size of the overbalanced position, leading to some unexpected situations.\n\n## Vulnerability Detail\n\nAccording to the comments, `totalFunding` is meant to be calculated as follows:\n\n> totalFunding is calculated on the notional of between long and short liquidity and 2x long and short liquidity. \n\nThis makes sense. The purpose of the funding rate is to compensate the Float Pool for the liquidity provided to balance the market.\n\nHowever, the implementation of this function does not accomplish this. Instead, `totalFunding` is based only on the size of the `overbalancedValue`:\n\n```solidity\nuint256 totalFunding = (2 * overbalancedValue * fundingRateMultiplier * oracleManager.EPOCH_LENGTH()) / (365.25 days * 10000);\n```\nThis can be summarized as `2 * overbalancedValue * funding rate percentage * epochs / yr`.\n\nThis formula can cause problems, because the size of the overbalanced value doesn't necessarily correspond to the balancing required for the Float Pool. \n\nFor these examples, let's set:\n- `fundingRateMultiplier = 100` (1%)\n- `EPOCH_LENGTH() = 3.6525 days` (1% of a year)\n\nSITUATION A:\n- Overbalanced: LONG\n- Long Effective Liquidity: 1_000_000 ether\n- Short Effective Liquidity: 999_999 ether\n- `totalFunding = 2 * 1_000_000 ether * 1% * 1% = 200 ether`\n- Amount of balancing supplied by Float = 1mm - 999,999 = 1 ether\n\nSITUATION B:\n- Overbalanced: LONG\n- Long Effective Liquidity: 1_000 ether\n- Short Effective Liquidity: 100 ether\n- `totalFunding = 2 * 1_000 ether * 1% * 1% = 0.2 ether`\n- Amount of balancing supplied by Float = 1000 - 100 = 900 ether\n\nWe can see that in Situation B, Float supplied 900X more liquidity to the system, and earned 1000X less fees.\n\n## Impact\n\nFunding Rates will not accomplish the stated objective, and will serve to incentivize pools that rely heavily on Float for balancing, while disincentivizing large, balanced markets.\n\n## Code Snippet\n\nhttps://github.com/sherlock-audit/2022-11-float-capital/blob/main/contracts/market/template/MarketCore.sol#L46-L58\n\n## Tool used\n\nManual Review, Foundry\n\n## Recommendation\n\nAdjust the `totalFunding` formula to represent the stated outcome. A simple example of how that might be accomplished is below, but I'm sure there are better implementations:\n\n```solidity\nuint256 totalFunding = ((overbalancedValue - underbalancedValue) * fundingRateMultiplier * oracle.EPOCH_LENGTH()) / (365.25 days * 10_000);\n```\n\n## Discussion\n\n**JasoonS**\n\nIt is acknowledged that this funding rate equation is just a placeholder for now.\n\nThis typo of funding rate equation is desired if we want to incentivise market makers to always keep liquidity in the Float pool regardless of market balance.\n\nOur initial implementation was EXACTLY the same as what you wrote in the recommendation (and it is exactly what has been deployed live for the alpha version of the protocol for the last year). But after talks with market makers it became clear that they want 'guaranteed' returns of sorts even if the market is balanced to keep their funds there.\n\nWe have (since audit) refined an updated equation that is a hybrid of the two extremes. This is some of the core logic that we'll have to keep iterating on to make float work. It is the magic sauce.\n\nApologies for that mistake in the comments. The comments also say: `This modular function is logical but naive implementation that will likely change somewhat upon more indepth modelling results that are still pending.`\n\nTLDR - this is as intended and the shortcomings are known.\n\n**Evert0x**\n\nDowngrading to informational as the docs on which this issue is based also indicate that it's a placeholder. Issue doesn't make a case for med/high in case the formula makes it to production.\n\n**zobront**\n\nEscalate for 5 USDC\n\nIt seems like quite a stretch to claim that the current implementation is a placeholder. The exact quote in the docs is:\n\n> This modular function is logical but naive implementation that will likely change somewhat upon more indepth modelling results that are still pending.\n\nThis clearly states that the function is supposed to accomplish what they state it will accomplish. They acknowledge it may change, but specifically lay out what the function should do and claim that it does it.\n\nIf saying \u201cthis is right but may change somewhat\u201d disqualifies valid issues, then anything that says that should not be in scope. So I feel it is very clear that the report does find a real issue in the code.\n\nNow, I understand that if this was just an issue with the docs, it\u2019d be informational. That\u2019s fair.\n\nBut the actual implementation isn\u2019t an \u201calternative\u201d. It\u2019s a totally invalid way to implement the function that would cause harm to the platform.\n\nThe goal of the function is to ensure the Float pool is compensated for the real risk that it is taking on. If it is substantially underpaid (as it would be in many cases with the erroneous formula), it can easily cause the pool to lose funds. The formula doesn't accomplish the objective that is needed from it, and it puts the protocol's own funds at risk.\n\nThe fact that, since the audit, they have updated the equation seems to imply that they agree that the implementation in the audit code was untenable. \n\nSo it seems clear to me that:\na) the issue is a real mismatch between explicitly intended behavior and the code\nb) it would cause real harm if it was deployed as written\n\nTherefore, I believe a severity of Medium is justified.\n\n**sherlock-admin**\n\n > Escalate for 5 USDC\n> \n> It seems like quite a stretch to claim that the current implementation is a placeholder. The exact quote in the docs is:\n> \n> > This modular function is logical but naive implementation that will likely change somewhat upon more indepth modelling results that are still pending.\n> \n> This clearly states that the function is supposed to accomplish what they state it will accomplish. They acknowledge it may change, but specifically lay out what the function should do and claim that it does it.\n> \n> If saying \u201cthis is right but may change somewhat\u201d disqualifies valid issues, then anything that says that should not be in scope. So I feel it is very clear that the report does find a real issue in the code.\n> \n> Now, I understand that if this was just an issue with the docs, it\u2019d be informational. That\u2019s fair.\n> \n> But the actual implementation isn\u2019t an \u201calternative\u201d. It\u2019s a totally invalid way to implement the function that would cause harm to the platform.\n> \n> The goal of the function is to ensure the Float pool is compensated for the real risk that it is taking on. If it is substantially underpaid (as it would be in many cases with the erroneous formula), it can easily cause the pool to lose funds. The formula doesn't accomplish the objective that is needed from it, and it puts the protocol's own funds at risk.\n> \n> The fact that, since the audit, they have updated the equation seems to imply that they agree that the implementation in the audit code was untenable. \n> \n> So it seems clear to me that:\n> a) the issue is a real mismatch between explicitly intended behavior and the code\n> b) it would cause real harm if it was deployed as written\n> \n> Therefore, I believe a severity of Medium is justified.\n\nYou've created a valid escalation for 5 USDC!\n\nTo remove the escalation from consideration: Delete your comment.\nTo change the amount you've staked on this escalation: Edit your comment **(do not create a new comment)**.\n\nYou may delete or edit your escalation comment anytime before the 48-hour escalation window closes. After that, the escalation becomes final.\n\n**hrishibhat**\n\nEscalation accepted. \n\n\n\n**sherlock-admin**\n\n> Escalation accepted. \n> \n> \n\nThis issue's escalations have been accepted!\n\nContestants' payouts and scores will be updated according to the changes made on this issue.",
+    "contest_id": "15",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/15",
+    "contest_prize_txt": "25000 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 3,
+    "github_link": "https://github.com/sherlock-audit/2022-11-float-capital-judging/issues/33",
+    "id": "3754",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "obront"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Wrong Math"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "110",
+    "protocol_name": "Float Capital",
+    "protocols_protocol": {
+      "name": "Float Capital",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Derivatives"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield Aggregator"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "m-3-funding-rate-calculation-is-not-correct-sherlock-float-capital-float-capital-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Float Capital",
+    "summary": "\nA bug report has been raised on the Funding Rate calculation in the Float Capital protocol. The Funding Rate is intended to correspond to the gap between long and short positions that the Float Pool is required to make up, but the implementation of the function does not accomplish this. Currently, `totalFunding` is based only on the size of the `overbalancedValue`, which can lead to some unexpected situations. For example, if Float supplies 900X more liquidity to the system, they will earn 1000X less fees. This can cause problems, as it does not incentivize pools that rely heavily on Float for balancing, while disincentivizing large, balanced markets.\n\nThe code snippet for the function can be found at https://github.com/sherlock-audit/2022-11-float-capital/blob/main/contracts/market/template/MarketCore.sol#L46-L58.\n\nThe recommendation is to adjust the `totalFunding` formula to represent the stated outcome. A simple example of how that might be accomplished is provided.\n\nThe issue has been accepted for 5 USDC and contestants' payouts and scores will be updated accordingly.",
+    "title": "M-3: Funding Rate calculation is not correct"
+  }
+}

@@ -1,0 +1,64 @@
+{
+  "entry_id": "business_logic/missing_validation#2069",
+  "category": "business_logic",
+  "subcategory": "missing_validation",
+  "vulnerability_pattern": "Missing membership validation on an input identifier causes state to be updated for an unregistered target, leading to mis-accounting and user reward loss",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "User can lose/forfeit rewards by incrementing weight for a non-existent/unregistered gauge; weight is recorded under an address that is not part of the valid gauge set so emissions/reward accounting will not credit the intended gauge",
+    "date": "2022",
+    "severity": "MEDIUM",
+    "entry_function": "_incrementGaugeWeight(address user, address gauge, uint112 weight, uint32 cycle)",
+    "steps": [
+      "User (or integrator) calls a public/externally reachable path that invokes `_incrementGaugeWeight` with a mistaken `gauge` address that is not part of the active gauge set.",
+      "Function only checks `gauge` is not deprecated, so the call succeeds and the gauge is added to the user's set and `getUserGaugeWeight[user][gauge]` is increased.",
+      "Gauge-weight write proceeds using `_getGaugeWeight[gauge]` (default-initialized storage for an unregistered gauge), updating weights for the wrong address.",
+      "Subsequent reward distribution/accounting that relies on the registered gauge set ignores this unregistered address, so the user's intended gauge does not receive the weight and the user loses expected rewards."
+    ],
+    "code_snippet": "function _incrementGaugeWeight(\n    address user,\n    address gauge,\n    uint112 weight,\n    uint32 cycle\n) internal {\n    if (_deprecatedGauges.contains(gauge)) revert InvalidGaugeError();\n    unchecked {\n        if (cycle - block.timestamp <= incrementFreezeWindow) revert IncrementFreezeError();\n    }\n\n    bool added = _userGauges[user].add(gauge); // idempotent add\n    if (added && _userGauges[user].length() > maxGauges && !canContractExceedMaxGauges[user])\n        revert MaxGaugeError();\n\n    getUserGaugeWeight[user][gauge] += weight;\n\n    _writeGaugeWeight(_getGaugeWeight[gauge], _add, weight, cycle);\n\n    emit IncrementGaugeWeight(user, gauge, weight, cycle);\n}\n\nfunction _writeGaugeWeight(\n    Weight storage weight,\n    function(uint112, uint112) view returns (uint112) op,\n    uint112 delta,\n    uint32 cycle\n) private {\n    uint112 currentWeight = weight.currentWeight;\n    uint112 stored = weight.currentCycle < cycle ? currentWeight : weight.storedWeight;\n    uint112 newWeight = op(currentWeight, delta);\n\n    weight.storedWeight = stored;\n    weight.currentWeight = newWeight;\n    weight.currentCycle = cycle;\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Provided `gauge` is not in the deprecated set, but is also not a member of the valid/registered target set (i.e., unregistered gauge address)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Caller can trigger the code path that reaches `_incrementGaugeWeight` and can supply an arbitrary `gauge` parameter (e.g., user-controlled input through an external function)",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "`cycle - block.timestamp > incrementFreezeWindow` so the increment is not blocked by the freeze window check",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Reward/emission distribution only accounts for gauges in the registered set, so weight assigned to an unregistered address yields no rewards for the user",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The function validates only that the `gauge` input is not deprecated, but does not validate that it is a currently registered/active target.",
+    "Because storage mappings default to zero values, referencing `_getGaugeWeight[gauge]` for an unregistered address succeeds and `_writeGaugeWeight` initializes/updates weight state for that address without reverting.",
+    "The user\u2019s personal accounting (`_userGauges` and `getUserGaugeWeight`) is updated for the mistaken address, so from the user\u2019s perspective the transaction appears successful.",
+    "If downstream reward logic iterates/uses only the registered gauge set, the unregistered address is ignored, so the weight does not translate into rewards for the intended gauge, producing user reward loss."
+  ],
+  "metadata": {
+    "solodit_id": "2069",
+    "source_link": "https://code4rena.com/reports/2022-04-xtribe",
+    "quality_score": 4,
+    "tags": [
+      "Business Logic",
+      "Validation"
+    ],
+    "ingested_at": "2026-02-18T18:39:24.723811+00:00",
+    "title": "[M-03] `ERC20Gauges`: The `_incrementGaugeWeight` function does not check the gauge parameter enough, so the user may lose rewards",
+    "impact": "MEDIUM"
+  }
+}

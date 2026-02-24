@@ -1,0 +1,60 @@
+{
+  "entry_id": "staking_rewards/cooldown_bypass#6032",
+  "category": "staking_rewards",
+  "subcategory": "cooldown_bypass",
+  "vulnerability_pattern": "Shared Cooldown State Denial of Service",
+  "exploit_instance": {
+    "protocol": "Redacted Cartel",
+    "loss": "Denial of Service - inability to redeem staked funds",
+    "date": "2022-11",
+    "severity": "HIGH",
+    "entry_function": "depositGlpETH/depositGlp",
+    "steps": [
+      "Attacker deposits minimal amount (1 wei) of GLP via deposit function into the intermediary contract",
+      "Intermediary contract forwards deposit to underlying protocol, resetting the shared cooldown timestamp for the contract address",
+      "Victim attempts to redeem funds via redeemPxGlp or redeemPxGlpETH during the active cooldown window",
+      "Underlying protocol checks block.timestamp against last deposit time plus cooldown duration and reverts",
+      "Redemption fails and user funds remain locked until cooldown expires without new deposits"
+    ],
+    "code_snippet": "function _redeemPxGlp(address token, uint256 amount, uint256 minOut, address receiver) internal { ... gmxRewardRouter.unstakeAndRedeemGlp(...) ... }"
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "A deposit transaction must occur within the cooldown duration prior to the redemption attempt",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The underlying protocol must implement per-address cooldown tracking that updates on deposit operations",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Gas cost of deposit transactions must be sufficiently low to sustain continuous cooldown resets",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The intermediary contract aggregates multiple user deposits into a single account on the underlying protocol",
+    "The underlying protocol enforces a withdrawal cooldown period that resets on each deposit for that specific account",
+    "Because all users share the same account identity on the underlying protocol, any user's deposit resets the cooldown for all other users",
+    "Statistical analysis shows that with normal user activity levels, the probability of redemption success approaches zero",
+    "An attacker can exploit this by making frequent minimal deposits to permanently block all redemptions at low cost"
+  ],
+  "metadata": {
+    "solodit_id": "6032",
+    "source_link": "https://code4rena.com/reports/2022-11-redactedcartel",
+    "quality_score": 5,
+    "tags": [
+      "Cooldown",
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-19T03:17:44.294783+00:00",
+    "title": "[H-01] The `redeem` related functions are likely to be blocked",
+    "impact": "HIGH"
+  }
+}

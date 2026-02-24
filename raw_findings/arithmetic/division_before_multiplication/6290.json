@@ -1,0 +1,94 @@
+{
+  "assignment": {
+    "category": "arithmetic",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "arithmetic.division_before_multiplication"
+    ],
+    "subcategory": "division_before_multiplication"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2023-01-ajna-judging/issues/139 \n\n## Found by \nhyh\n\n## Summary\n\n`scaledQuoteTokenAmount` isn't `C * p`, but `C * p * (1 - BFP)` for quote token amount constraint case of _calculateTakeFlowsAndBondChange().\n\n## Vulnerability Detail\n\nFirst case of the _calculateTakeFlowsAndBondChange() logic needs to use `scaledQuoteTokenAmount` in two steps, first as a constraint, then as a total collateral value. The second update is now missed. It affects kicker's reward as the difference takes place when `borrowerPrice < auctionPrice`, i.e. when `vars.isRewarded` is true.\n\n## Impact\n\n`scaledQuoteTokenAmount` is then used for kicker's bond change calculation, so in the quote token constraint case kickers will have the reward based on `C * p * (1 - BFP)`. As this value is proportional to `BFP`, the higher the reward should be, the more incorrect it will be, i.e. `(1 - BFP) * BFP` instead of `BFP`.\n\nAs this is regular functionality, there is no low probability prerequisites, and kicker's reward loss is material, setting the severity to be high.\n\n## Code Snippet\n\n_calculateTakeFlowsAndBondChange() has first logic branch where quote token used to purchase is a constraint:\n\nhttps://github.com/sherlock-audit/2023-01-ajna/blob/main/contracts/src/libraries/external/Auctions.sol#L1139-L1149\n\n```solidity\n        vars.scaledQuoteTokenAmount = (vars.unscaledDeposit != type(uint256).max) ? Maths.wmul(vars.unscaledDeposit, vars.bucketScale) : type(uint256).max;\n\n        uint256 borrowerCollateralValue = Maths.wmul(totalCollateral_, borrowerPrice);\n        \n        if (vars.scaledQuoteTokenAmount <= vars.borrowerDebt && vars.scaledQuoteTokenAmount <= borrowerCollateralValue) {\n            // quote token used to purchase is constraining factor\n            vars.collateralAmount         = _roundToScale(Maths.wdiv(vars.scaledQuoteTokenAmount, borrowerPrice), collateralScale_);\n            vars.t0RepayAmount            = Maths.wdiv(vars.scaledQuoteTokenAmount, inflator_);\n            vars.unscaledQuoteTokenAmount = vars.unscaledDeposit;\n\n        }\n```\n\n`vars.scaledQuoteTokenAmount` is used for the `bondChange` calculation and per documentation has to be equal to `C * p`:\n\nhttps://github.com/sherlock-audit/2023-01-ajna/blob/main/contracts/src/libraries/external/Auctions.sol#L1166-L1172\n\n```solidity\n        if (vars.isRewarded) {\n            // take is above neutralPrice, Kicker is rewarded\n            vars.bondChange = Maths.wmul(vars.scaledQuoteTokenAmount, uint256(vars.bpf));\n        } else {\n            // take is above neutralPrice, Kicker is penalized\n            vars.bondChange = Maths.wmul(vars.scaledQuoteTokenAmount, uint256(-vars.bpf));\n        }\n```\n\nAnd it is `vars.scaledQuoteTokenAmount = CollateralAmount * Price` in 2nd and 3rd cases, not not in 1st:\n\nhttps://github.com/sherlock-audit/2023-01-ajna/blob/main/contracts/src/libraries/external/Auctions.sol#L1124-L1175\n\n```solidity\n    function _calculateTakeFlowsAndBondChange(\n        uint256              totalCollateral_,\n        uint256              inflator_,\n        uint256              collateralScale_,\n        TakeLocalVars memory vars\n    ) internal pure returns (\n        TakeLocalVars memory\n    ) {\n        // price is the current auction price, which is the price paid by the LENDER for collateral\n        // from the borrower point of view, the price is actually (1-bpf) * price, as the rewards to the\n        // bond holder are effectively paid for by the borrower.\n        uint256 borrowerPayoffFactor = (vars.isRewarded) ? Maths.WAD - uint256(vars.bpf)                       : Maths.WAD;\n        uint256 borrowerPrice        = (vars.isRewarded) ? Maths.wmul(borrowerPayoffFactor, vars.auctionPrice) : vars.auctionPrice;\n\n        // If there is no unscaled quote token bound, then we pass in max, but that cannot be scaled without an overflow.  So we check in the line below.\n        vars.scaledQuoteTokenAmount = (vars.unscaledDeposit != type(uint256).max) ? Maths.wmul(vars.unscaledDeposit, vars.bucketScale) : type(uint256).max;\n\n        uint256 borrowerCollateralValue = Maths.wmul(totalCollateral_, borrowerPrice);\n        \n        if (vars.scaledQuoteTokenAmount <= vars.borrowerDebt && vars.scaledQuoteTokenAmount <= borrowerCollateralValue) {\n            // quote token used to purchase is constraining factor\n            vars.collateralAmount         = _roundToScale(Maths.wdiv(vars.scaledQuoteTokenAmount, borrowerPrice), collateralScale_);\n            vars.t0RepayAmount            = Maths.wdiv(vars.scaledQuoteTokenAmount, inflator_);\n            vars.unscaledQuoteTokenAmount = vars.unscaledDeposit;\n\n        } else if (vars.borrowerDebt <= borrowerCollateralValue) {\n            // borrower debt is constraining factor\n            vars.collateralAmount         = _roundToScale(Maths.wdiv(vars.borrowerDebt, borrowerPrice), collateralScale_);\n            vars.t0RepayAmount            = vars.t0Debt;\n            vars.unscaledQuoteTokenAmount = Maths.wdiv(vars.borrowerDebt, vars.bucketScale);\n\n            vars.scaledQuoteTokenAmount   = (vars.isRewarded) ? Maths.wdiv(vars.borrowerDebt, borrowerPayoffFactor) : vars.borrowerDebt;\n\n        } else {\n            // collateral available is constraint\n            vars.collateralAmount         = totalCollateral_;\n            vars.t0RepayAmount            = Maths.wdiv(borrowerCollateralValue, inflator_);\n            vars.unscaledQuoteTokenAmount = Maths.wdiv(borrowerCollateralValue, vars.bucketScale);\n\n            vars.scaledQuoteTokenAmount   = Maths.wmul(vars.collateralAmount, vars.auctionPrice);\n        }\n\n        if (vars.isRewarded) {\n            // take is above neutralPrice, Kicker is rewarded\n            vars.bondChange = Maths.wmul(vars.scaledQuoteTokenAmount, uint256(vars.bpf));\n        } else {\n            // take is above neutralPrice, Kicker is penalized\n            vars.bondChange = Maths.wmul(vars.scaledQuoteTokenAmount, uint256(-vars.bpf));\n        }\n\n        return vars;\n    }\n```\n\n`vars.scaledQuoteTokenAmount` in the first case has dual role, at first it is a constraint, then it is `C * p` computation base value, so it is to be used iteratively, first as a constraint, then updated to be `CollateralAmount * Price`.\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nConsider setting the `scaledQuoteTokenAmount` to the `C * p` as a final step of quote token amount constraint case:\n\nhttps://github.com/sherlock-audit/2023-01-ajna/blob/main/contracts/src/libraries/external/Auctions.sol#L1139-L1149\n\n```solidity\n        vars.scaledQuoteTokenAmount = (vars.unscaledDeposit != type(uint256).max) ? Maths.wmul(vars.unscaledDeposit, vars.bucketScale) : type(uint256).max;\n\n        uint256 borrowerCollateralValue = Maths.wmul(totalCollateral_, borrowerPrice);\n        \n        if (vars.scaledQuoteTokenAmount <= vars.borrowerDebt && vars.scaledQuoteTokenAmount <= borrowerCollateralValue) {\n            // quote token used to purchase is constraining factor\n            vars.collateralAmount         = _roundToScale(Maths.wdiv(vars.scaledQuoteTokenAmount, borrowerPrice), collateralScale_);\n            vars.t0RepayAmount            = Maths.wdiv(vars.scaledQuoteTokenAmount, inflator_);\n            vars.unscaledQuoteTokenAmount = vars.unscaledDeposit;\n+           vars.scaledQuoteTokenAmount   = Maths.wmul(vars.collateralAmount, vars.auctionPrice);\n        }\n```",
+    "contest_id": "32",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/32",
+    "contest_prize_txt": "75000 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 4,
+    "github_link": "https://github.com/sherlock-audit/2023-01-ajna-judging/issues/139",
+    "id": "6290",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "hyh"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Wrong Math"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "46",
+    "protocol_name": "Ajna",
+    "protocols_protocol": {
+      "name": "Ajna",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Launchpad"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Synthetics"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "h-4-scaledquotetokenamount-isnt-updated-to-be-collateral-sell-value-in-the-quote-token-constraint-case-of-_calculatetakeflowsandbondchange-sherlock-ajna-ajna-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Ajna",
+    "summary": "\nThis bug report is about an issue found in the _calculateTakeFlowsAndBondChange() logic, which is used to calculate the reward of kickers when they take part in an auction. The issue is that the variable scaledQuoteTokenAmount is not being updated to the collateral sell value in the quote token constraint case of the function. This means that the reward of the kickers is calculated incorrectly, resulting in a material loss of reward. \n\nThe code snippet provided in the report outlines the part of the code that is affected by the issue. In the first logic branch, the variable scaledQuoteTokenAmount is used as a constraint and not updated to the collateral sell value, which is `C * p`. In the second and third logic branches, the variable is set to `C * p`, which is correct.\n\nThe impact of the issue is that the kickers will have the reward based on `C * p * (1 - BFP)`, which is proportional to BFP. This means that the higher the reward should be, the more incorrect it will be, i.e. `(1 - BFP) * BFP` instead of `BFP`.\n\nThe recommendation is to consider setting the scaledQuoteTokenAmount to the `C * p` as the final step of the quote token amount constraint case. This will ensure that the reward of the kickers is calculated correctly.",
+    "title": "H-4: scaledQuoteTokenAmount isn't updated to be collateral sell value in the quote token constraint case of _calculateTakeFlowsAndBondChange"
+  }
+}

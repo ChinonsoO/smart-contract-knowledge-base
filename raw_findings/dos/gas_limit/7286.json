@@ -1,0 +1,119 @@
+{
+  "assignment": {
+    "category": "dos",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "dos.gas_limit"
+    ],
+    "subcategory": "gas_limit"
+  },
+  "finding": {
+    "auditfirm_id": "6",
+    "auditfirms_auditfirm": {
+      "logo_square": "spearbit_square.png",
+      "name": "Spearbit"
+    },
+    "bookmarked": false,
+    "content": "## Vulnerability Report\n\n## Severity: High Risk\n\n### Context\n- LienToken.sol#L102\n- LienToken.sol#L121\n- VaultImplementation.sol#L305\n\n### Description\nAnyone can call into `LienToken.buyoutLien` and provide params of the type `LienActionBuyout`:  \n`params.incoming` is not used, so for example, vault signatures or strategy validation is skipped. There are a few checks for `params.encumber`.\n\nLet's define the following variables:\n\n| Parameter | Value |\n|-----------|-------|\n| i         | params.position |\n| kj        | params.encumber.stack[j].point.position |\n| tj        | params.encumber.stack[j].point.last |\n| ej        | params.encumber.stack[j].point.end |\n| e0       | itnow+D0 |\n| i         | lj params.encumber.stack[j].point.lienId |\n| l0       | ih(N0 i,V0 i,S0 i,c0 i, (A0max i,r0 i,D0 i,P0 i,L0 i)) where h is the keccak256 of the encoding |\n| rj        | params.encumber.stack[j].lien.details.rate : old rate |\n| r0       | params.encumber.lien.details.rate : new rate |\n| c         | params.encumber.collateralId |\n\n| Parameter | Value |\n|-----------|-------|\n| cj        | params.encumber.stack[j].lien.collateralId |\n| c0       | params.encumber.lien.collateralId |\n| Aj        | params.encumber.stack[j].point.amount |\n| A0       | params.encumber.amount |\n| Amax     | params.encumber.stack[j].lien.details.maxAmount |\n| A0max    | params.encumber.lien.details.maxAmount |\n| R         | params.encumber.receiver |\n| Nj        | params.encumber.stack[j].lien.token |\n| N0       | params.encumber.lien.token |\n| Vj        | params.encumber.stack[j].lien.vault |\n| V0       | params.encumber.lien.vault |\n| Sj        | params.encumber.stack[j].lien.strategyRoot |\n| S0       | params.encumber.lien.strategyRoot |\n| Dj        | params.encumber.stack[j].lien.details.duration |\n| D0       | params.encumber.lien.details.duration |\n| Pj        | params.encumber.stack[j].lien.details.maxPotentialDebt |\n| P0       | params.encumber.lien.details.maxPotentialDebt |\n| Lj        | params.encumber.stack[j].lien.details.liquidationInitialAsk |\n| L0       | params.encumber.lien.details.liquidationInitialAsk |\n\n| Parameter | Value |\n|-----------|-------|\n| Imin      | AstariaRouter.s.minInterestBPS |\n| Dmin      | AstariaRouter.s.minDurationIncrease |\n| tnow      | block.timestamp |\n| bi        | buyout |\n| o         | _getOwed(params.encumber.stack[params.position], block.timestamp) |\n| oj        | _getOwed(params.encumber.stack[j], params.encumber.stack[j].point.end) |\n| n         | params.encumber.stack.length |\n| O         | o0 + o1 + ... + on -1_getMaxPotentialDebtForCollateral(params.encumber.stack) |\n| sj        | params.encumber.stack[j] |\n| s0        | inewStack |\n\n### Checks and Modifications\nLet's go over the checks and modifications that `buyoutLien` does:\n\n1. `validateStack` is called to make sure that the hash of `params.encumber.stack` matches with `s.collateralStateHash` value of `c`. This is not important and can be bypassed by the exploit even after the fix for Issue 106.\n2. `_createLien` is called next which does the following checks:  \n   2.1. `c` is not up for auction.  \n   2.2. We haven't reached max number of liens, currently set to 5.  \n   2.3. `L0 i * A0 i > 0`  \n   2.4. If `params.encumber.stack` is not empty then `c0 i = c0`.  \n   2.5. We `_mint` a new lien for `R` with id equal to `h(N0 i, V0 i, S0 i, c0 i, (A0max i, r0 i, D0 i, P0 i, L0 i))` where `h` is the hashing mechanism of encoding and then taking the keccak256.  \n   2.6. The new stack slot and the new lien id are returned.\n3. `isValidRefinance` is called which performs the following checks:  \n   3.1. Checks `c0 i = c0`.  \n   3.2. Checks either  \n   `(r0 i < r i - Imin) ^ (e0 i \u2265 e i)`  \n   or  \n   `(r0 i \u2265 r i) ^ (e0 i \u2265 e i + Dmin)`  \n4. Checks where `c0 i` is in auction by checking `s.collateralStateHash`'s value.\n5. Check `O \u2264 P0 i`.\n6. Check `A0max i \u2265 o`.\n7. Send `wETH` through `TRANSFER_PROXY` from `msg.sender` to `payee` of `li` with the amount of `bi`.\n8. If `payee` of `li` is a public vault, do some bookkeeping by calling `handleBuyoutLien`.\n9. Call `_replaceStackAtPositionWithNewLien` to:\n   - 9.1. Replace `si` with `s0 i` in `params.encumber.stack`.\n   - 9.2. `_burn li`.\n   - 9.3. Delete `s.lienMeta` of `li`.\n\n### Important Checks\nSo in a nutshell, the important checks are:\n- `c`, `c i` are not in auction (not important for the exploit)\n- `c0 i = c0`\n- `n` is less than or equal to the max number of allowed liens (5 currently) (not important for the exploit)\n- `L0 i \u2265 A0 i` and `L0 i > 0`\n- `O \u2264 P0 i`\n- `A0max i \u2265 o`\n- `(r0 i < r i - Imin) ^ (e0 i \u2265 e i)`  \n   or  \n   `(r0 i \u2265 r i) ^ (e0 i \u2265 e i + Dmin)`\n\n### Exploit\nAn attacker can DoS the `VaultImplementation.buyoutLien` as follows:\n\n1. A vault decides to buy out a collateral's lien to offer better terms and so signs a commitment, and someone on behalf of the vault calls `VaultImplementation.buyoutLien`, which if executed would call `LienToken.buyoutLien` with the following parameters:\n   ```javascript\n   LienActionBuyout({\n       incoming: incomingTerms,\n       position: position,\n       encumber: ILienToken.LienActionEncumber({\n           collateralId: collateralId,\n           amount: incomingTerms.lienRequest.amount,\n           receiver: recipient(),\n           lien: ROUTER().validateCommitment({\n               commitment: incomingTerms,\n               timeToSecondEpochEnd: _timeToSecondEndIfPublic()\n           }),\n           stack: stack\n       })\n   })\n   ```\n\n2. The attacker frontruns the call from step 1 and instead provides the following modified parameters to `LienToken.buyoutLien`:\n   ```javascript\n   LienActionBuyout({\n       incoming: incomingTerms, // not important, since it is not used and can be zeroed-out to save tx gas\n       position: position,\n       encumber: ILienToken.LienActionEncumber({\n           collateralId: collateralId,\n           amount: incomingTerms.lienRequest.amount,\n           receiver: msg.sender, // address of the attacker\n           lien: ILienToken.Lien({ // note that the lien here would have the same fields as the original message by the vault rep\n               token: address(s.WETH),\n               vault: incomingTerms.lienRequest.strategy.vault, // address of the vault offering a better term\n               strategyRoot: incomingTerms.lienRequest.merkle.root,\n               collateralId: collateralId,\n               details: details // see below\n           }),\n           stack: stack\n       })\n   })\n   ```\n\nWhere `details` provided by the attacker can be calculated using the following snippet:\n```javascript\nuint8 nlrType = uint8(_sliceUint(commitment.lienRequest.nlrDetails, 0));\n(bytes32 leaf, ILienToken.Details memory details) = IStrategyValidator(\n   s.strategyValidators[nlrType]\n).validateAndParse(\n   commitment.lienRequest,\n   s.COLLATERAL_TOKEN.ownerOf(\n       commitment.tokenContract.computeId(commitment.tokenId)\n   ),\n   commitment.tokenContract,\n   commitment.tokenId\n);\n```\n\nThe result is that:\n- The new `LienId` that was supposed to be `_mint`ed for the `recipient()` of the vault gets minted for the attacker.\n- The call to `VaultImplementation.buyoutLien` would fail since the new `LienId` is already minted, and so the vault would not be able to receive the interests it had anticipated.\n- When there is a payment or Seaport auction settlement, the attacker would receive the funds instead.\n- The attacker can introduce a malicious contract into the protocol that would be `LienToken.ownerOf(newLienId)` without needing to register for a vault.\n\nTo execute this attack, the attacker would need to spend the buyout amount of assets. Also, the attacker does not necessarily need to front-run a transaction to buyout a lien; they can pick their own hand-crafted parameters that would satisfy the conditions in the analysis above to introduce themselves in the protocol.\n\n### Recommendation\nThere are multiple ways to mitigate this issue:\n1. We can restrict the `LienToken.buyoutLien` endpoint to be only called by the registered vaults in `AstariaRouter`.\n2. In `LienToken.buyoutLien`, use `params.incoming` to validate the signatures and lien details.\n\nThe above 2 solutions would prevent an attacker from introducing/minting a new lien id using parameters from a different vault without themselves registering a vault.\n\n**Spearbit:** This is resolved in the following commit by restricting the `buyoutLien` of the `LienToken` to only valid/registered vaults: commit 24da50.",
+    "contest_id": "",
+    "contest_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Astaria-Spearbit-Security-Review.pdf",
+    "contest_prize_txt": "",
+    "finders_count": 4,
+    "firm_logo_square": "spearbit_square.png",
+    "firm_name": "Spearbit",
+    "general_score": 4,
+    "github_link": "",
+    "id": "7286",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Zach Obront"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Sawmon and Natalie"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Blockdev"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Noah Marconi"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "DOS"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Business Logic"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Access Control"
+        }
+      }
+    ],
+    "kind": "PDF",
+    "pdf_link": "https://solodit-bucket.s3.amazonaws.com/storage/reports/spearbit/Astaria-Spearbit-Security-Review.pdf",
+    "pdf_page_from": 14,
+    "protocol_id": "41",
+    "protocol_name": "Astaria",
+    "protocols_protocol": {
+      "name": "Astaria",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "RWA"
+          },
+          "score": 1
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Staking Pool"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "NFT Lending"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "vaultimplementationbuyoutlien-can-be-dosed-by-calls-to-lientokenbuyoutlien-spearbit-astaria-pdf",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Astaria-Spearbit-Security-Review.pdf",
+    "sponsor_link": "",
+    "sponsor_name": "",
+    "summary": "\nA bug report has been submitted regarding the LienToken.sol and VaultImplementation.sol smart contracts. The bug affects the buyoutLien function in the LienToken.sol contract, which can be exploited to DoS the VaultImplementation.buyoutLien. Anyone can call into the LienToken.buyoutLien and provide parameters of the type LienActionBuyout, with params.incoming not being used. This means that vault signatures or strategy validation is skipped. \n\nThe attacker can frontrun the call from the vault and instead provide modified parameters to the LienToken.buyoutLien. The attacker needs to provide the same fields as the original message by the vault rep, but with the receiver being the attacker. The attacker also needs to provide details of the lien, which can be calculated by using the IStrategyValidator. \n\nThe result is that the newLienId that was supposed to be minted for the \u2018recipient()\u2018 of the vault, gets minted for the attacker. When there is a payment or Seaport auction settlement, the attacker would receive the funds instead. The attacker can intorduces a malicous contract into the protocol that would be LienToken.ownerOf(newLienId) without needing to register for a vault. \n\nTo mitigate this issue, the LienToken.buyoutLien endpoint can be restricted to be only called by the registered vaults in AstariaRouter, and use params.incoming to validate the signatures and lien details. This would prevent an attacker introducing/minting a new lien id using parameters from a different vault without themselves registering a vault. The issue has been resolved in the commit 24da50.",
+    "title": "VaultImplementation.buyoutLien can be DoSed by calls to LienToken.buyoutLien"
+  }
+}

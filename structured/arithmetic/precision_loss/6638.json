@@ -1,0 +1,59 @@
+{
+  "entry_id": "arithmetic/precision_loss#6638",
+  "category": "arithmetic",
+  "subcategory": "precision_loss",
+  "vulnerability_pattern": "Decimal precision mismatch in reward/share arithmetic causes systematic underpayment due to wrong scaling factor",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Users receive substantially fewer reward tokens than owed (under-distribution of rewards due to 9-decimal accumulator being treated as 18-decimal amount in transfer calculation).",
+    "date": "2023-02",
+    "severity": "HIGH",
+    "entry_function": "WIchiFarm.burn(uint256 id, uint256 amount)",
+    "steps": [
+      "User closes a farming position by calling burn(id, amount), which burns the wrapped position tokens and triggers reward harvesting.",
+      "Contract harvests rewards and converts legacy reward token units into the new reward token, then reads the current reward-per-share accumulator (stored in 9-decimal precision).",
+      "Contract computes stIchi and enIchi using amount (18-decimal) but divides by 1e18, effectively leaving results in 9-decimal precision.",
+      "Contract transfers (enIchi - stIchi) as if denominated in the 18-decimal reward token, causing an underpayment by a factor of 1e9."
+    ],
+    "code_snippet": "uint256 stIchi = (stIchiPerShare * amount).divCeil(1e18);\nuint256 enIchi = (enIchiPerShare * amount) / 1e18;\nif (enIchi > stIchi) {\n    ICHI.safeTransfer(msg.sender, enIchi - stIchi);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Reward-per-share accumulator values are maintained in 9-decimal precision while the reward token uses 18 decimals.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "The burn path must harvest/settle rewards and attempt to transfer the new reward token to the user based on per-share deltas.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Caller must hold a positive balance of the wrapped position token id (or pass max to burn full balance) to trigger reward settlement.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The reward-per-share accumulator used for pending reward computation is scaled to 9 decimals (common for MasterChef-style accPerShare values), otherwise pending reward transfers would overflow/overpay.",
+    "The burn function multiplies these 9-decimal accumulator values by an 18-decimal amount and then divides by 1e18, producing a value that still has 9-decimal precision.",
+    "The contract then transfers that computed delta as the 18-decimal reward token amount, so the numeric value is 1e9 times smaller than the correct 18-decimal-denominated payout.",
+    "Because the mismatch is deterministic and on the main settlement path, every user withdrawal underpays rewards proportionally, leading to systematic loss for users."
+  ],
+  "metadata": {
+    "solodit_id": "6638",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Configuration",
+      "Decimals",
+      "Deposit/Reward tokens"
+    ],
+    "ingested_at": "2026-02-18T18:07:41.938286+00:00",
+    "title": "H-1: Too few `ICHI` v2 farming reward tokens transferred to the user due to incorrect decimal precision",
+    "impact": "HIGH"
+  }
+}

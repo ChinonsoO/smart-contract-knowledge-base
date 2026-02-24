@@ -1,0 +1,60 @@
+{
+  "entry_id": "token_integration/fee_on_transfer#3375",
+  "category": "token_integration",
+  "subcategory": "fee_on_transfer",
+  "vulnerability_pattern": "inaccurate_balance_tracking_fee_on_transfer",
+  "exploit_instance": {
+    "protocol": "Harpie",
+    "loss": "Vault insolvency preventing subsequent users from withdrawing funds",
+    "date": "2022-09",
+    "severity": "MEDIUM",
+    "entry_function": "Transfer.transferERC20()",
+    "steps": [
+      "User deposits fee-on-transfer tokens (e.g., with 10% transfer fee) into the Vault",
+      "Contract executes safeTransferFrom() but logs the pre-fee amount via logIncomingERC20() instead of actual received amount",
+      "Vault balance reflects net amount (after fees) while internal accounting records gross amount",
+      "First user withdraws the full logged amount, receiving more than their proportional share of actual vault reserves",
+      "Vault balance is depleted below required levels, causing subsequent withdrawal attempts to fail"
+    ],
+    "code_snippet": "safeTransferFrom(token, from, address(this), amount);\nlogIncomingERC20(token, from, amount); // Logs gross amount, not actual received"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Token must implement fee-on-transfer or deflationary mechanics",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Vault must aggregate deposits from multiple users for the same token",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Withdrawal must occur before discrepancy between logged and actual balance is reconciled",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Fee-on-transfer tokens deduct a percentage fee from every transfer, meaning the recipient receives less than the amount specified in the transfer call",
+    "The contract logs the pre-transfer amount parameter as the deposit value without verifying the actual balance change in the vault",
+    "This creates a liability mismatch where the sum of recorded user balances exceeds the actual token balance held by the vault contract",
+    "When withdrawals occur, the contract transfers the full logged amount to the user, drawing down the actual vault balance faster than the recorded liabilities decrease",
+    "The resulting shortfall leaves the vault unable to satisfy remaining withdrawal obligations, effectively stealing from later withdrawers to pay earlier ones"
+  ],
+  "metadata": {
+    "solodit_id": "3375",
+    "source_link": "https://github.com/sherlock-audit/2022-09-harpie-judging/tree/main/005-M",
+    "quality_score": 5,
+    "tags": [
+      "Fee On Transfer",
+      "Weird ERC20"
+    ],
+    "ingested_at": "2026-02-19T03:32:56.548276+00:00",
+    "title": "M-3: Incompatability with deflationary / fee-on-transfer tokens",
+    "impact": "MEDIUM"
+  }
+}

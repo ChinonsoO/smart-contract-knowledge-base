@@ -1,0 +1,68 @@
+{
+  "entry_id": "frontrunning_mev/slippage_protection_failure#18489",
+  "category": "frontrunning_mev",
+  "subcategory": "slippage_protection_failure",
+  "vulnerability_pattern": "Price_Boundary_Partial_Execution_without_Output_Validation",
+  "exploit_instance": {
+    "protocol": "Blueberry Update",
+    "loss": "Partial swap execution resulting in residual token accumulation and unauthorized extraction",
+    "date": "2023-04",
+    "severity": "HIGH",
+    "entry_function": "IchiSpell.closePosition",
+    "steps": [
+      "User initiates position closure triggering token swap with exact input amount",
+      "Swap executes against DEX using sqrtRatioLimit as price boundary without minimum output check",
+      "Price limit reached mid-execution causing partial fulfillment with unswapped input remaining in contract",
+      "Attacker monitors contract balance and extracts residual tokens via available transfer mechanisms"
+    ],
+    "code_snippet": "if (amountToSwap > 0) {\n    SWAP_POOL = IUniswapV3Pool(vault.pool());\n    uint160 deltaSqrt = (param.sqrtRatioLimit *\n        uint160(param.sellSlippage)) / uint160(Constants.DENOMINATOR);\n    SWAP_POOL.swap(\n        address(this),\n        !isTokenA,\n        amountToSwap.toInt256(),\n        isTokenA\n            ? param.sqrtRatioLimit + deltaSqrt\n            : param.sqrtRatioLimit - deltaSqrt,\n        abi.encode(address(this))\n    );\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Swap execution reaches configured price boundary before exhausting input amount",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Contract holds residual input tokens in balance after partial swap completion",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Residual tokens are retrievable by arbitrary external callers via public functions",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Value of residual tokens exceeds gas costs for extraction transaction",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Price limit parameters in DEX swaps terminate execution when reached rather than reverting the transaction",
+    "Reliance on price boundaries without output amount validation permits partial swap fulfillment",
+    "Partial swaps leave unspent input tokens in the contract rather than returning them to the user",
+    "Accumulated residual tokens lack access controls enabling theft by monitoring third parties",
+    "Absence of minimum output amount check violates expected slippage protection guarantees"
+  ],
+  "metadata": {
+    "solodit_id": "18489",
+    "source_link": "https://github.com/sherlock-audit/2023-04-blueberry-judging/issues/132",
+    "quality_score": 5,
+    "tags": [
+      "Configuration",
+      "Missing-Logic",
+      "Slippage",
+      "Swap",
+      "Uniswap"
+    ],
+    "ingested_at": "2026-02-19T00:17:24.983146+00:00",
+    "title": "H-9: UniswapV3 sqrtRatioLimit doesn't provide slippage protection and will result in partial swaps",
+    "impact": "HIGH"
+  }
+}

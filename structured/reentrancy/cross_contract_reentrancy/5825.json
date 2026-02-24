@@ -1,0 +1,66 @@
+{
+  "entry_id": "reentrancy/cross_contract_reentrancy#5825",
+  "category": "reentrancy",
+  "subcategory": "cross_contract_reentrancy",
+  "vulnerability_pattern": "Reentrancy via ERC777 token callback hooks (tokensToSend) during external token transfers in state-updating functions",
+  "exploit_instance": {
+    "protocol": "SIZE",
+    "loss": "Theft of protocol treasury funds and auction collateral via accounting manipulation",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "createAuction",
+    "steps": [
+      "Attacker registers a malicious ERC777TokensSender implementer contract in the ERC1820Registry for their address",
+      "Attacker calls createAuction with an ERC777 base token, triggering the tokensToSend hook during the token transfer",
+      "In the tokensToSend callback, the attacker re-enters createAuction to create additional auctions before the initial transfer completes",
+      "Multiple auction records are created with totalBaseAmounts summing to more than the actual tokens received by the contract",
+      "Attacker claims excess collateral from the contract's global pool, effectively stealing from other auctions and the treasury"
+    ],
+    "code_snippet": "function tokensToSend(address operator, address from, address to, uint256 amount, bytes calldata userData, bytes calldata operatorData) external {\n    if(entry == 0){\n        entry += 1;\n        amount_cut_tax = baseToSell / 2;\n        seller.createAuction(amount_cut_tax, reserveQuotePerBase, minimumBidQuote, startTime, endTime, unlockTime, unlockEnd, cliffPercent);\n        return;\n    }\n    // ... subsequent reentrant calls\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must be able to register an interface implementer in the ERC1820Registry for the ERC777TokensSender interface",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The vulnerable function must perform external calls to ERC777 tokens before updating internal accounting state or lack reentrancy guards",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The protocol must use a pooled accounting system where auction collateral is aggregated rather than isolated per auction",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "The ERC777 token implements a tax/fee mechanism that facilitates triggering the callback during partial transfers",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "ERC777 tokens implement hooks (tokensToSend/tokensReceived) that execute external calls to registered implementers in the ERC1820 registry during transfers",
+    "The createAuction function transfers base tokens from the seller to the contract via ERC777 transfer before finalizing auction state updates",
+    "An attacker can register a malicious callback contract that re-enters createAuction during the initial token transfer, exploiting the lack of reentrancy protection",
+    "This reentrancy creates multiple auction entries while the initial token transfer is incomplete, resulting in total recorded base amounts exceeding actual contract token balance",
+    "The accounting discrepancy allows the attacker to withdraw unbacked collateral from the global pool, stealing value from the protocol and other users"
+  ],
+  "metadata": {
+    "solodit_id": "5825",
+    "source_link": "https://code4rena.com/reports/2022-11-size",
+    "quality_score": 5,
+    "tags": [
+      "ERC777",
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:29:19.768859+00:00",
+    "title": "[M-04] Auction created by ERC777 Tokens with tax can be stolen by re-entrancy attack",
+    "impact": "MEDIUM"
+  }
+}

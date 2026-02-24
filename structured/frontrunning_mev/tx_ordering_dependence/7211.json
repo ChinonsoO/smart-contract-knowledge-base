@@ -1,0 +1,66 @@
+{
+  "entry_id": "frontrunning_mev/tx_ordering_dependence#7211",
+  "category": "frontrunning_mev",
+  "subcategory": "tx_ordering_dependence",
+  "vulnerability_pattern": "Unvalidated Cross-Chain Transfer Identifier Binding",
+  "exploit_instance": {
+    "protocol": "Connext",
+    "loss": "Alice loses her full bridged amount, receiving only the attacker's 1 wei deposit instead",
+    "date": "N/A",
+    "severity": "HIGH",
+    "entry_function": "sendToHook()",
+    "steps": [
+      "Alice initiates a legitimate bridge transfer with amount X, which generates a unique transferId embedded in _extraData",
+      "Attacker observes Alice's transferId and calls sendToHook() with the same _extraData but only 1 wei as _amount",
+      "Both transfers are optimistically verified by the bridge protocol and replicated to the destination chain",
+      "Attacker processes their message first on the destination chain, triggering onReceive() which marks the transferId as reconciled with 1 wei",
+      "When Alice's message is processed, the transferId is already marked as reconciled, causing her to receive only 1 wei or lose access to her full amount"
+    ],
+    "code_snippet": "function onReceive(\n  uint32, // _origin, not used\n  uint32, // _tokenDomain, not used\n  bytes32, // _tokenAddress, of canonical token, not used\n  address _localToken,\n  uint256 _amount,\n  bytes memory _extraData\n) external onlyBridgeRouter {\n  bytes32 transferId = bytes32(_extraData);\n  \n  // Ensure the transaction has not already been handled (i.e. previously reconciled).\n  if (s.reconciledTransfers[transferId]) {\n    revert NomadFacet__reconcile_alreadyReconciled();\n  }\n  \n  // Mark the transfer as reconciled.\n  s.reconciledTransfers[transferId] = true;\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The transferId must not already be marked as reconciled in the storage mapping",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must be able to initiate transfers with arbitrary _extraData containing spoofed transferIds",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attacker's cross-chain message must be processed before the victim's message on the destination chain",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must possess the minimum deposit amount (1 wei) to execute the front-running transaction",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Identify that the transferId is extracted directly from user-controlled _extraData without cryptographic verification against critical transfer parameters like _amount or _localToken",
+    "Recognize that the reconciliation mechanism only validates transferId uniqueness via a boolean mapping, failing to verify that the provided parameters match the original transfer intent",
+    "Observe that in optimistic cross-chain bridges, message execution order on the destination chain is susceptible to front-running or racing conditions",
+    "Deduce that an attacker can replay the same transferId with a minimal amount to occupy the reconciliation slot before the honest user's larger transfer arrives",
+    "Conclude that this causes the honest user's transfer to be invalidated or reduced to the attacker's minimal amount, resulting in irreversible fund loss"
+  ],
+  "metadata": {
+    "solodit_id": "7211",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Connext-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Front-Running",
+      "Validation"
+    ],
+    "ingested_at": "2026-02-19T00:42:52.465388+00:00",
+    "title": "Lack of transferId Verification Allows an Attacker to Front-Run Bridge Transfers",
+    "impact": "HIGH"
+  }
+}

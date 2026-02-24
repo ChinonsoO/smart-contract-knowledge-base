@@ -1,0 +1,129 @@
+{
+  "assignment": {
+    "category": "arithmetic",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "arithmetic.division_before_multiplication"
+    ],
+    "subcategory": "division_before_multiplication"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2023-01-uxd-judging/issues/271 \n\n## Found by \nJeiwan, 0x52, berndartmueller, cccz, rvierdiiev, GimelSec, peanuts, keccak123\n\n## Summary\n\nPerpDepository#_placePerpOrder calculates the fee as a percentage of the quoteToken received. The issue is that this amount already has the fees taken so the fee percentage is being applied incorrectly.\n\n## Vulnerability Detail\n\n    function _placePerpOrder(\n        uint256 amount,\n        bool isShort,\n        bool amountIsInput,\n        uint160 sqrtPriceLimit\n    ) private returns (uint256, uint256) {\n        uint256 upperBound = 0; // 0 = no limit, limit set by sqrtPriceLimit\n\n        IClearingHouse.OpenPositionParams memory params = IClearingHouse\n            .OpenPositionParams({\n                baseToken: market,\n                isBaseToQuote: isShort, // true for short\n                isExactInput: amountIsInput, // we specify exact input amount\n                amount: amount, // collateral amount - fees\n                oppositeAmountBound: upperBound, // output upper bound\n                // solhint-disable-next-line not-rely-on-time\n                deadline: block.timestamp,\n                sqrtPriceLimitX96: sqrtPriceLimit, // max slippage\n                referralCode: 0x0\n            });\n\n        (uint256 baseAmount, uint256 quoteAmount) = clearingHouse.openPosition(\n            params\n        );\n\n        uint256 feeAmount = _calculatePerpOrderFeeAmount(quoteAmount);\n        totalFeesPaid += feeAmount;\n\n        emit PositionOpened(isShort, amount, amountIsInput, sqrtPriceLimit);\n        return (baseAmount, quoteAmount);\n    }\n\n    function _calculatePerpOrderFeeAmount(uint256 amount)\n        internal\n        view\n        returns (uint256)\n    {\n        return amount.mulWadUp(getExchangeFeeWad());\n    }\n\nWhen calculating fees, `PerpDepository#_placePerpOrder` use the quote amount retuned when opening the new position. It always uses exactIn which means that for shorts the amount of baseAsset being sold is specified. The result is that quote amount returned is already less the fees. If we look at how the fee is calculated we can see that it is incorrect.\n\nExample:\nImagine the market price of ETH is $1000 and there is a market fee of 1%. The 1 ETH is sold and the contract receives 990 USD. Using the math above it would calculated the fee as $99 (990 * 1%) but actually the fee is $100.\n\nIt have submitted this as a medium because it is not clear from the given contracts what the fee totals are used for and I cannot fully assess the implications of the fee value being incorrect.\n\n## Impact\n\ntotalFeesPaid will be inaccurate which could lead to disparities in other contracts depending on how it is used\n\n## Code Snippet\n\nhttps://github.com/sherlock-audit/2023-01-uxd/blob/main/contracts/integrations/perp/PerpDepository.sol#L804-L810\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nRewrite _calculatePerpOrderFeeAmount to correctly calculate the fees paid:\n\n    -   function _calculatePerpOrderFeeAmount(uint256 amount)\n    +   function _calculatePerpOrderFeeAmount(uint256 amount, bool isShort)\n            internal\n            view\n            returns (uint256)\n        {\n    +       if (isShort) {\n    +           return amount.divWadDown(WAD - getExchangeFeeWad()) - amount;\n    +       } else {\n                return amount.mulWadUp(getExchangeFeeWad());\n    +       }\n        }",
+    "contest_id": "33",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/33",
+    "contest_prize_txt": "50000 USDC",
+    "finders_count": 8,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 4,
+    "github_link": "https://github.com/sherlock-audit/2023-01-uxd-judging/issues/271",
+    "id": "6269",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "keccak123"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0x52"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "cccz"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Jeiwan"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "berndartmueller"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "peanuts"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "rvierdiiev"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "GimelSec"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Wrong Math"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "58",
+    "protocol_name": "UXD Protocol",
+    "protocols_protocol": {
+      "name": "UXD Protocol",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Derivatives"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield Aggregator"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "m-11-perpdepository_placeperporder-miscalculates-fees-paid-when-shorting-sherlock-uxd-uxd-protocol-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "UXD",
+    "summary": "\nThis bug report is about an issue found in the PerpDepository#_placePerpOrder function of the Sherlock Audit project. The issue is that the function miscalculates the fees paid when shorting, as the fee percentage is being applied incorrectly. The code snippet provided shows that the fee amount is calculated using the quote amount returned when opening the new position, which already has the fees taken. This means that the fee percentage is being applied incorrectly. \n\nThe impact of this issue is that totalFeesPaid will be inaccurate, which could lead to disparities in other contracts depending on how it is used. The bug was found by a group of people including Jeiwan, 0x52, berndartmueller, cccz, rvierdiiev, GimelSec, peanuts, and keccak123 and was found using manual review. \n\nThe recommendation given is to rewrite the function _calculatePerpOrderFeeAmount to correctly calculate the fees paid. The code snippet provided shows what the rewritten function should look like.",
+    "title": "M-11: PerpDepository#_placePerpOrder miscalculates fees paid when shorting"
+  }
+}

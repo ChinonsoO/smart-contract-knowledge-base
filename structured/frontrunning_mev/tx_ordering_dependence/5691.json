@@ -1,0 +1,58 @@
+{
+  "entry_id": "frontrunning_mev/tx_ordering_dependence#5691",
+  "category": "frontrunning_mev",
+  "subcategory": "tx_ordering_dependence",
+  "vulnerability_pattern": "Frontrunning of Token Approval State",
+  "exploit_instance": {
+    "protocol": "Isomorph",
+    "loss": "User's underlying deposit tokens",
+    "date": "2022-11",
+    "severity": "HIGH",
+    "entry_function": "withdrawFromGauge",
+    "steps": [
+      "User obtains an NFT representing their deposited position in the vault",
+      "User approves the vault contract to spend their NFT in a separate transaction to prepare for withdrawal",
+      "Attacker monitors the mempool for Approval events targeting the vault contract",
+      "Attacker frontruns the user's withdrawal transaction by calling withdrawFromGauge with the approved NFT ID",
+      "Vault burns the user's NFT and transfers the underlying assets to the attacker (msg.sender) instead of the NFT owner"
+    ],
+    "code_snippet": "function withdrawFromGauge(uint256 _NFTId, address[] memory _tokens)  public  {\n    uint256 amount = depositReceipt.pooledTokens(_NFTId);\n    depositReceipt.burn(_NFTId);\n    gauge.getReward(address(this), _tokens);\n    gauge.withdraw(amount);\n    //AMMToken adheres to ERC20 spec meaning it reverts on failure, no need to check return\n    //slither-disable-next-line unchecked-transfer\n    AMMToken.transfer(msg.sender, amount);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Target NFT must be approved to the vulnerable contract or owned by it",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Withdrawal function must be publicly callable by any external address without authorization checks",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "There must exist a temporal window between the approval transaction and the legitimate owner's withdrawal transaction",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The withdrawal function fails to validate that msg.sender is the owner of the NFT being withdrawn, relying only on the burn function's approval check",
+    "The function transfers withdrawn assets directly to msg.sender rather than to the rightful NFT owner, creating an incentive for attackers",
+    "When a user approves the contract to manage their NFT, this creates a transient state where the contract is authorized to burn the token on behalf of any caller",
+    "Attackers can exploit the transaction ordering by monitoring for approval events and submitting a competing withdrawal transaction with higher gas price to extract the assets before the legitimate owner"
+  ],
+  "metadata": {
+    "solodit_id": "5691",
+    "source_link": "https://github.com/sherlock-audit/2022-11-isomorph-judging/issues/47",
+    "quality_score": 5,
+    "tags": [
+      "Front-Running"
+    ],
+    "ingested_at": "2026-02-19T00:32:28.966488+00:00",
+    "title": "H-8: Anyone can withdraw user's Velo Deposit NFT after approval is given to depositor",
+    "impact": "HIGH"
+  }
+}

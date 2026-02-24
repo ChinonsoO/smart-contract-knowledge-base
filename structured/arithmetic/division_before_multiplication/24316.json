@@ -1,0 +1,58 @@
+{
+  "entry_id": "arithmetic/division_before_multiplication#24316",
+  "category": "arithmetic",
+  "subcategory": "division_before_multiplication",
+  "vulnerability_pattern": "Incorrect arithmetic due to division-before-multiplication / wrong sequencing in price computation causing systematic overvaluation of a pooled asset",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Protocol insolvency / bad debt from overborrowing against overvalued LP collateral",
+    "date": "2023-07",
+    "severity": "HIGH",
+    "entry_function": "StableBPTOracle.getPrice (price calculation returning minPrice * getRate)",
+    "steps": [
+      "Attacker supplies Stable BPT (Balancer stable pool LP) as collateral to the lending protocol.",
+      "Oracle computes collateral value using the minimum underlying token price multiplied by the pool rate, which overvalues certain pools relative to their true redeemable value.",
+      "Attacker borrows up to the inflated collateral limit, extracting more assets than the collateral can realistically cover.",
+      "When the position is liquidated or unwound, the collateral sale/redeem value is insufficient, leaving the protocol with unrecoverable debt."
+    ],
+    "code_snippet": "uint256 minPrice = base.getPrice(tokens[0]);\nfor(uint256 i = 1; i != length; ++i) {\n    uint256 price = base.getPrice(tokens[i]);\n    minPrice = (price < minPrice) ? price : minPrice;\n}\nreturn minPrice.mulWadDown(pool.getRate());"
+  },
+  "constraints": [
+    {
+      "type": "ECONOMIC",
+      "condition": "Oracle pricing formula must overvalue the specific Stable BPT pool relative to its true redeemable value (e.g., due to pool composition and rate behavior).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Protocol must accept the affected Stable BPT as collateral and use this oracle output for borrow limits/liquidation thresholds.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must be able to acquire and deposit the Stable BPT and open a borrowing position (permissionless user actions).",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The oracle returns a Stable BPT price derived as min(underlying token prices) * pool.getRate().",
+    "For Balancer stable pools, this arithmetic ordering/model does not represent actual LP value and can materially overestimate it (example cited ~12% overvaluation).",
+    "Overstated collateral valuation increases borrowing power, enabling extraction of excess borrowable assets compared to what the LP can repay upon liquidation.",
+    "This mismatch converts into bad debt during liquidation/unwind, creating a path to protocol insolvency."
+  ],
+  "metadata": {
+    "solodit_id": "24316",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Oracle",
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T17:52:18.773686+00:00",
+    "title": "H-1: Stable BPT valuation is incorrect and can be exploited to cause protocol insolvency",
+    "impact": "HIGH"
+  }
+}

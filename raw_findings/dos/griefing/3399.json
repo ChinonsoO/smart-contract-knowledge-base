@@ -1,0 +1,94 @@
+{
+  "assignment": {
+    "category": "dos",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "dos.griefing"
+    ],
+    "subcategory": "griefing"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2022-09-sherlock-judging/tree/main/017-M \n\n## Found by \nhyh\n\n## Summary\n\nAs TrueFiStrategy net asset value reported with _balanceOf() depends on the TrueFi liquidity situation, which can be modified by any user eligible for TrueFi loans, a griefing attack of borrowing right ahead of Sherlock requesting NAV figure from the strategy is possible.\n\n## Vulnerability Detail\n\nOn observing a Sherlock's redeemNFT() or arbRestake() from Bob the target user, Alice the attacker will front run his transaction with borrow() call, reducing the amount of liquid funds a TrueFiPool2 has, immediately repaying her debt right afterwards. I.e. Alice will become a short term debtor for sandwiching Bob's redeemNFT(). Alice needs to be whitelisted as a borrower, which is achievable, and her status will not be affected by this attack and examined alone her actions are legitimate, i.e. she only takes are repays short-term loan, which is valid usage of TrueFi.\n\nAs loan term is small the overall cost of the attack (that consists of the loan interest along with gas costs for borrow and repay transactions) isn't substantial for Alice, while Bob can incur big enough slippage as TrueFiStrategy's _balanceOf() will observe low `liquidValue()` and thus high `liquidExitPenalty(totalAmount)` of the TrueFiPool2, diminishing the value of the Bob's withdrawal. Alice can repeat this many times over with various Sherlock users.\n\n## Impact\n\nSherlock stakers who unstaked will incur higher fees proportionally to the current TrueFi liquidity situation and the budget Alice have for the attack (with increased budget she can do it more frequently and take bigger loans, moving liquidity more substantially).\n\n## Code Snippet\n\nThere are two agencies that can be used for borrowing, FixedTermLoanAgency and LineOfCreditAgency, and Alice needs to become an allowed borrower in either of them:\n\nFixedTermLoanAgency:\n\nhttps://github.com/trusttoken/contracts-pre22/blob/986fefb91fb0619217d17ecf0b4c5b7b921130ed/contracts/truefi2/FixedTermLoanAgency.sol#L288-L291\n\n```solidity\n    function allowBorrower(address who) external onlyOwner {\n        isBorrowerAllowed[who] = true;\n        emit BorrowerAllowed(who);\n    }\n```\n\nhttps://github.com/trusttoken/contracts-pre22/blob/986fefb91fb0619217d17ecf0b4c5b7b921130ed/contracts/truefi2/FixedTermLoanAgency.sol#L327-L351\n\n```solidity\n    function borrow(\n        ITrueFiPool2 pool,\n        uint256 amount,\n        uint256 term,\n        uint256 _maxApy\n    ) external onlyAllowedBorrowers {\n        require(poolFactory.isSupportedPool(pool), \"FixedTermLoanAgency: Pool not supported by the factory\");\n        require(poolLoans[pool].length < maxLoans, \"FixedTermLoanAgency: Loans number has reached the limit\");\n\n        address borrower = msg.sender;\n        require(borrowingMutex.isUnlocked(borrower), \"FixedTermLoanAgency: There is an ongoing loan or credit line\");\n        require(\n            creditOracle.status(borrower) == ITrueFiCreditOracle.Status.Eligible,\n            \"FixedTermLoanAgency: Sender is not eligible for loan\"\n        );\n\n        require(amount > 0, \"FixedTermLoanAgency: Loans of amount 0, will not be approved\");\n        require(\n            pool.oracle().tokenToUsd(amount) <= borrowLimit(pool, borrower),\n            \"FixedTermLoanAgency: Loan amount cannot exceed borrow limit\"\n        );\n\n        require(term > 0, \"FixedTermLoanAgency: Loans cannot have instantaneous term of repay\");\n        require(isTermBelowMax(term), \"FixedTermLoanAgency: Loan's term is too long\");\n        require(isCredibleForTerm(term), \"FixedTermLoanAgency: Credit score is too low for loan's term\");\n```\n\nLineOfCreditAgency:\n\nhttps://github.com/trusttoken/contracts-pre22/blob/986fefb91fb0619217d17ecf0b4c5b7b921130ed/contracts/truefi2/LineOfCreditAgency.sol#L236-L240\n\n```solidity\n    /// @dev set borrower `who` to whitelist status `isAllowed`\n    function allowBorrower(address who, bool isAllowed) external onlyOwner {\n        isBorrowerAllowed[who] = isAllowed;\n        emit BorrowerAllowed(who, isAllowed);\n    }\n```\n\nhttps://github.com/trusttoken/contracts-pre22/blob/986fefb91fb0619217d17ecf0b4c5b7b921130ed/contracts/truefi2/LineOfCreditAgency.sol#L380-L395\n\n```solidity\n    /**\n     * @dev Borrow from `pool` for `amount` using lines of credit\n     * Only whitelisted borrowers that meet all requirements can borrow\n     * @param pool Pool to borrow from\n     * @param amount Amount of tokens to borrow\n     */\n    function borrow(ITrueFiPool2 pool, uint256 amount) external onlyAllowedBorrowers {\n        require(poolFactory.isSupportedPool(pool), \"LineOfCreditAgency: The pool is not supported for borrowing\");\n        require(amount > 0, \"LineOfCreditAgency: Borrowed amount has to be greater than 0\");\n        require(\n            creditOracle.status(msg.sender) == ITrueFiCreditOracle.Status.Eligible,\n            \"LineOfCreditAgency: Sender not eligible to borrow\"\n        );\n        require(!_hasOverdueInterest(pool, msg.sender), \"LineOfCreditAgency: Sender has overdue interest in this pool\");\n        uint8 rawScore = creditOracle.score(msg.sender);\n        require(rawScore >= minCreditScore, \"LineOfCreditAgency: Borrower has credit score below minimum\");\n```\n\nHowever, this is one time requirement and the attack itself doesn't look malicious, i.e. Alice uses ultra short term borrowing in a flash loan manner, paying the interest, there is no violation in Truefi2 use cases, so becoming an allowed borrower once Alice can perform the attack many times over an extended period of time.\n\nAs Alice will seek the easiest path, the FixedTermLoanAgency that doesn't require credit scores for short term borrowing looks the most suitable:\n\nhttps://github.com/trusttoken/contracts-pre22/blob/986fefb91fb0619217d17ecf0b4c5b7b921130ed/contracts/truefi2/FixedTermLoanAgency.sol#L525-L527\n\n```solidity\n    function isCredibleForTerm(uint256 term) internal view returns (bool) {\n        return term <= longTermLoanThreshold || creditOracle.score(msg.sender) >= longTermLoanScoreThreshold;\n    }\n```\n\nhttps://github.com/trusttoken/contracts-pre22/blob/986fefb91fb0619217d17ecf0b4c5b7b921130ed/contracts/truefi2/FixedTermLoanAgency.sol#L206\n\n```solidity\n        longTermLoanThreshold = 90 days;\n```\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nAs this is design specifics only partial remediation looks viable. As an example, some delay can be introduced in the TrueFi between loan request and funds transfer. It will not impact valid use cases, but close this attack surface.",
+    "contest_id": "5",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/5",
+    "contest_prize_txt": "25000 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 4,
+    "github_link": "https://github.com/sherlock-audit/2022-09-sherlock-judging/tree/main/017-M",
+    "id": "3399",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "hyh"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Grief Attack"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "142",
+    "protocol_name": "Sherlock",
+    "protocols_protocol": {
+      "name": "Sherlock",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Bridge"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-4-griefing-attack-is-possible-via-truefi-borrowing-sherlock-sherlock-sherlock-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Sherlock",
+    "summary": "\nThis bug report outlines a potential attack on TrueFi users, where an attacker Alice can front run a user Bob's redeemNFT() or arbRestake() transaction by borrowing funds from the TrueFiPool2 right ahead of Sherlock requesting the NAV figure from the strategy. This would reduce the amount of liquid funds in the TrueFiPool2, resulting in a higher liquidExitPenalty(totalAmount) for Bob, diminishing the value of his withdrawal. Alice can repeat this over and over, with various Sherlock users.\n\nAlice needs to be whitelisted as a borrower, which is achievable, and her status will not be affected by this attack as her actions are legitimate. Alice can use either the FixedTermLoanAgency or LineOfCreditAgency to become an allowed borrower, and the FixedTermLoanAgency is the most suitable as it doesn't require credit scores for short term borrowing.\n\nThe impact of this attack is that Sherlock stakers who unstaked will incur higher fees proportionally to the current TrueFi liquidity situation and the budget Alice has for the attack.\n\nThe recommended solution to this attack is to introduce a delay in the TrueFi between loan request and funds transfer, which will not impact valid use cases, but close this attack surface.",
+    "title": "M-4: Griefing attack is possible via TrueFi borrowing"
+  }
+}

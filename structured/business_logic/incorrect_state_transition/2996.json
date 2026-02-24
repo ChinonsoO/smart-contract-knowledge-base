@@ -1,0 +1,58 @@
+{
+  "entry_id": "business_logic/incorrect_state_transition#2996",
+  "category": "business_logic",
+  "subcategory": "incorrect_state_transition",
+  "vulnerability_pattern": "Replayable state transition allows re-entering a previously failed lifecycle step (e.g., re-committing a failed operation) because terminal state is not persisted and time-window checks remain satisfied, enabling repeated asset transfers based on stale parameters and draining pooled funds.",
+  "exploit_instance": {
+    "protocol": "Code4rena (Fractional)",
+    "loss": "Repeatedly re-committing a failed proposal can transfer ETH again (potentially sourced from ETH backing other proposals), ultimately draining ETH from the migration contract.",
+    "date": "2022-07",
+    "severity": "HIGH",
+    "entry_function": "commit()",
+    "steps": [
+      "Create a vault and start a migration proposal, recording the proposal start time and ETH amount specified by the proposal.",
+      "Call commit() early (within ~3 days of proposal start) so that after the buyout window elapses the overall migration window is still open.",
+      "Ensure the buyout fails (e.g., keep holdings below the success threshold) while manipulating fraction/ETH balances via trading so the contract's returned balances differ from what it originally sent.",
+      "After the buyout fails but before 7 days from start, call commit() again on the same proposal; the contract attempts to transfer the current fraction balance and the original proposal ETH amount again.",
+      "Repeat the cycle to siphon ETH, potentially pulling from ETH deposited for other proposals until the migration contract's ETH is exhausted."
+    ],
+    "code_snippet": "Migration.sol#L194: commit() is callable while block.timestamp < proposal.startTime + 7 days; buyout period is 4 days, so a failed buyout can finish while commit() remains callable, allowing the same proposal to be committed again and trigger additional transfers."
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "The second (and subsequent) commit() calls must occur before proposal.startTime + 7 days; practically, the first commit must be done early enough that after the 4-day buyout failure there is still remaining time in the 7-day migration window.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The proposal is not marked as permanently finalized/consumed after a failed buyout (i.e., no terminal state prevents re-commit), so commit() can be executed multiple times for the same proposal.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "The contract uses the proposal's fixed ETH amount on each commit attempt, while its fraction/ETH balances after a failed buyout may differ from the originally sent amounts; the system holds pooled ETH such that subsequent commits can source ETH from other deposits.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "commit() is guarded by a 7-day window from proposal start, not by a one-time consumption flag tied to a failed outcome.",
+    "The buyout process lasts 4 days, so a commit performed early can complete (and fail) while the 7-day commit window is still open.",
+    "After failure, balances returned to the contract can differ from what was sent (e.g., different fraction count and ETH) due to trading against the buyout, but commit() still uses the original proposal ETH value.",
+    "Replaying commit() on the same proposal therefore attempts another transfer using current balances plus the original ETH amount, which can drain pooled ETH (including ETH intended for other proposals) across repeated replays."
+  ],
+  "metadata": {
+    "solodit_id": "2996",
+    "source_link": "https://code4rena.com/reports/2022-07-fractional",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T18:28:05.923483+00:00",
+    "title": "[H-15] Failed proposal can be committed again",
+    "impact": "HIGH"
+  }
+}

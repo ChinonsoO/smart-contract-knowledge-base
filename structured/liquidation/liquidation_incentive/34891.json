@@ -1,0 +1,60 @@
+{
+  "entry_id": "liquidation/liquidation_incentive#34891",
+  "category": "liquidation",
+  "subcategory": "liquidation_incentive",
+  "vulnerability_pattern": "Unbounded array iteration during liquidation position removal",
+  "exploit_instance": {
+    "protocol": "Predy",
+    "loss": "Denial of service preventing liquidation of underwater positions",
+    "date": "2024-05",
+    "severity": "MEDIUM",
+    "entry_function": "execLiquidationCall",
+    "steps": [
+      "Attacker creates numerous minimal positions to inflate the position ID array length",
+      "Attacker opens a high-leverage position that becomes eligible for liquidation",
+      "Liquidator invokes execLiquidationCall which triggers _removePosition to clean up the liquidated position",
+      "The removal function performs a linear search through the inflated array, consuming excessive gas and potentially exceeding block limits, causing the transaction to revert"
+    ],
+    "code_snippet": "function getItemIndex(uint256[] memory items, uint256 item) internal pure returns (uint256) {\n    uint256 index = type(uint256).max;\n    for (uint256 i = 0; i < items.length; i++) {\n        if (items[i] == item) {\n            index = i;\n            break;\n        }\n    }\n    return index;\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Target user must possess a large number of position entries in the array to make iteration gas-prohibitive",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Ability to create positions must be permissionless or low-cost to allow griefing via array inflation",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Gas cost of iterating the entire array must exceed the block gas limit or liquidation incentive",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The _removePosition function utilizes ArrayLib.removeItem which executes a linear O(n) search through the positionIDs array",
+    "A malicious actor can grief the system by creating many small positions, artificially inflating the array size at minimal cost",
+    "During the liquidation flow, execLiquidationCall invokes _removePosition which must iterate through all positions to locate the specific position ID to remove",
+    "If the target position is located at the end of a sufficiently large array, the gas consumed by the iteration loop exceeds the block gas limit",
+    "This results in a denial of service that prevents liquidators from successfully executing the liquidation transaction"
+  ],
+  "metadata": {
+    "solodit_id": "34891",
+    "source_link": "https://code4rena.com/reports/2024-05-predy",
+    "quality_score": 5,
+    "tags": [
+      "Denial-Of-Service",
+      "Grief Attack",
+      "Liquidation"
+    ],
+    "ingested_at": "2026-02-19T01:19:00.867188+00:00",
+    "title": "[M-05] Possible DoS When calling `GammaTradeMarket::_removePosition` will cause user position to not be able to get liquidated",
+    "impact": "MEDIUM"
+  }
+}

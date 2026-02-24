@@ -1,0 +1,61 @@
+{
+  "entry_id": "reentrancy/read_only_reentrancy#18493",
+  "category": "reentrancy",
+  "subcategory": "read_only_reentrancy",
+  "vulnerability_pattern": "read-only reentrancy causing price manipulation via temporal desynchronization between total supply and reserve balances during cross-contract callback execution",
+  "exploit_instance": {
+    "protocol": "Blueberry",
+    "loss": "Premature liquidation of user collateral positions at manipulated prices",
+    "date": "2023-04",
+    "severity": "HIGH",
+    "entry_function": "BalancerPairOracle.getPrice",
+    "steps": [
+      "Attacker obtains flash loan and calls Balancer Vault joinPool with attached ETH to trigger reentrancy callback",
+      "During join execution, total supply is increased before token balances are updated, creating transient state inconsistency when ETH refund callback fires",
+      "Attacker's receive callback invokes lending protocol liquidation which queries the price oracle",
+      "Oracle retrieves stale token balances but updated total supply, computing artificially depressed price ratio",
+      "Lending protocol executes liquidation based on manipulated price, allowing attacker to seize collateral at unfair discount"
+    ],
+    "code_snippet": "price = f(balances) / pool.totalSupply()"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Price calculation queries total supply and reserve balances as separate non-atomic operations vulnerable to intermediate state observation",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Target contract permits reentrant execution during state-updating operations without validating external view calls against reentrancy guards",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker possesses sufficient capital to significantly alter pool state such that the resulting price deviation exceeds liquidation thresholds",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Price calculation logic depends on ratio of reserve balances to total supply for determining asset value",
+    "State updates in external vault are non-atomic: total supply mints occur before reserve balance increments during deposit operations",
+    "Reentrancy callback executes in the window between supply update and balance update, allowing observation of transient inconsistent state",
+    "Oracle query during reentrant execution captures deflated price due to inflated denominator and static numerator",
+    "Downstream lending protocol relies on this price for health factor calculations, triggering false liquidation when threshold appears breached"
+  ],
+  "metadata": {
+    "solodit_id": "18493",
+    "source_link": "https://github.com/sherlock-audit/2023-04-blueberry-judging/issues/141",
+    "quality_score": 5,
+    "tags": [
+      "Flash Loan",
+      "Oracle",
+      "Read-only Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T03:06:09.777711+00:00",
+    "title": "H-13: `BalancerPairOracle` can be manipulated using read-only reentrancy",
+    "impact": "HIGH"
+  }
+}

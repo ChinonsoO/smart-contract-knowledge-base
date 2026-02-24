@@ -1,0 +1,68 @@
+{
+  "entry_id": "reentrancy/cross_contract_reentrancy#30446",
+  "category": "reentrancy",
+  "subcategory": "cross_contract_reentrancy",
+  "vulnerability_pattern": "cross-contract reentrancy via hook-bearing tokens during flash lending operations",
+  "exploit_instance": {
+    "protocol": "Arcadia",
+    "loss": "Complete drainage of liquidity pool assets (ERC777 tokens)",
+    "date": "2023-12",
+    "severity": "HIGH",
+    "entry_function": "LendingPool.flashAction()",
+    "steps": [
+      "Attacker deposits collateral at exact minUsdValue threshold and opens margin account",
+      "Attacker triggers flashAction() borrowing large amount of ERC777 tokens, which mints debt to account before transfer",
+      "ERC777 token transfer invokes tokensReceived() callback on attacker-controlled actionTarget contract before health check executes",
+      "Within callback, attacker calls liquidateAccount() to start auction on temporarily unhealthy account (debt > collateral)",
+      "Attacker calls bid() requesting minimal collateral amount (1 token), pushing remaining collateral below minUsdValue threshold",
+      "Collateral valuation drops to zero due to minUsdValue logic, triggering settleLiquidationUnhappyFlow() which writes off all remaining debt",
+      "Flash action completes health check with zero debt, allowing attacker to retain borrowed funds without repayment obligation"
+    ],
+    "code_snippet": "function flashAction(uint256 amountBorrowed, address account, address actionTarget, bytes calldata actionData, bytes3 referrer) external whenBorrowNotPaused processInterests {\n    uint256 amountBorrowedWithFee = amountBorrowed + amountBorrowed.mulDivUp(originationFee, ONE_4);\n    _deposit(amountBorrowedWithFee, account);\n    asset.safeTransfer(actionTarget, amountBorrowed);\n    uint256 accountVersion = IAccount(account).flashActionByCreditor(actionTarget, actionData);\n    if (!isValidVersion[accountVersion]) revert LendingPoolErrors.InvalidVersion();\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Underlying asset implements ERC777 or similar hook standard enabling reentrancy callbacks",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Account collateral value is positioned at the minUsdValue threshold such that removing minimal collateral causes valuation to drop to zero",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "External call to transfer borrowed funds occurs before account health validation",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker controls the actionTarget contract address to receive callbacks",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Flash lending function mints debt tokens to borrower account prior to transferring borrowed assets",
+    "Transfer of hook-bearing tokens invokes callback on recipient contract before execution returns to lending pool",
+    "Attacker exploits callback window to manipulate account state while debt is recorded but health check is pending",
+    "Liquidation mechanism interprets collateral below threshold as zero value due to minUsdValue configuration",
+    "Unhappy flow liquidation writes off all outstanding debt as bad debt, clearing borrower's obligation",
+    "Final health check validates account with zero debt, completing the theft of flash-loaned assets"
+  ],
+  "metadata": {
+    "solodit_id": "30446",
+    "source_link": "https://github.com/sherlock-audit/2023-12-arcadia-judging/issues/153",
+    "quality_score": 5,
+    "tags": [
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:22:56.144555+00:00",
+    "title": "H-2: Reentrancy in flashAction() allows draining liquidity pools",
+    "impact": "HIGH"
+  }
+}

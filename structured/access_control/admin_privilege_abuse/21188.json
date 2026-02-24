@@ -1,0 +1,69 @@
+{
+  "entry_id": "access_control/admin_privilege_abuse#21188",
+  "category": "access_control",
+  "subcategory": "admin_privilege_abuse",
+  "vulnerability_pattern": "Admin-controlled pause/update workflow with off-chain accounting is order-dependent; if privileged operators compute/submit state snapshots before enforcing the pause, users can change on-chain state in-between and later claim against stale snapshots to mint/withdraw excess value (admin privilege abuse via operational sequencing).",
+  "exploit_instance": {
+    "protocol": "Cyfrin",
+    "loss": "Attacker can obtain excess staking/claimable tokens by unqueueing after an off-chain snapshot but before pause, then later claiming using the stale Merkle distribution (net increase in staked position without paying).",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "updateDistribution()",
+    "steps": [
+      "User creates queued state by depositing above current capacity, resulting in some tokens queued.",
+      "Capacity later increases and user calls depositQueuedTokens() to move queued tokens into staking.",
+      "Off-chain operator mistakenly calls getAccountData()/getDepositsSinceLastUpdate() to build a Merkle snapshot before calling pauseForUpdate().",
+      "Before pauseForUpdate() is executed, the user calls unqueueTokens() to withdraw the same queued amount back to their wallet.",
+      "Admin then calls pauseForUpdate() and submits updateDistribution() using the stale snapshot that still credits the user with the queued amount.",
+      "User calls claimLSDTokens() with the Merkle proof and receives/claims credit for tokens they already withdrew, ending with an inflated staked balance."
+    ],
+    "code_snippet": "var a_data = await sq.getAccountData();\n// ... user unqueues while not paused\nawait sq.connect(signers[1]).unqueueTokens(0, 0, [], toEther(500));\n// pause happens after snapshot (wrong order)\nawait sq.pauseForUpdate();\n// admin submits stale distribution\nawait sq.updateDistribution(tree.root, ethers.utils.formatBytes32String('ipfs'), toEther(500), toEther(500));\n// user claims using stale proof\nawait sq.connect(signers[1]).claimLSDTokens(toEther(500), toEther(500), tree.getProof(1));"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "A privileged role (oracle/admin) can call pauseForUpdate() and updateDistribution() to resume the pool and apply a new Merkle root.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Off-chain accounting/snapshot generation (e.g., via getAccountData() and depositsSinceLastUpdate) occurs before the on-chain pause is enforced, leaving a window where users can unqueue/modify state after the snapshot but before updateDistribution().",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "unqueueTokens() remains callable when the contract is not paused, allowing queued balances to change between snapshot and distribution update.",
+      "required": false,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Merkle-based distribution/claim logic honors the submitted root even if it reflects stale queued balances, enabling double credit (withdraw then claim) for the same amount.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The system relies on off-chain accounting to compute a Merkle tree that represents user entitlements/balances for distribution.",
+    "Pausing is intended to prevent users from changing queued/unqueue state while the off-chain snapshot is taken and before the new root is applied.",
+    "If the snapshot is taken before pause, users can legitimately call unqueueTokens() to change balances after the snapshot but before updateDistribution().",
+    "When the privileged oracle/admin then submits updateDistribution() using the stale snapshot, the on-chain state will credit users based on outdated data.",
+    "An attacker can combine post-snapshot unqueueing with a stale distribution update to claim additional tokens/credit, resulting in inflated staking balance (theft) without additional deposit.",
+    "Therefore, correctness depends on privileged operational sequencing, making this an admin-privilege-abuse/timing vulnerability unless enforced on-chain (e.g., pausing within depositQueuedTokens)."
+  ],
+  "metadata": {
+    "solodit_id": "21188",
+    "source_link": "https://github.com/solodit/solodit_content/blob/main/reports/Cyfrin/2023-08-25-cyfrin-stake-link.md",
+    "quality_score": 5,
+    "tags": [
+      "Admin",
+      "Pause",
+      "Timing"
+    ],
+    "ingested_at": "2026-02-18T17:40:59.134287+00:00",
+    "title": "The off-chain mechanism must be ensured to work in a correct order strictly",
+    "impact": "MEDIUM"
+  }
+}

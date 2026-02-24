@@ -1,0 +1,59 @@
+{
+  "entry_id": "dos/gas_limit#5705",
+  "category": "dos",
+  "subcategory": "gas_limit",
+  "vulnerability_pattern": "Immutable Oracle Price Range Denial of Service",
+  "exploit_instance": {
+    "protocol": "Isomorph",
+    "loss": "Permanent locking of user collateral funds",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "closeLoan",
+    "steps": [
+      "Asset price in liquidity pair moves outside oracle's predefined immutable min/max bounds due to flash crash or spike",
+      "getOraclePrice reverts transaction when price check fails (signedPrice < _maxPrice or signedPrice > _minPrice)",
+      "closeLoan attempts to calculate collateral value via _calculateProposedReturnedCapital requiring oracle price fetch",
+      "Oracle revert cascades preventing collateral withdrawal and loan closure",
+      "User collateral becomes permanently inaccessible with no alternative recovery mechanism"
+    ],
+    "code_snippet": "require(signedPrice < _maxPrice, \"Upper price bound breached\");\nrequire(signedPrice > _minPrice, \"Lower price bound breached\");"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Oracle reported price is outside immutable min/max bounds (price < minPrice or price > maxPrice)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "User has active collateral deposited in vault requiring valuation for withdrawal",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Asset experiences extreme volatility or manipulation exceeding circuit breaker thresholds",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "All vault operations including closeLoan require real-time collateral pricing through getOraclePrice",
+    "getOraclePrice enforces strict immutable bounds checks that revert transactions if price is outside min/max range",
+    "If either asset in the liquidity pair moves outside its predefined bounds, oracle queries universally revert",
+    "closeLoan calls _calculateProposedReturnedCapital which triggers the oracle price fetch for margin verification",
+    "Revert in oracle path prevents loan closure, permanently freezing all collateral in the vault with no bypass mechanism"
+  ],
+  "metadata": {
+    "solodit_id": "5705",
+    "source_link": "https://github.com/sherlock-audit/2022-11-isomorph-judging/issues/70",
+    "quality_score": 4,
+    "tags": [
+      "DOS"
+    ],
+    "ingested_at": "2026-02-18T23:24:56.222982+00:00",
+    "title": "M-13: All collateral in Velodrome vault will be permantly locked if either asset in liquidity pair stays outside of min/max price",
+    "impact": "MEDIUM"
+  }
+}

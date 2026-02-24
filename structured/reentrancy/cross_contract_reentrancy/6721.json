@@ -1,0 +1,59 @@
+{
+  "entry_id": "reentrancy/cross_contract_reentrancy#6721",
+  "category": "reentrancy",
+  "subcategory": "cross_contract_reentrancy",
+  "vulnerability_pattern": "Reentrancy Guard Bypass via Transient Guard Disabling",
+  "exploit_instance": {
+    "protocol": "Hats Protocol (HatsSignerGate)",
+    "loss": "Unauthorized modification of Safe guard and threshold settings, execution of unvalidated transactions",
+    "date": "2023-02",
+    "severity": "Medium",
+    "entry_function": "execTransaction",
+    "steps": [
+      "Attacker submits Transaction1 with valid signatures that disables the guard (sets guard address to 0x0) and internally calls safe.execTransaction(Transaction2)",
+      "checkTransaction executes for Transaction1, increments _guardEntries from 0 to 1, and Transaction1 begins execution",
+      "During Transaction1 execution, the guard is disabled to 0x0, allowing the nested Transaction2 to execute without triggering guard hooks or reentrancy checks",
+      "Transaction2 re-enables the guard to the HSG address and performs malicious operations (modifying threshold or removing modules); if hooks are called for Transaction2, they balance the counter",
+      "Control returns to Transaction1 context, checkAfterExecution decrements _guardEntries without underflow, masking the reentrancy and completing the bypass"
+    ],
+    "code_snippet": "function checkTransaction(...) external override {\n    ...\n    unchecked {\n        ++_guardEntries;\n    }\n}\n\nfunction checkAfterExecution(bytes32, bool) external override {\n    ...\n    --_guardEntries;\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The protocol must allow modification of the guard address (setting to 0x0) during transaction execution",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must possess valid signatures or permissions to execute transactions that can modify Safe configuration",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Reentrancy must occur between the pre-execution hook (checkTransaction) and post-execution hook (checkAfterExecution)",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The contract implements reentrancy protection using a simple counter that increments in the pre-execution hook (checkTransaction) and decrements in the post-execution hook (checkAfterExecution)",
+    "The execution phase between these hooks can modify critical state, specifically disabling the guard itself by setting its address to 0x0",
+    "When the guard is disabled to 0x0, nested transactions via execTransaction bypass the guard hooks entirely, avoiding counter increments for the nested call or allowing unguarded execution",
+    "If the nested transaction re-enables the guard, the counter arithmetic remains valid (avoids underflow) because the nested call adds its own increment/decrement pair, masking the reentrancy attempt",
+    "This architectural flaw allows an attacker to execute reentrant transactions that circumvent the intended reentrancy protection and modify security-critical parameters"
+  ],
+  "metadata": {
+    "solodit_id": "6721",
+    "source_link": "https://github.com/sherlock-audit/2023-02-hats-judging/issues/124",
+    "quality_score": 5,
+    "tags": [
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:35:49.946807+00:00",
+    "title": "M-1: attacker can perform malicious transactions in the safe because reentrancy is not implemented correctly in the checkTransaction() and checkAfterExecution() function in HSG",
+    "impact": "MEDIUM"
+  }
+}

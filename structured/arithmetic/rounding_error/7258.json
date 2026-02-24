@@ -1,0 +1,58 @@
+{
+  "entry_id": "arithmetic/rounding_error#7258",
+  "category": "arithmetic",
+  "subcategory": "rounding_error",
+  "vulnerability_pattern": "Inconsistent fee rounding across aggregated vs per-item computations causing accounted fees to exceed collected fees (round-up amplification across constituents).",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Denial of fee collection (revert) or 1+ wei shortfall where per-order rounded-up fee accounting exceeds the rounded-up aggregate fee actually collected.",
+    "date": "",
+    "severity": "HIGH",
+    "entry_function": "OrderBook.collectFees()",
+    "steps": [
+      "Configure a non-integer-fee-rate (e.g., 10.0011%) so fee computation produces fractional results that trigger rounding.",
+      "Execute a taker action that fills multiple maker orders in one operation, collecting taker fee rounded up once on the aggregate filled amount.",
+      "Account for maker-side fee deltas per filled maker order with rounding up per order, summing to more than the aggregate fee collected.",
+      "Call fee claiming/accounting paths (e.g., claim) so the internal fee balance reflects the higher rounded-up-per-order total, then attempt collectFees(), which reverts due to insufficient token balance."
+    ],
+    "code_snippet": "function testClaimFeesFailFromRounding() public {\n    _createOrderBook(0, 100011); // 10.0011% taker fee\n    // create 2 orders\n    uint256 orderIndex1 = _createPostOnlyOrder(Constants.BID, Constants.RAW_AMOUNT);\n    uint256 orderIndex2 = _createPostOnlyOrder(Constants.BID, Constants.RAW_AMOUNT);\n    // take both orders\n    _createTakeOrder(Constants.BID, 2 * Constants.RAW_AMOUNT);\n    CloberOrderBook.OrderKey[] memory ids = new CloberOrderBook.OrderKey[](2);\n    ids[0] = CloberOrderBook.OrderKey({\n        isBid: Constants.BID,\n        priceIndex: Constants.PRICE_INDEX,\n        orderIndex: orderIndex1\n    });\n    ids[1] = CloberOrderBook.OrderKey({\n        isBid: Constants.BID,\n        priceIndex: Constants.PRICE_INDEX,\n        orderIndex: orderIndex2\n    });\n    // perform claim\n    orderBook.claim(\n        address(this),\n        ids\n    );\n    // try to claim fees, will revert\n    vm.expectRevert(\"ERC20: transfer amount exceeds balance\");\n    orderBook.collectFees();\n}\n"
+  },
+  "constraints": [
+    {
+      "type": "ECONOMIC",
+      "condition": "Fee rate and order amounts must produce fractional fee values such that rounding up changes results (non-multiple of denominator and small enough to create per-order rounding deltas).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "A single taker execution must fill multiple maker orders, and the protocol must compute/collect taker fee once on the aggregate fill while separately accounting maker/constituent fees per order with rounding up.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Any user who can place maker orders and submit a taker trade (or otherwise trigger multi-order fills) can induce the rounding discrepancy; no privileged access required.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Rounding up is non-linear under summation: sum(ceil(x_i)) can exceed ceil(sum(x_i)), so per-order rounding can inflate totals versus aggregate rounding.",
+    "The system collects a taker fee rounded once on the total filled amount, but internally attributes/accumulates fees for each filled maker order with rounding up per order.",
+    "When multiple orders are filled, the accumulated accounted fee can exceed the actual fee tokens collected by at least 1 wei (or more with many orders).",
+    "Subsequent fee withdrawal/collection attempts transfer based on the accounted balance, which can exceed the contract's real token balance, causing a revert and creating a denial-of-service for fee collection.",
+    "A concrete reproduction uses a 10.0011% fee and two fills, where per-order rounded fees sum to 1 wei more than the rounded aggregate fee collected."
+  ],
+  "metadata": {
+    "solodit_id": "7258",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Clober-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Rounding"
+    ],
+    "ingested_at": "2026-02-18T18:15:13.413494+00:00",
+    "title": "Rounding up of taker fees of constituent orders may exceed collected fee",
+    "impact": "HIGH"
+  }
+}

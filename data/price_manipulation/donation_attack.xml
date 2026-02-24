@@ -1,0 +1,575 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="price_manipulation" subcategory="donation_attack">
+  <vulnerability category="price_manipulation" subcategory="donation_attack">
+    <pattern>Double recovery via overlapping balanceOf when distinct accounting pools share token addresses</pattern>
+    <exploit>
+      <protocol>Streaming Protocol</protocol>
+      <loss>User deposits and reward funds (stealable by stream creator)</loss>
+      <date>Not specified</date>
+      <severity>HIGH</severity>
+      <entry_function>recoverTokens</entry_function>
+      <steps>
+        <step index="1">Configure stream with depositToken and rewardToken set to identical ERC20 addresses</step>
+        <step index="2">Users deposit tokens increasing depositTokenAmount and contract balance</step>
+        <step index="3">Stream creator funds stream with reward tokens increasing rewardTokenAmount and same contract balance</step>
+        <step index="4">After timelock expiry, creator calls recoverTokens(token=depositToken) to withdraw reward portion as 'excess' deposit</step>
+        <step index="5">Creator calls recoverTokens(token=rewardToken) to withdraw deposit portion as 'excess' reward from reduced balance</step>
+      </steps>
+      <code_snippet>function recoverTokens(address token, address recipient) public lock {
+    require(msg.sender == streamCreator, &quot;!creator&quot;);
+    if (token == depositToken) {
+        require(block.timestamp &gt; endDepositLock, &quot;time&quot;);
+        uint256 excess = ERC20(token).balanceOf(address(this)) - (depositTokenAmount - redeemedDepositTokens);
+        ERC20(token).safeTransfer(recipient, excess);
+        return;
+    }
+    if (token == rewardToken) {
+        require(block.timestamp &gt; endRewardLock, &quot;time&quot;);
+        uint256 excess = ERC20(token).balanceOf(address(this)) - (rewardTokenAmount + rewardTokenFeeAmount);
+        ERC20(token).safeTransfer(recipient, excess);
+        return;
+    }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">depositToken address equals rewardToken address</precondition>
+      <precondition type="access" level="REQUIRED">Caller must be streamCreator</precondition>
+      <precondition type="timing" level="REQUIRED">block.timestamp exceeds both endDepositLock and endRewardLock</precondition>
+      <precondition type="state" level="REQUIRED">Contract holds non-zero balances in both depositTokenAmount and rewardTokenAmount</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The contract maintains two separate accounting variables (depositTokenAmount and rewardTokenAmount) to track obligations to depositors and reward recipients independently</step>
+      <step index="2">When depositToken and rewardToken are identical, the ERC20 balanceOf represents the sum of both obligations, but recoverTokens calculates excess independently for each category</step>
+      <step index="3">For deposit recovery, excess is computed as total balance minus deposit obligations, implicitly treating the reward portion as excess since it is not subtracted in this calculation path</step>
+      <step index="4">After withdrawing the reward portion via deposit recovery, the reduced balance still appears as excess during reward recovery because the calculation does not account for the already-transferred deposit obligations</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>1127</solodit_id>
+      <source_link>https://code4rena.com/reports/2021-11-streaming</source_link>
+      <quality_score>4</quality_score>
+      <tags>Business Logic, Deposit/Reward tokens</tags>
+      <ingested_at>2026-02-19T01:26:58.750895+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="donation_attack">
+    <pattern>reward_accrual_manipulation_via_checkpoint_evasion_on_ownership_transfer</pattern>
+    <exploit>
+      <protocol>Yield</protocol>
+      <loss>Extraction of all protocol yield through double claiming on single collateral amount</loss>
+      <date>2022-01</date>
+      <severity>HIGH</severity>
+      <entry_function>Ladle.give() and user_checkpoint()</entry_function>
+      <steps>
+        <step index="1">Attacker owns vault containing collateral and establishes a checkpoint, fixing their reward accrual baseline</step>
+        <step index="2">Attacker transfers vault ownership to a secondary account without triggering checkpoint updates in the reward wrapper</step>
+        <step index="3">Secondary account registers the vault in the wrapper and establishes a new checkpoint on the same collateral</step>
+        <step index="4">Both accounts simultaneously accrue rewards against the same underlying collateral balance, extracting excess yield</step>
+      </steps>
+      <code_snippet>function _getDepositedBalance(address account_) internal view override returns (uint256) {
+    if (account_ == address(0) || account_ == collateralVault) {
+        return 0;
+    }
+
+    bytes12[] memory userVault = vaults[account_];
+
+    //add up all balances of all vaults registered in the wrapper and owned by the account
+    uint256 collateral;
+    DataTypes.Balances memory balance;
+    uint256 userVaultLength = userVault.length;
+    for (uint256 i = 0; i &lt; userVaultLength; i++) {
+        if (cauldron.vaults(userVault[i]).owner == account_) {
+            balance = cauldron.balances(userVault[i]);
+            collateral = collateral + balance.ink;
+        }
+    }
+
+    //add to balance of this token
+    return _balanceOf[account_] + collateral;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Source account must have an active checkpoint on existing vault collateral</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must be the vault owner to transfer ownership</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Reward distribution mechanism uses lazy checkpointing rather than real-time balance tracking</precondition>
+      <precondition type="timing" level="REQUIRED">Checkpoint must occur both before and after the ownership transfer operation</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The reward wrapper contract employs lazy checkpointing to calculate pending rewards based on deposited balances at specific snapshot times</step>
+      <step index="2">Vault ownership transfers are mediated by a separate contract that does not notify the reward wrapper to update or invalidate existing checkpoints</step>
+      <step index="3">This architectural separation creates a state discrepancy where the collateral remains referenced in the historical checkpoint of the original owner while being freshly checkpointed for the recipient</step>
+      <step index="4">Consequently, the protocol's reward calculation treats the single collateral amount as two distinct eligible deposits, enabling multiple claims on identical assets</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>1350</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-01-yield</source_link>
+      <quality_score>4</quality_score>
+      <tags>Deposit/Reward tokens</tags>
+      <ingested_at>2026-02-19T01:27:56.559515+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="donation_attack">
+    <pattern>erc4626_incorrect_mint_variable</pattern>
+    <exploit>
+      <protocol>Tribe</protocol>
+      <loss>Potential complete drainage of vault assets through inflated share redemption</loss>
+      <date>2022-02</date>
+      <severity>HIGH</severity>
+      <entry_function>mint(uint256 shares, address to)</entry_function>
+      <steps>
+        <step index="1">Vault accumulates yield causing share price to exceed 1:1 (totalAssets &gt; totalSupply)</step>
+        <step index="2">Attacker calls mint(desiredShares) which calculates requiredAssets via previewMint</step>
+        <step index="3">Function erroneously mints requiredAssets quantity of shares instead of desiredShares quantity</step>
+        <step index="4">Attacker receives excess shares (requiredAssets &gt; desiredShares when price &gt; 1)</step>
+        <step index="5">Attacker redeems shares for proportional share of total assets, extracting more value than deposited</step>
+      </steps>
+      <code_snippet>function mint(uint256 shares, address to) public virtual returns (uint256 amount) {
+    amount = previewMint(shares);
+    asset.safeTransferFrom(msg.sender, address(this), amount);
+    _mint(to, amount); // Bug: should be _mint(to, shares)
+    emit Deposit(msg.sender, to, amount, shares);
+    afterDeposit(amount, shares);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Share exchange rate must be greater than 1:1 (totalAssets &gt; totalSupply)</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker must possess sufficient assets to cover previewMint(shares) amount</precondition>
+      <precondition type="access" level="REQUIRED">Mint function must be publicly accessible without access controls</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The mint function intends to mint a specific number of shares (shares parameter) in exchange for a calculated asset amount</step>
+      <step index="2">The bug causes _mint to use the calculated asset amount (amount) as the share quantity instead of the intended shares parameter</step>
+      <step index="3">When vault has accumulated yield, the asset cost for shares exceeds the share count (amount &gt; shares), causing excess share minting</step>
+      <step index="4">These excess shares inflate the attacker's ownership percentage, allowing redemption for more assets than originally deposited</step>
+      <step index="5">Repeated execution allows progressive draining of the vault's accumulated yield and underlying assets</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>1544</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-02-tribe-turbo</source_link>
+      <quality_score>4</quality_score>
+      <tags>ERC4626, Share Inflation</tags>
+      <ingested_at>2026-02-19T01:28:44.093185+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="donation_attack">
+    <pattern>unauthorized_reward_rate_manipulation</pattern>
+    <exploit>
+      <protocol>Popcorn</protocol>
+      <loss>99% of reward token balance theft</loss>
+      <date>2023-01</date>
+      <severity>HIGH</severity>
+      <entry_function>changeStakingRewardSpeeds</entry_function>
+      <steps>
+        <step index="1">Deploy malicious vault using target staking contract as dependency</step>
+        <step index="2">Invoke changeStakingRewardSpeeds to set arbitrarily high rewardsPerSecond value</step>
+        <step index="3">Stake minimal tokens in target staking contract to qualify for rewards</step>
+        <step index="4">Wait brief time interval for inflated rewards to accrue at manipulated rate</step>
+        <step index="5">Claim rewards to drain staking contract of nearly all reward tokens</step>
+      </steps>
+      <code_snippet>address attackerVault = controller.deployVault(..., staking, ...); ... controller.changeStakingRewardsSpeeds(targets, rewardTokens, rewardsSpeeds); ... vm.warp(block.timestamp + 12); MultiRewardStaking(staking).claimRewards(alice, rewardTokens);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Ability to deploy vault using target staking contract without ownership verification</precondition>
+      <precondition type="state" level="REQUIRED">Target staking contract holds non-zero reward token balance</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Cost of vault deployment and minimum stake is less than extractable reward value</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">VaultController permits any user to deploy a vault attached to any existing staking contract without verifying staking contract ownership</step>
+      <step index="2">Vault creators inherit privileged access to modify reward parameters including reward speed of the attached staking contract</step>
+      <step index="3">Missing upper bound validation on rewardsPerSecond parameter allows setting extremely high distribution rates</step>
+      <step index="4">High reward rate combined with minimal stake enables disproportionate reward accrual over short time windows</step>
+      <step index="5">Attacker claims accumulated rewards immediately after speed modification, draining the staking contract's reserves</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>21994</solodit_id>
+      <source_link>https://code4rena.com/reports/2023-01-popcorn</source_link>
+      <quality_score>5</quality_score>
+      <tags>Access Control, Business Logic, Deposit/Reward tokens</tags>
+      <ingested_at>2026-02-19T01:30:06.199628+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="donation_attack">
+    <pattern>Share inflation attack on empty vaults exploiting rounding errors</pattern>
+    <exploit>
+      <protocol>Curve Finance</protocol>
+      <loss>Theft of 25-50% of victim deposits via share dilution (example: 5 ETH profit from 20 ETH deposit)</loss>
+      <date>N/A</date>
+      <severity>HIGH</severity>
+      <entry_function>create_loan</entry_function>
+      <steps>
+        <step index="1">Attacker initializes vault to contain exactly 1 wei share and minimal collateral (e.g., 106 wei)</step>
+        <step index="2">Attacker performs repeated loan creation and repayment cycles to inflate collateral by 1.5x per iteration without increasing total share count</step>
+        <step index="3">Attacker frontruns victim deposit transaction to set collateral amount slightly above half of victim's deposit, ensuring victim's share calculation rounds down to 1 wei</step>
+        <step index="4">Victim deposits large amount (e.g., 20 ETH) but receives only 1 wei share due to integer division rounding in share minting formula</step>
+        <step index="5">Attacker liquidates their 1 wei share to extract 50% of total vault assets, profiting from the disproportionate ownership</step>
+      </steps>
+      <code_snippet>1 wei share * 20 ETH / (10 ETH + 1 wei) = 1 wei share</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault total supply must be exactly 1 wei share (empty or near-empty state)</precondition>
+      <precondition type="timing" level="REQUIRED">Attacker must be able to frontrun or atomically execute collateral inflation immediately before victim deposit</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Attacker must possess sufficient capital to perform multiple inflation loops and cover gas costs</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Standard vault share calculation uses formula: shares = depositAmount * totalShares / totalAssets</step>
+      <step index="2">When totalShares is minimized to 1 wei, rounding errors become maximally exploitable due to coarse share granularity</step>
+      <step index="3">By manipulating totalAssets to be slightly less than half of the victim's deposit amount, integer division forces the victim's minted shares to round down to 1 wei</step>
+      <step index="4">Resulting state creates 2 wei total shares (1 attacker, 1 victim), granting attacker 50% ownership despite victim providing majority of capital</step>
+      <step index="5">Attacker redeems their 1 wei share for 50% of total assets, extracting value exceeding their initial investment and realizing profit from the victim's deposit</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>27853</solodit_id>
+      <source_link>https://github.com/mixbytes/audits_public/blob/master/Curve%20Finance/Curve%20Stablecoin%20(crvUSD)/README.md#2-inflation-attack-on-empty-ticks</source_link>
+      <quality_score>5</quality_score>
+      <tags>Share Inflation</tags>
+      <ingested_at>2026-02-19T01:30:58.386624+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="donation_attack">
+    <pattern>Share Inflation via Reward Donation</pattern>
+    <exploit>
+      <protocol>Merit Circle</protocol>
+      <loss>Major portion of newly added rewards stolen by attacker</loss>
+      <date>2022-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>distributeRewards()</entry_function>
+      <steps>
+        <step index="1">Attacker monitors mempool for pending distributeRewards() transaction and front-runs with a large deposit of underlying tokens to acquire a significant portion of pool shares</step>
+        <step index="2">The distributeRewards() function executes, causing an immediate surge in pointsPerShare that distributes the new rewards pro-rata to all current shareholders including the attacker</step>
+        <step index="3">Attacker back-runs with an immediate withdrawal to exit the pool and capture a disproportionate amount of the newly distributed rewards relative to their brief staking duration</step>
+      </steps>
+      <code_snippet>https://github.com/sherlock-audit/2022-10-merit-circle/blob/main/merit-liquidity-mining/contracts/base/AbstractRewards.sol#L89-L99</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">Attacker must possess or acquire sufficient funds to deposit a large amount relative to the total pool size</precondition>
+      <precondition type="timing" level="REQUIRED">Attacker must successfully front-run the distributeRewards() transaction and exit immediately after distribution</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">MIN_LOCK_DURATION must be sufficiently short to allow deposit and withdrawal within the attack window</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The reward distribution mechanism uses a pointsPerShare model that immediately distributes rewards to all current shareholders when distributeRewards() is called</step>
+      <step index="2">The attacker can temporarily inflate their ownership percentage by depositing a large amount immediately before the distribution</step>
+      <step index="3">Because rewards are distributed proportionally to current shares rather than staking duration or time-weighted contribution, the attacker receives a large reward allocation despite minimal time in the pool</step>
+      <step index="4">The attacker exits immediately after distribution, extracting stolen rewards while legitimate long-term stakers receive reduced rewards</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3473</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-10-merit-circle-judging/issues/106</source_link>
+      <quality_score>5</quality_score>
+      <tags>Front-Running, Share Inflation</tags>
+      <ingested_at>2026-02-19T01:31:47.998767+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="donation_attack">
+    <pattern>First depositor share inflation via reward donation</pattern>
+    <exploit>
+      <protocol>Merit Circle</protocol>
+      <loss>Denial of service, permanent locking of user funds due to arithmetic overflow</loss>
+      <date>2022-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>deposit() and distributeRewards()</entry_function>
+      <steps>
+        <step index="1">Attacker deposits minimum amount (1 wei) to become first shareholder with total supply of 1 wei</step>
+        <step index="2">Attacker donates large reward amount to massively inflate the pointsPerShare accumulator variable</step>
+        <step index="3">Victim deposits significant amount, triggering multiplication overflow in reward calculation logic</step>
+        <step index="4">Contract enters unrecoverable state where all mint, burn, and withdrawal operations revert indefinitely</step>
+      </steps>
+      <code_snippet>pointsPerShare += amount * POINTS_MULTIPLIER / totalSupply; // where POINTS_MULTIPLIER is type(uint128).max and totalSupply is 1</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Total share supply is minimal (e.g., 1 wei) allowing first depositor to own 100% of tiny supply</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker can permissionlessly donate or distribute reward tokens to inflate accumulator</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">Reward calculation uses excessively large precision multiplier (e.g., type(uint128).max)</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The reward distribution mechanism divides donated amounts by total supply to update pointsPerShare</step>
+      <step index="2">With total supply at 1 wei, division by 1 preserves the full magnitude of amount * multiplier</step>
+      <step index="3">This inflates pointsPerShare to near int256.max, making the accumulator extremely sensitive</step>
+      <step index="4">When subsequent users mint shares, the multiplication of shares * pointsPerShare exceeds int256 bounds causing overflow revert</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3474</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-10-merit-circle-judging/issues/103</source_link>
+      <quality_score>4</quality_score>
+      <tags>Initial Deposit, Share Inflation</tags>
+      <ingested_at>2026-02-19T01:32:35.040393+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="donation_attack">
+    <pattern>Share inflation via recursive collateralization, where share tokens can be deposited as collateral to mint additional unbacked share tokens, diluting the redemption value of all outstanding shares without increasing underlying asset reserves</pattern>
+    <exploit>
+      <protocol>Illuminate</protocol>
+      <loss>100% of deposited principal at risk via value dilution to zero</loss>
+      <date>2022-10</date>
+      <severity>HIGH</severity>
+      <entry_function>Lender.mint(uint8 p, address u, uint256 m, uint256 a)</entry_function>
+      <steps>
+        <step index="1">Attacker obtains initial share tokens (Illuminate PTs) of a specific maturity and underlying</step>
+        <step index="2">Attacker calls mint() with principal parameter p set to the protocol's own share token identifier (Principals.Illuminate/0)</step>
+        <step index="3">Contract transfers attacker's existing share tokens to itself (no underlying assets added to reserves)</step>
+        <step index="4">Contract mints new share tokens to attacker based on transferred amount, increasing totalSupply</step>
+        <step index="5">Attacker repeats the cycle to exponentially inflate totalSupply, diluting redemption value per share</step>
+        <step index="6">Attacker redeems shares before other users, extracting value while leaving subsequent redemptions worthless</step>
+      </steps>
+      <code_snippet>function mint(uint8 p, address u, uint256 m, uint256 a) external unpaused(u, m, p) returns (bool) {
+    address principal = IMarketPlace(marketPlace).token(u, m, p);
+    Safe.transferFrom(IERC20(principal), msg.sender, address(this), a);
+    IERC5095(principalToken(u, m)).authMint(msg.sender, a);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Share token contract address must be registered as a valid principal token in the marketplace mapping for the given underlying and maturity</precondition>
+      <precondition type="access" level="REQUIRED">Mint function must be callable by any external account without authorization checks</precondition>
+      <precondition type="state" level="REQUIRED">Redemption mechanism uses proportional share-based calculation (amount * holdings / totalSupply) rather than 1:1 backing</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Attacker must possess or acquire initial share tokens to begin the inflation cycle</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The mint function accepts any principal token type p without validating that it is not the protocol's own share token (Illuminate PT)</step>
+      <step index="2">When share tokens are transferred to the contract as collateral, no underlying assets are added to the protocol's holdings reserve</step>
+      <step index="3">The function mints new share tokens to the attacker in a 1:1 ratio with the transferred amount, artificially inflating totalSupply</step>
+      <step index="4">Redemption value is calculated proportionally: (user_balance * total_holdings) / totalSupply</step>
+      <step index="5">As totalSupply increases while total_holdings remains constant, the value of each share approaches zero, effectively diluting all other depositors to zero</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3727</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-10-illuminate-judging/issues/108</source_link>
+      <quality_score>4</quality_score>
+      <tags>Share Inflation</tags>
+      <ingested_at>2026-02-19T01:33:04.373659+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="donation_attack">
+    <pattern>Decimal Precision Mismatch in Accumulator-Based Reward Distribution</pattern>
+    <exploit>
+      <protocol>Blueberry</protocol>
+      <loss>Users receive 99.9999999% fewer reward tokens than entitled (factor of 1e9 underpayment)</loss>
+      <date>2023-02</date>
+      <severity>HIGH</severity>
+      <entry_function>burn</entry_function>
+      <steps>
+        <step index="1">User deposits into farming position and receives wrapped LP tokens representing their share</step>
+        <step index="2">User invokes burn() to close position and claim accumulated farming rewards</step>
+        <step index="3">Contract harvests legacy reward tokens (9 decimals) and converts to new version (18 decimals)</step>
+        <step index="4">Contract calculates reward share using 9-decimal accumulators but incorrectly divides by 1e18 instead of 1e9</step>
+        <step index="5">Contract transfers truncated 9-decimal amount for 18-decimal token, leaving excess effectively donated to contract</step>
+      </steps>
+      <code_snippet>uint256 stIchi = (stIchiPerShare * amount).divCeil(1e18);
+uint256 enIchi = (enIchiPerShare * amount) / 1e18;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Contract must hold unclaimed reward tokens from previous harvests</precondition>
+      <precondition type="access" level="REQUIRED">Caller must possess wrapped LP tokens to burn</precondition>
+      <precondition type="economic" level="REQUIRED">Reward accumulator precision must be lower than reward token decimals</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Reward accumulators track per-share rewards in 9-decimal precision while LP amounts use 18 decimals</step>
+      <step index="2">Multiplying 9-decimal accumulator by 18-decimal amount produces 27-decimal intermediate value</step>
+      <step index="3">Dividing by 1e18 (amount precision) instead of 1e9 (accumulator precision) yields 9-decimal result</step>
+      <step index="4">Transferring this 9-decimal-scaled value to user for an 18-decimal token causes massive underpayment</step>
+      <step index="5">The undistributed remainder remains in contract, effectively donated to the protocol or future claimants</step>
+      <step index="6">This constitutes a precision loss vulnerability that extracts value from users during reward distribution</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6638</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/319</source_link>
+      <quality_score>5</quality_score>
+      <tags>Configuration, Decimals, Deposit/Reward tokens</tags>
+      <ingested_at>2026-02-19T01:33:34.485568+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="donation_attack">
+    <pattern>unclaimed_reward_donation_attack</pattern>
+    <exploit>
+      <protocol>Blueberry</protocol>
+      <loss>Accrued ICHI farming rewards</loss>
+      <date>2023-02</date>
+      <severity>HIGH</severity>
+      <entry_function>openPositionFarm</entry_function>
+      <steps>
+        <step index="1">User with existing farming position accrues ICHI rewards over time in the ICHI farm</step>
+        <step index="2">User deposits additional funds via openPositionFarm which triggers wIchiFarm.burn() to harvest pending rewards to the Spell contract</step>
+        <step index="3">Contract fails to distribute harvested rewards to the depositor via doRefund(ICHI), leaving them as unowned balance</step>
+        <step index="4">Subsequent user or MEV bot invokes closePositionFarm which executes doRefund(ICHI) sweeping all contract balance including the orphaned rewards</step>
+        <step index="5">Original user permanently loses their accrued rewards to the unintended recipient who called closePositionFarm</step>
+      </steps>
+      <code_snippet>// In openPositionFarm() - missing reward distribution
+if (collSize &gt; 0) {
+    bank.takeCollateral(collSize);
+    wIchiFarm.burn(collId, collSize);
+    // Missing: doRefund(ICHI); - rewards sit in contract
+}
+
+// vs closePositionFarm() - correct handling
+wIchiFarm.burn(collId, amount);
+doRefund(ICHI); // Rewards sent to user</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Target position must have existing collateral to trigger the burn-and-remint flow</precondition>
+      <precondition type="state" level="REQUIRED">Accrued ICHI rewards must be greater than zero at time of additional deposit</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Attacker must invoke closePositionFarm before original user claims rewards through other means</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Value of stolen rewards must exceed gas costs for the attack transaction</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Analyze the openPositionFarm flow for existing positions: it detects existing collateral and calls wIchiFarm.burn() to close the old position before opening a new one</step>
+      <step index="2">Examine wIchiFarm.burn() implementation: it calls ichiFarm.harvest() which transfers pending ICHI rewards to the contract address, then converts to ICHI v2</step>
+      <step index="3">Compare with closePositionFarm implementation: the latter explicitly calls doRefund(ICHI) to forward all ICHI balance to the user, but openPositionFarm lacks this step</step>
+      <step index="4">Identify that harvested rewards accumulate in the Spell contract as unclaimed donations and are subsequently swept by any caller of closePositionFarm</step>
+      <step index="5">Conclude this creates a donation attack vector where rewards are orphaned in the contract and stolen by subsequent users exercising the legitimate withdrawal function</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6639</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/158</source_link>
+      <quality_score>5</quality_score>
+      <tags>Configuration, Deposit/Reward tokens, Missing-Logic</tags>
+      <ingested_at>2026-02-19T01:34:14.926240+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="donation_attack">
+    <pattern>Incomplete Asset Return in Position Closure</pattern>
+    <exploit>
+      <protocol>Blueberry</protocol>
+      <loss>LP tokens permanently locked in contract</loss>
+      <date>2023-02</date>
+      <severity>HIGH</severity>
+      <entry_function>withdrawInternal (via closePosition or closePositionFarm)</entry_function>
+      <steps>
+        <step index="1">User initiates position closure with non-zero amountLpWithdraw parameter to retain LP tokens</step>
+        <step index="2">Contract calculates and separates residual LP tokens from vault withdrawal amount</step>
+        <step index="3">Contract unwinds debt positions and refunds primary borrowed and collateral tokens</step>
+        <step index="4">Contract omits transferring the residual LP tokens to the withdrawing user</step>
+        <step index="5">Residual LP tokens remain permanently locked in the contract balance</step>
+      </steps>
+      <code_snippet>doRefund(borrowToken);
+doRefund(collToken);
+// Missing: doRefund(address(vault));</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Withdrawal must specify retention of LP tokens (amountLpWithdraw &gt; 0)</precondition>
+      <precondition type="state" level="REQUIRED">Contract balance of vault LP tokens must exceed the withdrawal amount</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Caller must be authorized to close the position</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">User chooses to withdraw LP tokens directly rather than converting to underlying assets</step>
+      <step index="2">The withdrawal function calculates the amount to hold back from the vault redemption</step>
+      <step index="3">After repaying debts and refunding standard tokens, the function exits without transferring LP tokens</step>
+      <step index="4">The retained LP tokens are left in the contract with no mechanism for recovery</step>
+      <step index="5">This results in permanent loss of the user's specified LP token amount</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6640</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/151</source_link>
+      <quality_score>5</quality_score>
+      <tags>Deposit/Reward tokens, Missing-Logic</tags>
+      <ingested_at>2026-02-19T01:34:49.257433+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="donation_attack">
+    <pattern>Incomplete Interest Accrual in Multi-Token Debt Positions</pattern>
+    <exploit>
+      <protocol>Blueberry</protocol>
+      <loss>Bad debt accumulation due to delayed liquidations</loss>
+      <date>2023-02</date>
+      <severity>HIGH</severity>
+      <entry_function>execute</entry_function>
+      <steps>
+        <step index="1">User holds a position with active debt across multiple tokens where interest has accrued on non-primary tokens since last interaction</step>
+        <step index="2">User invokes execute() to borrow/repay/lend/withdraw for a single token, triggering poke() interest accrual only for the interacted token</step>
+        <step index="3">isLiquidatable check calculates total position debt by iterating all debt tokens but uses stale, un-updated totalDebt values for non-poked tokens</step>
+        <step index="4">Position appears healthier than actual state due to underestimated debt, allowing operation to proceed when it should revert for liquidation</step>
+      </steps>
+      <code_snippet>function borrow(address token, uint256 amount) internal { poke(token); ... } // Only pokes active token, while isLiquidatable loops through all debt tokens using bank.totalDebt which lacks accrued interest for non-poked tokens</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Position must hold active debt in two or more distinct tokens simultaneously</precondition>
+      <precondition type="timing" level="REQUIRED">Non-interacted debt tokens must have accrued interest since the position's last interaction with those specific tokens</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Liquidation eligibility check must aggregate debt across all borrowed tokens using stored totalDebt values rather than calculating pending interest inline</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Lending protocols calculate position solvency by comparing collateral value against total debt denominated across all borrowed tokens</step>
+      <step index="2">Accurate debt valuation requires triggering interest accrual (poking) to update token-specific totalDebt before health factor calculations</step>
+      <step index="3">When protocol only pokes the token being actively modified, other debt tokens retain stale totalDebt values excluding accrued compound interest</step>
+      <step index="4">The solvency check sums these stale debt values, producing a total debt figure significantly lower than the actual amount owed</step>
+      <step index="5">Underestimated debt results in artificially inflated health factors, preventing liquidation triggers and allowing insolvent positions to continue accumulating risk</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6641</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/140</source_link>
+      <quality_score>5</quality_score>
+      <tags>Deposit/Reward tokens, Missing-Logic</tags>
+      <ingested_at>2026-02-19T01:35:43.466260+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="donation_attack">
+    <pattern>Donation Attack on Share-Based Vault Calculation</pattern>
+    <exploit>
+      <protocol>Liquid Collective</protocol>
+      <loss>Depositor receives zero shares while underlying assets are transferred to contract; loss of principal via share price manipulation</loss>
+      <date>N/A</date>
+      <severity>MEDIUM</severity>
+      <entry_function>UserDepositManagerV1._deposit</entry_function>
+      <steps>
+        <step index="1">Attacker monitors mempool for pending deposit transactions targeting the vault</step>
+        <step index="2">Attacker front-runs by sending wei directly to contract address via self-destruct to inflate total asset balance without minting shares</step>
+        <step index="3">Victim's deposit executes with inflated denominator (oldTotalAssetBalance), causing shares calculation to round down to zero</step>
+        <step index="4">Victim's underlying assets are pulled from their account but zero shares are minted, effectively donating value to existing share holders</step>
+      </steps>
+      <code_snippet>shares = (underlyingAssetValue * totalSupply()) / oldTotalAssetBalance</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Contract total asset balance must be manipulable via direct ETH transfers without triggering share minting</precondition>
+      <precondition type="timing" level="REQUIRED">Attacker must have visibility into mempool to front-run deposit transactions</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker must possess liquidity to donate amount exceeding (underlyingAssetValue * totalSupply - 1) wei</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The vault calculates minted shares using proportional division of deposit value against total assets and total supply</step>
+      <step index="2">Direct donations to the contract increase the denominator (total assets) without increasing total supply, diluting the share ratio</step>
+      <step index="3">When donated amount exceeds the threshold, the integer division results in zero shares despite transferring full underlying value</step>
+      <step index="4">Attacker extracts value by increasing share price for all existing holders while victim receives no representation</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7029</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/LiquidCollective-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Front-Running, Share Inflation, Validation</tags>
+      <ingested_at>2026-02-19T01:36:22.740053+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="donation_attack">
+    <pattern>erc4626_first_depositor_donation_attack</pattern>
+    <exploit>
+      <protocol>GoGoPool</protocol>
+      <loss>Theft of 25-50% of victim deposits (500 AVAX stolen from 2000 AVAX deposit in POC)</loss>
+      <date>2022-12</date>
+      <severity>HIGH</severity>
+      <entry_function>depositAVAX, syncRewards</entry_function>
+      <steps>
+        <step index="1">Attacker front-runs vault initialization and deposits 1 wei to mint 1 share</step>
+        <step index="2">Attacker transfers (donates) large amount of underlying asset directly to vault contract</step>
+        <step index="3">Attacker calls syncRewards to update totalAssets accounting, inflating the share price</step>
+        <step index="4">Victim deposits funds but receives minimal shares due to inflated exchange rate (assets * supply / totalAssets)</step>
+        <step index="5">Attacker withdraws shares, receiving disproportionate amount of total assets including portion of victim's deposit</step>
+      </steps>
+      <code_snippet>function convertToShares(uint256 assets) public view virtual returns (uint256) {
+    uint256 supply = totalSupply;
+    return supply == 0 ? assets : assets.mulDivDown(supply, totalAssets());
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault totalSupply must be extremely low (ideally 1) and totalAssets must be manipulable via direct transfer</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must be able to interact with vault before legitimate deposits (front-running or uninitialized state)</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">syncRewards must be callable with minimal cycle delays (timestamp manipulation allowing sub-second or short cycle periods)</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker must possess significant capital to donate relative to expected victim deposit amounts</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">ERC4626 vaults calculate shares minted based on the ratio of existing shares to total assets (shares = assets * totalSupply / totalAssets)</step>
+      <step index="2">When totalSupply is minimal (1 share) and totalAssets is inflated through direct donation transfers, the share price (totalAssets/totalSupply) becomes artificially high</step>
+      <step index="3">The convertToShares function uses this inflated ratio, causing subsequent deposits to receive zero or minimal shares due to rounding down</step>
+      <step index="4">Attacker exploits the initialization phase where supply is near zero to establish malicious exchange rate and extract value from subsequent depositors</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>8826</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-12-gogopool</source_link>
+      <quality_score>5</quality_score>
+      <tags>First Depositor Issue, Front-Running, Share Inflation</tags>
+      <ingested_at>2026-02-19T01:36:57.569500+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

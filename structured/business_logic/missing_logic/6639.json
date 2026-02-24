@@ -1,0 +1,59 @@
+{
+  "entry_id": "business_logic/missing_logic#6639",
+  "category": "business_logic",
+  "subcategory": "missing_logic",
+  "vulnerability_pattern": "Missing reward-refund/settlement logic when migrating or augmenting an existing position, causing harvested rewards to remain in an intermediate contract balance and be claimable by a subsequent caller",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "User's accrued ICHI rewards are not paid out when adding funds; rewards remain in the spell contract and can be taken by the next caller who triggers a full-balance refund during close, resulting in permanent reward loss for the original user",
+    "date": "2023-02",
+    "severity": "HIGH",
+    "entry_function": "openPositionFarm()",
+    "steps": [
+      "User opens a farming position through the spell, which stakes via a wrapper and tracks stake state in an ERC1155 id.",
+      "User later calls the same entry function to add more funds; the spell removes existing collateral and calls the wrapper burn to harvest/withdraw.",
+      "Harvested reward tokens are transferred to the spell contract (intermediate holder) but the function omits refunding them to the user.",
+      "A later user (or bot) calls the close flow that includes a full-balance refund, receiving the stranded rewards that belong to the earlier user."
+    ],
+    "code_snippet": "if (collSize > 0) {\n    (uint256 decodedPid, ) = wIchiFarm.decodeId(collId);\n    if (farmingPid != decodedPid) revert INCORRECT_PID(farmingPid);\n    if (posCollToken != address(wIchiFarm))\n        revert INCORRECT_COLTOKEN(posCollToken);\n    bank.takeCollateral(collSize);\n    wIchiFarm.burn(collId, collSize);\n    // MISSING: doRefund(ICHI);\n}\n"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "An existing farming collateral position must already be present so the function takes the branch that burns previous collateral during a top-up/migration (collSize > 0).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The burn/withdraw path must result in nonzero reward tokens being transferred to the intermediate contract balance (pending rewards > 0).",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "A subsequent caller must execute a function that performs a full-balance refund of the reward token from the intermediate contract, after rewards have become stranded.",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The top-up flow closes the prior farming collateral by burning the wrapper token, which harvests rewards and transfers them to the caller (the spell contract).",
+    "The top-up flow then re-deposits/re-opens the position but lacks any logic to forward (refund) the harvested rewards to the initiating user.",
+    "Because the reward token balance accumulates on the spell contract, it becomes shared state not accounted per-user.",
+    "A later close flow includes a full-balance refund primitive, allowing the next caller to withdraw the entire accumulated reward balance, effectively stealing earlier users' rewards."
+  ],
+  "metadata": {
+    "solodit_id": "6639",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Configuration",
+      "Deposit/Reward tokens",
+      "Missing-Logic"
+    ],
+    "ingested_at": "2026-02-18T18:36:57.726743+00:00",
+    "title": "H-2: Users who deposit extra funds into their Ichi farming positions will lose all their ICHI rewards",
+    "impact": "HIGH"
+  }
+}

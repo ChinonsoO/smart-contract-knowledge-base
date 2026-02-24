@@ -1,0 +1,57 @@
+{
+  "entry_id": "reentrancy/cross_contract_reentrancy#13202",
+  "category": "reentrancy",
+  "subcategory": "cross_contract_reentrancy",
+  "vulnerability_pattern": "External call to untrusted/mutable address before state finalization allows recursive fund extraction",
+  "exploit_instance": {
+    "protocol": "Rocket Pool Atlas (v1.2)",
+    "loss": "Draining of distributor contract ETH balance",
+    "date": "N/A",
+    "severity": "HIGH",
+    "entry_function": "distribute()",
+    "steps": [
+      "Attacker configures a malicious contract as the node withdrawal address (or compromises the node operator)",
+      "Attacker calls distribute() which calculates nodeShare and sends ETH to the malicious withdrawal address via external call",
+      "The malicious contract's receive/fallback function recursively calls distribute() before the first execution completes",
+      "Each reentrant call recalculates and transfers the node share again, draining funds before the user share is distributed"
+    ],
+    "code_snippet": "/// @notice Distributes the balance of this contract to its owners\nfunction distribute() override external {\n    // Calculate node share\n    uint256 nodeShare = getNodeShare();\n    // Transfer node share\n    address withdrawalAddress = rocketStorage.getNodeWithdrawalAddress(nodeAddress);\n    (bool success,) = withdrawalAddress.call{value : nodeShare}(\"\");\n    require(success);\n    // Transfer user share\n    uint256 userShare = address(this).balance;\n    address rocketTokenRETH = rocketStorage.getAddress(rocketTokenRETHKey);\n    payable(rocketTokenRETH).transfer(userShare);\n    // Emit event\n    emit FeesDistributed(nodeAddress, userShare, nodeShare, block.timestamp);\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must control the node withdrawal address or be the node operator",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Contract must hold sufficient ETH balance to make multiple extractions profitable",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Gas cost of recursive calls must be less than value extracted per iteration",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The distribute() function lacks reentrancy guards and performs an external ETH transfer to a mutable withdrawal address before completing state updates",
+    "The node withdrawal address can be set to any contract address, allowing deployment of a malicious contract with a recursive fallback function",
+    "When the external call sends ETH to the malicious contract, it triggers execution that can immediately re-enter distribute()",
+    "Since no state variable tracks the distribution status, the reentrant call recalculates the node share from the remaining balance and transfers it again, enabling repeated extraction until the contract is drained"
+  ],
+  "metadata": {
+    "solodit_id": "13202",
+    "source_link": "https://consensys.net/diligence/audits/2023/01/rocket-pool-atlas-v1.2/",
+    "quality_score": 5,
+    "tags": [
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:16:05.278986+00:00",
+    "title": "RocketNodeDistributorDelegate - Reentrancy in distribute() allows node owner to drain distributor funds \u2713\u00a0Fixed",
+    "impact": "HIGH"
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "entry_id": "frontrunning_mev/tx_ordering_dependence#3473",
+  "category": "frontrunning_mev",
+  "subcategory": "tx_ordering_dependence",
+  "vulnerability_pattern": "Instant Reward Distribution Frontrunning",
+  "exploit_instance": {
+    "protocol": "Merit Circle",
+    "loss": "Theft of majority of newly added rewards from legitimate stakers",
+    "date": "2022-10",
+    "severity": "MEDIUM",
+    "entry_function": "distributeRewards()",
+    "steps": [
+      "Attacker monitors mempool for pending distributeRewards() transaction from protocol or reward distributor",
+      "Attacker frontruns by depositing large amount of underlying tokens to acquire disproportionate share of total supply",
+      "distributeRewards() executes, causing instantaneous surge in pointsPerShare that allocates majority of new rewards to attacker",
+      "Attacker withdraws immediately after reward distribution, extracting stolen rewards plus principal"
+    ],
+    "code_snippet": "AbstractRewards.sol#L89-L99: _addRewards() calculates pointsPerShare += amount * PRECISION / totalSupply, instantly crediting all current depositors proportionally"
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "Attacker must successfully order deposit transaction before distributeRewards() execution in the same block or preceding block",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must possess sufficient capital to acquire meaningful pool share percentage, as flashloan attacks are mitigated by MIN_LOCK_DURATION",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Pool must contain existing stakers whose rewards will be diluted by the attacker's temporary share inflation",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The protocol implements an instant reward distribution mechanism where distributeRewards() immediately increases the global pointsPerShare variable",
+    "This creates a step-function increase in reward accrual that benefits all current depositors proportionally to their share of totalSupply at that exact moment",
+    "An attacker can exploit this MEV opportunity by acquiring a large temporary position immediately before the reward distribution surge occurs",
+    "Because rewards are credited instantly rather than streamed over time, the attacker can deposit, capture the reward inflation, and withdraw within the minimum lock duration",
+    "The vulnerability effectively allows sophisticated actors to steal rewards intended for long-term liquidity providers through strategic transaction ordering"
+  ],
+  "metadata": {
+    "solodit_id": "3473",
+    "source_link": "https://github.com/sherlock-audit/2022-10-merit-circle-judging/issues/106",
+    "quality_score": 5,
+    "tags": [
+      "Front-Running",
+      "Share Inflation"
+    ],
+    "ingested_at": "2026-02-19T00:28:52.548944+00:00",
+    "title": "M-4: Front run `distributeRewards()` can steal the newly added rewards",
+    "impact": "MEDIUM"
+  }
+}

@@ -1,0 +1,99 @@
+{
+  "assignment": {
+    "category": "access_control",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "access_control.admin_privilege_abuse"
+    ],
+    "subcategory": "admin_privilege_abuse"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\n<https://github.com/code-423n4/2022-11-stakehouse/blob/4b6828e9c807f2f7c569e6d721ca1289f7cf7112/contracts/liquid-staking/GiantMevAndFeesPool.sol#L105>\n\nbatchRotateLPTokens in GiantMevAndFeesPool allows any user to rotate LP tokens of stakingFundsVaults around.\n\n    function batchRotateLPTokens(\n        address[] calldata _stakingFundsVaults,\n        LPToken[][] calldata _oldLPTokens,\n        LPToken[][] calldata _newLPTokens,\n        uint256[][] calldata _amounts\n    ) external {\n        uint256 numOfRotations = _stakingFundsVaults.length;\n        require(numOfRotations > 0, \"Empty arrays\");\n        require(numOfRotations == _oldLPTokens.length, \"Inconsistent arrays\");\n        require(numOfRotations == _newLPTokens.length, \"Inconsistent arrays\");\n        require(numOfRotations == _amounts.length, \"Inconsistent arrays\");\n        require(lpTokenETH.balanceOf(msg.sender) >= 0.5 ether, \"No common interest\");\n        for (uint256 i; i < numOfRotations; ++i) {\n            StakingFundsVault(payable(_stakingFundsVaults[i])).batchRotateLPTokens(_oldLPTokens[i], _newLPTokens[i], _amounts[i]);\n        }\n    }\n\nThere is a check that sender has over 0.5 ether of lpTokenETH, to prevent griefing. However, this check is unsatisfactory as user can at any stage deposit ETH to receive lpTokenETH and burn it to receive back ETH. Their lpTokenETH holdings do not correlate with their interest in the vault funds.\n\nTherefore, malicious users can keep bouncing LP tokens around and prevent them from being available for actual staking by liquid staking manager.\n\n### Impact\n\nGiant pools are prone to user griefing, preventing their holdings from being staked.\n\n### Recommended Mitigation Steps\n\nThree options:\n\n1.  batchRotateLPTokens should have logic to enforce that this specific rotation is logical\n2.  Only DAO or some priviledged user can perform Giant pool operations\n3.  Make the caller have something to lose from behaving maliciously, unlike the current status.\n\n**[vince0656 (Stakehouse) disputed and commented](https://github.com/code-423n4/2022-11-stakehouse-findings/issues/415#issuecomment-1336214451):**\n > This doesn't factor in that when ETH is supplied to a liquid staking network, it has 30 minutes to be utilized for staking with the BLS public key - giant pool users can manage this inventory and move the liquidity between BLS keys but that's by design and as mentioned above cannot move for 30 minutes at a time. If it never gets used, it can always go back to the giant pool\n\n\n\n***\n\n",
+    "contest_id": "182",
+    "contest_link": "https://code4rena.com/contests/2022-11-lsd-network-stakehouse-contest",
+    "contest_prize_txt": "$90,500 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 4,
+    "github_link": "https://github.com/code-423n4/2022-11-stakehouse-findings/issues/415",
+    "id": "5938",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Trust"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Business Logic"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Admin"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "106",
+    "protocol_name": "Stakehouse Protocol",
+    "protocols_protocol": {
+      "name": "Stakehouse Protocol",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-30-giant-pools-are-prone-to-user-griefing-preventing-their-holdings-from-being-staked-code4rena-stakehouse-protocol-lsd-network-stakehouse-contest-git",
+    "source_link": "https://code4rena.com/reports/2022-11-stakehouse",
+    "sponsor_link": "https://twitter.com/blockswap_team",
+    "sponsor_name": "Stakehouse Protocol",
+    "summary": "\nThis bug report is about the batchRotateLPTokens function in the GiantMevAndFeesPool contract which allows any user to rotate LP tokens of stakingFundsVaults around. The function includes a check that the sender has over 0.5 ether of lpTokenETH, to prevent griefing. However, this check is unsatisfactory as users can deposit ETH to receive lpTokenETH and burn it to receive back ETH, making their lpTokenETH holdings not correlated with their interest in the vault funds. This would allow malicious users to keep bouncing LP tokens around and prevent them from being available for actual staking by liquid staking manager.\n\nThe impact of this vulnerability is that Giant pools are prone to user griefing, preventing their holdings from being staked. The bug was discovered through manual audit.\n\nTo mitigate this vulnerability, the developers have three options: (1) batchRotateLPTokens should have logic to enforce that this specific rotation is logical; (2) only DAO or some priviledged user can perform Giant pool operations; or (3) make the caller have something to lose from behaving maliciously, unlike the current status.",
+    "title": "[M-30] Giant pools are prone to user griefing, preventing their holdings from being staked"
+  }
+}

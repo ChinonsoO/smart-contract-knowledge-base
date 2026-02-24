@@ -1,0 +1,58 @@
+{
+  "entry_id": "arithmetic/division_before_multiplication#19110",
+  "category": "arithmetic",
+  "subcategory": "division_before_multiplication",
+  "vulnerability_pattern": "Integer arithmetic mis-ordered operations where division occurs after multiplication instead of before, causing incorrect linear scaling and percentage outputs (division_before_multiplication).",
+  "exploit_instance": {
+    "protocol": "Hans",
+    "loss": "Users can be slashed an incorrect amount on unstaking, potentially losing assets due to wrong non-slash rate calculation.",
+    "date": "unknown",
+    "severity": "HIGH",
+    "entry_function": "MetaManager::getNonSlashRate(uint8)",
+    "steps": [
+      "A user initiates an unstake/redeem path that relies on getNonSlashRate(timeInDays) to compute the redeemable percentage.",
+      "The contract computes `slope` and then calculates `result = 50 + ((timeInDays - minDays) * slope) / Constants.PINT`, placing `slope` in the numerator.",
+      "Because the intended formula requires dividing by slope (or equivalently defining slope as an inverse), the returned rate deviates from the intended 50%-100% range mapping.",
+      "Downstream redemption/slashing logic uses this wrong rate, resulting in the user being over-slashed or under-slashed compared to the intended schedule."
+    ],
+    "code_snippet": "uint256 slope = ((maxExitCycle - minExitCycle) * Constants.PINT) / (50 * Constants.ONE_DAY);\nuint256 result = 50 + ((timeInDays - minDays) * slope) / Constants.PINT; // wrong: slope should be in denominator (or defined inversely)"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "getNonSlashRate output is used by unstake/withdraw accounting to determine redeemable amount or slash rate.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "STATE",
+      "condition": "Parameters `minExitCycle`, `maxExitCycle`, and `Constants.PINT/ONE_DAY` are set such that the incorrect formula meaningfully changes the computed percentage (i.e., slope != 0 and timeInDays > minDays).",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Any user can trigger an unstake/redeem flow that uses this calculation by providing or being associated with a `timeInDays` value.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The finding describes a linear percentage computation intended to map a time interval to a 50%-100% non-slash rate.",
+    "In the original code, the computed `slope` is multiplied by `(timeInDays - minDays)` and only then divided by `Constants.PINT`, effectively placing slope in the numerator.",
+    "The recommendation (and later fix) indicates the intended relationship requires dividing by slope (or redefining slope as its inverse) to preserve the correct scaling.",
+    "Because Solidity uses integer arithmetic with truncation, changing the order/placement of multiplication and division changes results materially and can lead to incorrect slashing amounts.",
+    "The protocol team fix confirms the root cause by redefining `slope` as `(50 * PINT * ONE_DAY)/(maxExitCycle - minExitCycle)` and keeping the multiply-then-divide pattern, which is algebraically consistent with the intended formula."
+  ],
+  "metadata": {
+    "solodit_id": "19110",
+    "source_link": "https://github.com/solodit/solodit_content/blob/main/reports/Hans/2023-07-13-Meta.md",
+    "quality_score": 4,
+    "tags": [
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T17:51:26.222174+00:00",
+    "title": "Wrong maths in getNonSlashRate",
+    "impact": "HIGH"
+  }
+}

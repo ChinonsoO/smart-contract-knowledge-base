@@ -1,0 +1,57 @@
+{
+  "entry_id": "arithmetic/division_before_multiplication#6290",
+  "category": "arithmetic",
+  "subcategory": "division_before_multiplication",
+  "vulnerability_pattern": "Incorrect arithmetic ordering where a payout/reward base is computed from an intermediate discounted value (apply fee factor too early) instead of recomputing as price * amount, leading to systematic under/over-payment",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Kicker reward is underpaid in the quote-token-constrained take path because bondChange uses scaledQuoteTokenAmount equal to C*p*(1-BFP) instead of C*p, yielding (1-BFP)*BFP proportional payout instead of BFP",
+    "date": "2023-01",
+    "severity": "HIGH",
+    "entry_function": "_calculateTakeFlowsAndBondChange",
+    "steps": [
+      "Trigger the quote-token-constraining branch by ensuring scaledQuoteTokenAmount <= borrowerDebt and scaledQuoteTokenAmount <= borrowerCollateralValue",
+      "Ensure vars.isRewarded is true (borrowerPrice < auctionPrice), so bondChange is computed with +bpf on scaledQuoteTokenAmount",
+      "In this branch, scaledQuoteTokenAmount remains the constraint-derived discounted amount (effectively C*p*(1-BFP)) rather than being updated to collateralAmount*auctionPrice (C*p)",
+      "bondChange is computed from the wrong base, causing the kicker reward to be reduced by a factor of (1-BFP)"
+    ],
+    "code_snippet": "if (vars.scaledQuoteTokenAmount <= vars.borrowerDebt && vars.scaledQuoteTokenAmount <= borrowerCollateralValue) {\n    // quote token used to purchase is constraining factor\n    vars.collateralAmount         = _roundToScale(Maths.wdiv(vars.scaledQuoteTokenAmount, borrowerPrice), collateralScale_);\n    vars.t0RepayAmount            = Maths.wdiv(vars.scaledQuoteTokenAmount, inflator_);\n    vars.unscaledQuoteTokenAmount = vars.unscaledDeposit;\n    // missing: vars.scaledQuoteTokenAmount = Maths.wmul(vars.collateralAmount, vars.auctionPrice);\n}\n...\nif (vars.isRewarded) {\n    vars.bondChange = Maths.wmul(vars.scaledQuoteTokenAmount, uint256(vars.bpf));\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Execution must enter the quote-token-constrained branch: scaledQuoteTokenAmount <= borrowerDebt AND scaledQuoteTokenAmount <= borrowerCollateralValue",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Rewarded case must apply (vars.isRewarded == true), i.e. borrowerPrice < auctionPrice so bondChange uses +bpf",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Non-zero bond payoff factor (bpf > 0) so the miscomputed base meaningfully changes bondChange; larger bpf increases the absolute discrepancy",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "In the quote-token-constrained path, scaledQuoteTokenAmount is first used as a spending/repayment constraint derived from the depositor amount and scaling.",
+    "When isRewarded is true, borrowerPrice is discounted by (1-bpf), so dividing the constrained quote amount by borrowerPrice computes collateralAmount such that the borrower effectively pays less per unit collateral.",
+    "After collateralAmount is determined, the correct base for kicker reward should be the sale value at auction terms, i.e. C*p = collateralAmount * auctionPrice.",
+    "Because scaledQuoteTokenAmount is not updated in this branch, bondChange is computed from a discounted/intermediate value (C*p*(1-bpf)) rather than C*p, producing (1-bpf)*bpf scaling instead of bpf and underpaying rewards."
+  ],
+  "metadata": {
+    "solodit_id": "6290",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 4,
+    "tags": [
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T17:58:01.576947+00:00",
+    "title": "H-4: scaledQuoteTokenAmount isn't updated to be collateral sell value in the quote token constraint case of _calculateTakeFlowsAndBondChange",
+    "impact": "HIGH"
+  }
+}

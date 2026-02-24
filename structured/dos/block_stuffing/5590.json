@@ -1,0 +1,64 @@
+{
+  "entry_id": "dos/block_stuffing#5590",
+  "category": "dos",
+  "subcategory": "block_stuffing",
+  "vulnerability_pattern": "Block-stuffing / MEV bundle bribery to bypass in-protocol gas-spike protections that compare a stored threshold against the current transaction's gas price, enabling forced execution within a slot despite unfavorable network conditions",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Honest operator's bond amount is taken and transferred to the attacker despite a real gas spike during the honest operator's slot",
+    "date": "2022-10",
+    "severity": "HIGH",
+    "entry_function": "executeJob()",
+    "steps": [
+      "Wait for a primary operator's allocated execution slot where network conditions are unfavorable (gas spike) such that the primary operator would rationally delay execution.",
+      "Craft a private MEV bundle containing (1) an executeJob() call from the attacker submitted with a low tx.gasprice and (2) a separate bribe transaction paying the block producer via a direct coinbase transfer.",
+      "Submit the bundle to a private relay so the block producer evaluates total bundle profit rather than only the executeJob() gas price.",
+      "Block producer includes the bundle; executeJob() passes the gas-spike check because it compares the stored threshold against the low tx.gasprice, and the protocol transfers the primary operator's bond to the attacker for executing in the slot."
+    ],
+    "code_snippet": "require(gasPrice >= tx.gasprice, \"HOLOGRAPH: gas spike detected\");"
+  },
+  "constraints": [
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker can offer sufficient out-of-band value (e.g., coinbase transfer) so block producer prefers the bundle even if executeJob() uses a low tx.gasprice.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker is able to call the job execution entry point as a valid operator (or otherwise meets the function's caller requirements).",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attack must be executed during/after the primary operator's slot such that the protocol considers the primary operator to have missed execution and allows bond transfer to the executing party.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "STATE",
+      "condition": "The chain's fee rules allow the attacker transaction to be included with an apparent low effective gas price relative to the protocol's threshold, or the protocol is deployed on chains where EIP-1559 constraints do not prevent the intended tx.gasprice manipulation.",
+      "required": false,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The protocol attempts to detect gas spikes by comparing a stored/expected gasPrice against the current transaction's tx.gasprice at execution time.",
+    "MEV/private bundles allow block producers to accept transactions that are individually low-fee when accompanied by an explicit bribe that increases total bundle profitability.",
+    "Because the check keys off tx.gasprice rather than an objective per-block gas metric for the missed slot, an attacker can make tx.gasprice appear acceptable while still compensating the miner separately.",
+    "Once included, the attacker executes the job and triggers the protocol's penalty path, transferring the honest operator's bond to the attacker despite the real-world gas spike conditions the check intended to protect against."
+  ],
+  "metadata": {
+    "solodit_id": "5590",
+    "source_link": "https://code4rena.com/reports/2022-10-holograph",
+    "quality_score": 5,
+    "tags": [
+      "Flashbot",
+      "Gas Price"
+    ],
+    "ingested_at": "2026-02-18T19:00:29.676163+00:00",
+    "title": "[H-05] MEV: Operator can bribe miner and steal honest operator's bond amount if gas price went high",
+    "impact": "HIGH"
+  }
+}

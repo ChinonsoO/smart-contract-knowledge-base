@@ -1,0 +1,124 @@
+{
+  "assignment": {
+    "category": "dos",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "dos.revert_on_dust"
+    ],
+    "subcategory": "revert_on_dust"
+  },
+  "finding": {
+    "auditfirm_id": "6",
+    "auditfirms_auditfirm": {
+      "logo_square": "spearbit_square.png",
+      "name": "Spearbit"
+    },
+    "bookmarked": false,
+    "content": "## Severity: Critical Risk\n\n**Context:** SharesManager.1.sol#L195-L206\n\n**Description:** An attacker can brick or lock all deposited user funds and also prevent oracle members from reaching a quorum when there are earnings to be distributed as rewards. Consider the following scenario:\n\n1. The attacker forcefully sends 1 wei to the River contract using, e.g., `selfdestruct`. The attacker must ensure this transaction occurs before any other users deposit their funds in the contract. The attacker can observe the mempool and front-run the initial user deposit. Now, `b = _assetBalance() > 0` is at least 1 wei.\n   \n2. An allowed user tries to deposit funds into the River protocol. The call eventually ends up in `_mintShares(o, x)` and in the first line, `oldTotalAssetBalance = _assetBalance() - x`. Here, `_assetBalance()` represents the updated River balance after accounting for the user deposit `x`. So, `_assetBalance()` is now `b + x + ...` and `oldTotalAssetBalance = b + ...` where the `...` includes the beacon balance sum, deposited amounts for validators in the queue, etc. (which is probably 0 by this point). Therefore, `oldTotalAssetBalance > 0` means that the following if block is skipped:\n\n   ```javascript\n   if (oldTotalAssetBalance == 0) {\n       _mintRawShares(_owner, _underlyingAssetValue);\n       return _underlyingAssetValue;\n   }\n   ```\n\n   It goes directly to the else block for the first allowed user deposit:\n\n   ```javascript\n   else {\n       uint256 sharesToMint = (_underlyingAssetValue * _totalSupply()) / oldTotalAssetBalance;\n       _mintRawShares(_owner, sharesToMint);\n       return sharesToMint;\n   }\n   ```\n\n   But since shares have not been minted yet, `_totalSupply() == 0`, leading to `sharesToMint == 0`. Thus, we mint 0 shares for the user and return 0. Note that `_assetBalance()` keeps increasing, but `_totalSupply()` or `Shares.get()` remains 0.\n\n3. When the next allowed users deposit funds, similar to step 2, River mints them 0 shares, while `_assetBalance()` increases but `_totalSupply()` or `Shares.get()` remains 0.\n\n   Note that `_totalSupply()` or `Shares.get()` remains 0 until the oracle members reach a quorum for the beacon balance sum and the number of validators for a voting frame. The last oracle member who calls `reportBeacon` to trigger the quorum causes a call to `_pushToRiver`, which in turn calls `river.setBeaconData`. In `setBeaconData`, if we have accumulated interest, then `_onEarnings` is called. The first few lines of `_onEarnings` are:\n\n   ```javascript\n   uint256 currentTotalSupply = _totalSupply();\n   if (currentTotalSupply == 0) {\n       revert ZeroMintedShares();\n   }\n   ```\n\n   However, `_totalSupply()` is still 0, resulting in `revert ZeroMintedShares()` being called, and the revert bubbles up the stack of the call to `reportBeacon`, causing the last oracle member that can trigger a quorum to have their call to `reportBeacon` reverted. Consequently, no quorums will ever be made that have earnings, and the River protocol will remain unaware of its deposited validators on the beacon change. Any possible path to `_mintRawShares` (which could cause `Shares.get()` to increase) is also blocked, keeping `_totalSupply()` at 0.\n\n   Even after validators, oracle members, etc., become active, when an allowed user deposits, they would receive 0 shares. \n\n   Note that an attacker can turn this into a DoS attack on the River Protocol, as redeployment alone would not solve this issue. The attacker can monitor the mempool and always aim to be the first person to force deposit 1 wei into the River deployed contract.\n\n**Alluvial:** If we change the condition that checks if the old underlying asset balance is zero to check if the total shares is under a minimum amount (so we would mint 1:1 as long as we haven't reached that value), would it solve the issue? This minimum value can be `DEPOSIT_SIZE`, as the price per share should be 1:1 anyway since no revenue was generated.\n\n**Spearbit:** Yes, this would solve the issue. Alluvial can also, as part of an atomic deployment, send 1 wei and mint the corresponding share using a call to the internal function `_mintRawShares`.\n\nAlso, note that we should remove the check for `oldTotalAssetBalance == 0`, as `oldTotalAssetBalance` is used as the denominator for `sharesToMint`. There could be edge scenarios where `_totalSupply()` is positive but `oldTotalAssetBalance` is 0. Thus, if extra checks are introduced for `_totalSupply()`, we should still keep the check or a modified version for `oldTotalAssetBalance`.\n\n**Spearbit:** In PR:\n- **[SPEARBIT/4]** Add an `ethToDeposit` storage variable that accounts for incoming ETH.\n\nAlluvial introduces a `BalanceToDeposit` storage variable. This variable is essentially replacing `address(this).balance` for River in multiple places, including the `_assetBalance()` function. The `BalanceToDeposit` can only be modified when:\n\n1. An allowed user deposits into River, which will increase `BalanceToDeposit` and also total minted shares.\n2. An entity (in later commits, only the admin can call this endpoint) calls `depositToConsensusLayer`, which might reduce the `BalanceToDeposit` amount, but the net effect on `_assetBalance()` would be zero. This implies that `BalanceToDeposit` should have been non-zero to begin with.\n3. A call to `setConsensusLayerData` by the Oracle (originating from a call to `reportConsensusLayerData` by an oracle member) pulls fees from `ELFeeRecipientAddress` (in later commits, it will only pull fees if needed and up to a max amount) and would increase `BalanceToDeposit`.\n\nNote that the attack in this issue works by ensuring `_assetBalance()` is non-zero while `_totalSupply()` is zero. This means we cannot afford a call to end up at `_onEarnings` for this scheme to work. Since if `_totalSupply() == 0`, `_onEarnings` would revert. Hence, even with a malicious group of oracle members reporting wrong data, if a call ends up at `setConsensusLayerData` with `_validatorCount = 0` and `_validatorTotalBalance > 0`, `_onEarnings` would trip. Moreover, if the oracle members are not malicious and simply report `_validatorCount = 0` and `_validatorTotalBalance = 0`, but an attacker force sends 1 wei to `ELFeeRecipientAddress`, `_onEarnings` would revert again because no shares are minted yet. \n\nThis means all possible ways to have a net positive effect on `BalanceToDeposit` (and thus `_assetBalance()`) while keeping `_totalSupply()` at zero are blocked. \n\nThe relationship can be summarized as:\n\n```\n_assetBalance() = (\n    BalanceToDeposit.get() +\n    CLValidatorTotalBalance.get() +\n    (DepositedValidatorCount.get() - CLValidatorCount.get()) * ConsensusLayerDepositManagerV1.DEPOSIT_SIZE\n);\n```\n\nor \n\n```\nB = D + Bv + 32 * (Cd - Cv)\n```\n\nwhere:\n\n- **B** is `_assetBalance()`\n- **D** is `BalanceToDeposit.get()`\n- **Bv** is `CLValidatorTotalBalance.get()`\n- **Cd** is `DepositedValidatorCount.get()`\n- **Cv** is `CLValidatorCount.get()`\n\nAlso, **Cv** - **Cd** is an invariant. **Bv** and **Cv** are only set in `setConsensusLayerData` and thus can only be changed by a quorum of oracle members. **Cd** only increases and is only set in `depositToConsensusLayer`, which requires a positive **D**. After a call to `depositToConsensusLayer`, we have:\n\n```\nD = 32 * (Cd(B = 0))\n```\n\nThus, putting all this information together means that all possible points of attack to ensure **B** remains positive while keeping `_totalSupply()` at zero are blocked.\n\nA note for the future: When users are able to withdraw their investment and burn their shares, if all users withdraw and due to some rounding errors or other causes, **B** stays positive, then the next user to deposit and mint a share would receive zero shares.",
+    "contest_id": "",
+    "contest_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/LiquidCollective-Spearbit-Security-Review.pdf",
+    "contest_prize_txt": "",
+    "finders_count": 5,
+    "firm_logo_square": "spearbit_square.png",
+    "firm_name": "Spearbit",
+    "general_score": 4.5,
+    "github_link": "",
+    "id": "7008",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Optimum"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Matt Eccentricexit"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Danyal Ellahi"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Saw-mon and Natalie"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Emanuele Ricci"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "totalSupply() = 0"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Revert By Sending Dust"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "ERC4626"
+        }
+      }
+    ],
+    "kind": "PDF",
+    "pdf_link": "https://solodit-bucket.s3.amazonaws.com/storage/reports/spearbit/LiquidCollective-Spearbit-Security-Review.pdf",
+    "pdf_page_from": 11,
+    "protocol_id": "53",
+    "protocol_name": "Liquid Collective",
+    "protocols_protocol": {
+      "name": "Liquid Collective",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Staking Pool"
+          },
+          "score": 67.10914421941607
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield Aggregator"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "an-attacker-can-freeze-all-incoming-deposits-and-brick-the-oracle-members-reporting-system-with-spearbit-liquid-collective-pdf",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/LiquidCollective-Spearbit-Security-Review.pdf",
+    "sponsor_link": "",
+    "sponsor_name": "",
+    "summary": "\nA critical risk bug was discovered in the SharesManager.1.sol#L195-L206 code. An attacker can brick/lock all deposited user funds and prevent oracle members from coming to a quorum when there is an earning to be distributed as rewards. The attacker would force send 1 wei to the River contract before any other users deposit their funds. This would cause the _assetBalance() to be at least 1 wei and the oldTotalAssetBalance to be greater than 0. This would cause the following if block to be skipped and the else block would be executed, causing the user to receive 0 shares. This would cause the _totalSupply() or Shares.get() to remain 0 until the oracle members come to a quorum. When the last oracle member calls the reportBeacon, the _onEarnings would be called and the revert ZeroMintedShares() would be called and the revert would bubble up the stack of call to reportBeacon. This would cause no quorums to be made and the River protocol would stay unaware of its deposited validators on the beacon change. Alluvial suggested to change the condition that checks if the old underlying asset balance is 0 to checking if the total shares is under a minimum amount, which would solve the issue. Spearbit agreed and suggested to add a ethToDeposit storage var that accounts for incoming ETH. They also suggested to remove the check for oldTotalAssetBalance == 0 as oldTotalAssetBalance is used as the denominator for sharesToMint. In the future, if users are able to withdraw their investment and burn their shares and due to some rounding errors or other causes _assetBalance() stays positive, then the next user to deposit and mint a share would receive zero shares.",
+    "title": "An attacker can freeze all incoming deposits and brick the oracle members' reporting system with only 1 wei"
+  }
+}

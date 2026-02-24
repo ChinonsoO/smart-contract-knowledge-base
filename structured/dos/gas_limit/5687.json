@@ -1,0 +1,69 @@
+{
+  "entry_id": "dos/gas_limit#5687",
+  "category": "dos",
+  "subcategory": "gas_limit",
+  "vulnerability_pattern": "Automated Router Selection Mismatch Revert",
+  "exploit_instance": {
+    "protocol": "Isomorph",
+    "loss": "Avoided liquidation / Accumulation of bad debt",
+    "date": "2022-11",
+    "severity": "HIGH",
+    "entry_function": "priceLiquidity",
+    "steps": [
+      "Attacker identifies an undercollateralized position eligible for liquidation in a vault expecting a specific pool type (stable or volatile)",
+      "Attacker manipulates reserves or price in the opposing pool type (secondary pool) to offer superior exchange rates temporarily",
+      "Liquidation bot or user triggers liquidation, which invokes priceLiquidity to value the collateral",
+      "priceLiquidity calls router.getAmountOut which automatically routes through the manipulated pool due to better rates",
+      "The returned stablePool boolean differs from the vault's configured pool type, triggering the require revert",
+      "Liquidation transaction reverts, blocking the seizure of collateral and allowing the attacker to avoid liquidation"
+    ],
+    "code_snippet": "(amountOut, stablePool) = router.getAmountOut(HUNDRED_TOKENS, token1, USDC);\nrequire(stablePool == stable, \"pricing occuring through wrong pool\" );"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Protocol supports multiple liquidity pool types (e.g., stable and volatile) for identical asset pairs",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker possesses sufficient capital to manipulate pricing in the secondary pool",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Critical functions (liquidation) depend on automated router path selection rather than fixed pool addresses",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Price manipulation persists for the duration of the liquidation transaction window",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The vault relies on an automated router to price collateral assets by querying exchange rates across multiple pool types",
+    "The router dynamically selects the pool offering the best rate, which may differ from the pool type the vault is configured to use",
+    "The pricing function enforces strict validation that the router used the expected pool type via a boolean equality check",
+    "An attacker can economically manipulate the non-expected pool to artificially become the optimal routing path",
+    "This forces the router to select the 'wrong' pool type, causing the validation check to revert the transaction",
+    "Since liquidation cannot proceed without successful pricing, the attacker achieves denial-of-service on liquidation functionality"
+  ],
+  "metadata": {
+    "solodit_id": "5687",
+    "source_link": "https://github.com/sherlock-audit/2022-11-isomorph-judging/issues/72",
+    "quality_score": 5,
+    "tags": [
+      "DOS",
+      "Denial-Of-Service",
+      "Liquidation"
+    ],
+    "ingested_at": "2026-02-18T23:24:21.467509+00:00",
+    "title": "H-4: Malicious user can DOS pool and avoid liquidation by creating secondary liquidity pool for Velodrome token pair",
+    "impact": "HIGH"
+  }
+}

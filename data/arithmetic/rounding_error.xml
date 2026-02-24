@@ -1,0 +1,736 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="arithmetic" subcategory="rounding_error">
+  <vulnerability category="arithmetic" subcategory="rounding_error">
+    <pattern>Integer division rounding down when deriving a per-unit price from a total price, causing the unit price to be understated (possibly to zero) and enabling underpayment in subsequent buy/sell calculations.</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Fraction sellers (including the proposer if they hold fractions) can be paid less than intended; in extreme cases fractions can be bought for 0 wei due to a rounded-down per-fraction price, shifting value to buyers or to post-buyout cashers.</loss>
+      <date>unknown</date>
+      <severity>HIGH</severity>
+      <entry_function>start(address _vault) payable</entry_function>
+      <steps>
+        <step index="1">Initialize a vault with a large totalSupply such that buyoutPrice / totalSupply rounds down to 0 or an unexpectedly small integer.</step>
+        <step index="2">Start a buyout by depositing ETH, which computes fractionPrice = buyoutPrice / totalSupply using integer division.</step>
+        <step index="3">Buy fractions during the live buyout using msg.value equal to fractionPrice * amount (potentially 0), acquiring fractions for free or far below the intended price.</step>
+      </steps>
+      <code_snippet>uint256 buyoutPrice = (msg.value * 100) / (100 - ((depositAmount * 100) / totalSupply));
+uint256 fractionPrice = buyoutPrice / totalSupply;
+...
+if (msg.value != fractionPrice * _amount) revert InvalidPayment();</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">Total supply must be large relative to the buyout price so that buyoutPrice / totalSupply rounds down significantly (including to zero).</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">The auction must be in the LIVE state so buy/sell of fractions is allowed under the computed price.</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">An attacker must be able to call the fraction purchase function and pay exactly the rounded-down computed amount (including 0) to satisfy the payment check.</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">Purchases must occur before the rejection/buyout period ends (i.e., prior to end/cash finalization).</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">EVM integer division truncates toward zero, so computing a unit price as buyoutPrice / totalSupply can lose nearly 1 unit of precision per fraction and can become 0 when the true price is in (0,1).</step>
+      <step index="2">The module later multiplies this truncated fractionPrice by the amount to determine required payment, propagating the rounding loss into user-facing pricing.</step>
+      <step index="3">When fractionPrice becomes 0, the payment check permits buying arbitrary amounts for 0 wei, transferring fractions without compensation to the seller/pool.</step>
+      <step index="4">Even when fractionPrice is merely understated (e.g., half the intended value), the leftover ETH (buyoutPrice - fractionPrice * totalSupply) is redistributed later, distorting incentives and reducing buyout success likelihood while harming sellers.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>2985</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-07-fractional</source_link>
+      <quality_score>5</quality_score>
+      <tags>Rounding</tags>
+      <ingested_at>2026-02-18T18:09:28.356085+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="rounding_error">
+    <pattern>Rounding-direction mismatch in threshold check lets an attacker choose a branch where a floored multiplication understates a required amount, causing an initial parameter/target computation to lock in a materially wrong ratio and break downstream invariant-based pricing.</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Victims can receive incorrect trade quotes and lose value due to mispriced AMM curves after attacker forces wrong initial targets (B0/Q0) inconsistent with intended ratio.</loss>
+      <date>2024-03</date>
+      <severity>HIGH</severity>
+      <entry_function>createPool(...)-&gt;buyShares(to) (initial deposit path when totalSupply()==0)</entry_function>
+      <steps>
+        <step index="1">Attacker creates (or races to initialize) a fresh pool and supplies carefully chosen small quote and large base amounts such that `quoteBalance &lt; mulFloor(baseBalance, I)` evaluates false due to floor rounding.</step>
+        <step index="2">The pool mints shares using `shares = baseBalance` and sets `_BASE_TARGET_ = shares` while `_QUOTE_TARGET_ = mulFloor(shares, I)` becomes much smaller than intended, locking an incorrect target ratio (B0:Q0) that deviates materially from `I`.</step>
+        <step index="3">A victim later trades (e.g., `sellBase`) while `RState==ONE`, so `adjustedTarget` does not correct `Q0`; pricing math consumes the compromised `Q0` inside quadratic trade calculation, producing malicious/incorrect pricing and victim loss.</step>
+      </steps>
+      <code_snippet>shares = quoteBalance &lt; DecimalMath.mulFloor(baseBalance, _I_) ? DecimalMath.divFloor(quoteBalance, _I_) : baseBalance;
+_BASE_TARGET_ = shares.toUint112();
+_QUOTE_TARGET_ = DecimalMath.mulFloor(shares, _I_).toUint112();
+
+function getPMMState() public view returns (PMMPricing.PMMState memory state) {
+  state.i = _I_;
+  state.K = _K_;
+  state.B = _BASE_RESERVE_;
+  state.Q = _QUOTE_RESERVE_;
+  state.B0 = _BASE_TARGET_;
+  state.Q0 = _QUOTE_TARGET_;
+  state.R = PMMPricing.RState(_RState_);
+  PMMPricing.adjustedTarget(state);
+}
+
+function adjustedTarget(PMMState memory state) internal pure {
+  if (state.R == RState.BELOW_ONE) {
+    state.Q0 = Math._SolveQuadraticFunctionForTarget(state.Q, state.B - state.B0, state.i, state.K);
+  } else if (state.R == RState.ABOVE_ONE) {
+    state.B0 = Math._SolveQuadraticFunctionForTarget(state.B, state.Q - state.Q0, DecimalMath.reciprocalFloor(state.i), state.K);
+  }
+}
+
+// R == ONE path uses compromised Q0
+return Math._SolveQuadraticFunctionForTrade(state.Q0, state.Q0, payBaseAmount, state.i, state.K);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Pool must be in initial-liquidity path: `totalSupply() == 0` so `buyShares()` sets `_BASE_TARGET_` and `_QUOTE_TARGET_` from attacker-controlled balances.</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker must choose `baseBalance`, `quoteBalance`, and `I` such that the comparison uses an understated `mulFloor(baseBalance, I)` (e.g., `quoteBalance` equals the floored product) to force the `shares = baseBalance` branch.</precondition>
+      <precondition type="timing" level="REQUIRED" inferred="true">Attacker must initialize immediately after pool creation (or create the pool themselves) before any honest LP sets correct initial targets.</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">Victim trade executes when `RState == ONE` so `adjustedTarget()` does not recompute `Q0/B0`, leaving the compromised targets in effect during pricing.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Initial share minting uses a branch condition based on `mulFloor(baseBalance, I)`, which can be rounded down to a value that is strictly less than the true scaled product.</step>
+      <step index="2">If `quoteBalance` is chosen near the rounding boundary, the condition can flip, selecting `shares = baseBalance` even though there is not enough quote at ratio `I` to justify that share amount.</step>
+      <step index="3">Targets are then set with `_QUOTE_TARGET_ = mulFloor(shares, I)`, so the same downward rounding compresses `Q0` while `B0` stays large, creating a large ratio error that violates the intended invariant.</step>
+      <step index="4">Downstream PMM pricing uses `B0/Q0` as anchors; when `RState == ONE`, targets are not adjusted, so compromised `Q0` directly feeds trade math, producing systematically incorrect prices and enabling victim loss.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>32054</solodit_id>
+      <source_link>https://code4rena.com/reports/2024-03-abracadabra-money</source_link>
+      <quality_score>4</quality_score>
+      <tags>Rounding</tags>
+      <ingested_at>2026-02-18T18:09:59.820355+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="rounding_error">
+    <pattern>First-depositor share-price manipulation via donation and rounding-down in share conversion (supply/totalAssets) causing precision loss for later deposits</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Later depositors receive fewer shares than fair value due to manipulated exchange rate and mulDivDown rounding; attacker captures the value via their early-minted shares</loss>
+      <date>2022-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>convertToShares(uint256 assets)</entry_function>
+      <steps>
+        <step index="1">Make the first deposit to mint a minimal non-zero share supply (e.g., mint 1 share) when totalSupply() == 0 establishes an initial 1:1 assets-to-shares ratio.</step>
+        <step index="2">Donate a large amount of the underlying asset directly to the vault (not via the deposit/mint flow), inflating totalAssets() without increasing totalSupply().</step>
+        <step index="3">Wait for later users to deposit amounts below the manipulated assets-per-share scale; their convertToShares calculation uses mulDivDown(assets, supply, totalAssets) and rounds down, minting them fewer shares than fair value.</step>
+        <step index="4">Redeem/burn the attacker’s shares after enough victim deposits; because totalAssets is high relative to supply, the attacker’s shares now represent a disproportionate claim on assets, extracting value from the victims.</step>
+      </steps>
+      <code_snippet>function convertToShares(uint256 assets) public view virtual returns (uint256) {
+    uint256 supply = totalSupply(); // Saves an extra SLOAD if totalSupply is non-zero.
+
+    return supply == 0 ? assets : assets.mulDivDown(supply, totalAssets());
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault share supply must be zero (or near-zero) so the attacker can become the first depositor and set the initial share accounting baseline before others deposit.</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker must be able to donate underlying assets to the vault in a way that increases totalAssets() without minting additional shares (i.e., bypassing the normal deposit/mint path).</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Victim deposits must be small enough relative to the manipulated totalAssets/totalSupply ratio that mulDivDown rounding produces meaningful share-minting shortfall (precision loss).</precondition>
+      <precondition type="timing" level="REQUIRED" inferred="true">Attacker’s donation must occur after their initial mint and before subsequent user deposits/mints so victims price in the manipulated exchange rate.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Share conversion uses assets * supply / totalAssets with rounding down (mulDivDown), so increasing totalAssets while keeping supply constant increases assets-per-share and reduces shares minted per deposited asset.</step>
+      <step index="2">If the attacker is first depositor, they can mint a minimal share supply, then shift the exchange rate by donating assets directly to the vault, decoupling totalAssets from totalSupply.</step>
+      <step index="3">Later depositors receive shares computed from the inflated denominator (totalAssets), and rounding down causes them to lose value whenever the fractional component is truncated.</step>
+      <step index="4">Because the attacker holds the existing shares when the exchange rate is manipulated, they capture the value that victims fail to receive in shares and can later redeem a disproportionate amount of the vault’s assets.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3517</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>First Depositor Issue, Rounding</tags>
+      <ingested_at>2026-02-18T18:10:22.727551+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="rounding_error">
+    <pattern>Timestamp-to-identifier rounding mismatch allows bypassing time-validity checks, enabling creation of instruments whose effective (rounded) expiry is in the past despite passing an unrounded future-expiry requirement.</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Bypass of future-expiry restriction; ability to mint tokens that are immediately redeemable, enabling potential downstream arbitrage/losses for integrators.</loss>
+      <date>2022-11</date>
+      <severity>HIGH</severity>
+      <entry_function>BondFixedTermTeller.create()</entry_function>
+      <steps>
+        <step index="1">Wait until after the start of a new rounding bucket (e.g., later in the same day) such that the latest rounded expiry boundary is already in the past relative to current time.</step>
+        <step index="2">Call create() with expiry_ set to block.timestamp + 1 (or any value slightly in the future) so the unrounded check `expiry_ &gt;= block.timestamp` passes.</step>
+        <step index="3">Inside getTokenId(), the expiry_ is rounded down to the bucket start (e.g., day boundary), producing a tokenId whose associated effective expiry is earlier that day and thus already in the past.</step>
+        <step index="4">Redeem the minted tokens immediately because the tokenId maps to an expiry that has already elapsed.</step>
+      </steps>
+      <code_snippet>if (expiry_ &lt; block.timestamp) revert Teller_InvalidParams();
+// later: getTokenId() rounds expiry down to the day boundary, so a slightly-future expiry_ can map to a past effective expiry</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">Caller must choose an expiry_ slightly in the future while current time is sufficiently after the rounding boundary such that rounding down maps to an already-past effective expiry.</precondition>
+      <precondition type="state" level="REQUIRED">The system derives token identity (tokenId) from expiry_ using floor rounding to a coarse time unit (e.g., 1 day), and redemption logic relies on the rounded effective expiry.</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Attacker can call the public creation function that accepts a user-supplied expiry_ parameter.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The contract enforces `expiry_ &gt;= block.timestamp` using the raw user-provided timestamp, implying only future expiries should be mintable.</step>
+      <step index="2">Token identity and/or stored expiry is derived by rounding the provided expiry down to a fixed interval (day), creating a mismatch between the checked value and the effective value used later.</step>
+      <step index="3">A timestamp slightly in the future can round down into the prior interval, yielding an effective expiry that is already in the past.</step>
+      <step index="4">Because redemption checks operate on the rounded effective expiry (via tokenId mapping), the newly minted tokens can be redeemed immediately, violating the intended invariant and enabling downstream economic exploits.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3524</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>Bond, Time Rounding</tags>
+      <ingested_at>2026-02-18T18:10:41.352842+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="rounding_error">
+    <pattern>Inconsistent rounding direction in fixed-point arithmetic causes computed price/value to be systematically lower than intended (round-down instead of required round-up), enabling unfavorable trades and cascading state updates based on the understated value.</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Makers receive a lower-than-expected sale price for tokens; downstream pricing/debt accounting uses the understated price leading to higher payouts and further depressing future market price.</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>BondBaseSDA._decayAndGetPrice (uses BondBaseSDA._currentMarketPrice)</entry_function>
+      <steps>
+        <step index="1">Protocol computes market price internally via `_currentMarketPrice(id_)` using integer division that rounds down (`mulDiv`).</step>
+        <step index="2">The rounded-down market price is used by `_decayAndGetPrice` to determine the bond price/payout, producing a lower price than the whitepaper-specified rounded-up value.</step>
+        <step index="3">Buyers obtain a higher payout (more tokens) than intended at the maker's expense because the effective sale price is reduced by rounding down.</step>
+        <step index="4">The inflated payout increases `lastDecayIncrement`, reducing `totalDebt`, which later feeds back into even lower computed market prices.</step>
+      </steps>
+      <code_snippet>function _currentMarketPrice(uint256 id_) internal view returns (uint256) {
+    BondMarket memory market = markets[id_];
+    return terms[id_].controlVariable.mulDiv(market.totalDebt, market.scale);
+}
+
+function marketPrice(uint256 id_) public view override returns (uint256) {
+    uint256 price = currentControlVariable(id_).mulDivUp(currentDebt(id_), markets[id_].scale);
+    return (price &gt; markets[id_].minPrice) ? price : markets[id_].minPrice;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">A market exists for `id_` with `market.totalDebt &gt; 0` and `market.scale &gt; 0` such that `controlVariable * totalDebt` is not exactly divisible by `scale` (i.e., fractional remainder occurs).</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Users can purchase bonds when `_decayAndGetPrice` relies on `_currentMarketPrice`, so the rounded-down price directly affects payout/price execution.</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">Purchases occur at times when debt/decay updates apply so the higher payout increases `lastDecayIncrement` and reduces `totalDebt`, amplifying future underpricing.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The specification requires rounding up so the integer market price is &gt;= the real-valued market price to protect makers from underpricing.</step>
+      <step index="2">`marketPrice()` uses `mulDivUp`, but `_currentMarketPrice()` uses `mulDiv` (round down), creating inconsistent rounding behavior for the same conceptual value.</step>
+      <step index="3">When division has a remainder, `mulDiv` returns a strictly smaller integer than `mulDivUp`, so internal pricing becomes lower than intended.</step>
+      <step index="4">Lower computed price yields higher token payouts per purchase, causing maker loss and altering subsequent accounting (`lastDecayIncrement`, `totalDebt`) in a way that can further reduce future prices.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3531</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Rounding</tags>
+      <ingested_at>2026-02-18T18:10:55.438021+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="rounding_error">
+    <pattern>Rounding direction mismatch in fixed-point arithmetic causes systematic underestimation of a time/delay increment, accelerating scheduled decay and skewing downstream pricing calculations</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Economic loss via bond tokens being sold at a lower price than expected due to faster-than-specified debt decay and faster market price decline</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>Bond purchase flow that updates `metadata[id_].lastDecay` using `lastDecayIncrement`</entry_function>
+      <steps>
+        <step index="1">A purchase occurs and triggers recomputation of the debt decay reference time increment based on `debtDecayInterval`, `payout_`, and `lastTuneDebt`.</step>
+        <step index="2">The implementation computes `lastDecayIncrement` with rounding down (`mulDiv`) instead of rounding up as specified, producing a smaller increment than intended.</step>
+        <step index="3">The smaller reference-time increment makes the debt component decay faster than expected over subsequent updates.</step>
+        <step index="4">Faster debt decay causes the market price adjustment to drop faster than designed, leading market makers to sell bond tokens at a lower-than-expected price.</step>
+      </steps>
+      <code_snippet>uint256 lastDecayIncrement = debtDecayInterval.mulDiv(payout_, lastTuneDebt);
+metadata[id_].lastDecay += uint48(lastDecayIncrement);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED" inferred="true">A bond market/position exists where `metadata[id_].lastDecay` is updated during a purchase and influences later debt/price calculations</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Pricing depends on the debt component decaying over time, so systematic faster decay translates into lower quoted/realized prices for bond tokens</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">At least one update interval occurs after the purchase such that the accelerated decay can affect subsequent market price computation</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The specification defines the delay increment (reference time increment) to be rounded up, ensuring the decay reference advances by at least the intended fraction.</step>
+      <step index="2">The code uses `mulDiv`, which rounds down, so `lastDecayIncrement` is systematically smaller whenever the division has a remainder.</step>
+      <step index="3">A smaller increment to the decay reference time increases the effective decay rate, making debt decrease faster than designed.</step>
+      <step index="4">Debt is a pricing input; faster debt decay drives the market price down sooner, causing market makers to sell at lower-than-expected prices and creating economic loss.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3536</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Rounding</tags>
+      <ingested_at>2026-02-18T18:11:11.811897+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="rounding_error">
+    <pattern>ERC4626 view-method rounding direction mismatch leading to underestimation of required shares in withdraw previews due to rounding-down arithmetic and acceptance conditions that allow exact matches from rounded-down conversions</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>No direct on-chain loss demonstrated; primary impact is integration risk where downstream protocols relying on ERC4626 previewWithdraw semantics may accept insufficient shares or mis-handle accounting due to rounding/preview mismatch</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>previewWithdraw(uint256 assets)</entry_function>
+      <steps>
+        <step index="1">An integrator or user queries previewWithdraw(assets) to compute shares required for a target asset withdrawal under ERC4626 expectations (should round up).</step>
+        <step index="2">The implementation iteratively solves for shares using previewRedeem(shares) which rounds down, and computes an error term `answer = previewRedeem(guess) - assets` using truncated arithmetic.</step>
+        <step index="3">The stopping condition permits `answer &gt;= 0` (including exact matches produced by rounded-down previewRedeem) and returns `guess + maxError`, resulting in a value that can be lower than the ERC4626-required rounded-up shares in edge cases.</step>
+        <step index="4">A downstream integration that trusts previewWithdraw for safety margins or transaction preparation may proceed with insufficient shares assumptions, causing unexpected reverts, mispricing, or inconsistent accounting behavior.</step>
+      </steps>
+      <code_snippet>int256 answer = previewRedeem(guess.safeCastToUint()).safeCastToInt() - assets.safeCastToInt();
+
+if (answer &gt;= 0 &amp;&amp; answer &lt;= assets.mulWadDown(0.001e18).safeCastToInt() || (prevAnswer == answer)) {
+    break;
+}
+
+int256 nextGuess = guess - (answer * (guess - prevGuess) / (answer - prevAnswer));
+...
+return guess.safeCastToUint() + maxError;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED" inferred="true">Vault has non-zero totalSupply and totalAssets such that share/asset conversion is subject to rounding (i.e., not in the trivial supply==0 path).</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">There exist conversion ratios where previewRedeem rounds down and the solver stopping condition accepts `answer == 0`, producing a share estimate that is not the ERC4626 round-up value for the same assets.</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Any external caller (including integrators) can call previewWithdraw as a view function; no special permissions required.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">ERC4626 security considerations specify opposing rounding directions: previewWithdraw (shares needed for a given assets amount) should round up to favor the vault and avoid undercharging shares.</step>
+      <step index="2">The implementation derives shares via an iterative guess that evaluates `answer` using previewRedeem, which itself rounds down, embedding a downward bias into the comparison against the target assets.</step>
+      <step index="3">The convergence check uses `answer &gt;= 0`, so an exact match created by the rounded-down previewRedeem can prematurely satisfy the stop condition even when a strict round-up share amount would be higher.</step>
+      <step index="4">Because preview methods are used by integrators to plan withdrawals and enforce invariants, returning a non-round-up value can lead to misaligned expectations and downstream integration bugs (reverts, mis-accounting, or unsafe assumptions).</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3563</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>ERC4626, Rounding</tags>
+      <ingested_at>2026-02-18T18:11:25.117260+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="rounding_error">
+    <pattern>Inconsistent time rounding across code paths allows creation of identifiers derived from a rounded timestamp while persisting an unrounded timestamp in state, causing metadata/ID mismatch and enabling preemption of future slots.</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>No direct funds theft described; integrity/UX disruption and potential denial-of-service on expected daily-expiry slots by locking in unexpected expiries.</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>deploy(ERC20 underlying_, uint48 expiry_)</entry_function>
+      <steps>
+        <step index="1">Choose an underlying token and a target day (daily bucket) you want to control, then pick an unrounded expiry_ within that day but later than the expected rounded daily expiry timestamp.</step>
+        <step index="2">Call deploy(underlying_, expiry_) directly so the tokenId is computed from the day-bucket (expiry_ / 1 days) but the stored token metadata records the unrounded expiry_.</step>
+        <step index="3">Because the tokenId is now active for that day-bucket, subsequent legitimate flows that expect rounded daily expiries will reuse the existing tokenId and be forced to inherit the attacker-chosen non-rounded expiry time.</step>
+      </steps>
+      <code_snippet>function deploy(ERC20 underlying_, uint48 expiry_) external override nonReentrant returns (uint256) {
+    uint256 tokenId = getTokenId(underlying_, expiry_);
+    if (!tokenMetadata[tokenId].active) {
+        _deploy(tokenId, underlying_, expiry_);
+    }
+    return tokenId;
+}
+
+function getTokenId(ERC20 underlying_, uint48 expiry_) public pure returns (uint256) {
+    return uint256(keccak256(abi.encodePacked(underlying_, expiry_ / uint48(1 days))));
+}
+
+function _deploy(uint256 tokenId_, ERC20 underlying_, uint48 expiry_) internal {
+    tokenMetadata[tokenId_] = TokenMetadata(true, underlying_, uint8(underlying_.decimals()), expiry_, 0);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED" inferred="true">The external deploy() function is callable by arbitrary users (no restrictive access control preventing untrusted callers).</precondition>
+      <precondition type="timing" level="REQUIRED">Caller can supply an expiry_ that is not rounded to the intended 1-day boundary but still maps to the same day bucket used in tokenId derivation.</precondition>
+      <precondition type="state" level="REQUIRED">The tokenId bucket is considered occupied once tokenMetadata[tokenId].active is set, preventing later deployments from correcting the expiry for that day.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">One code path (_handlePayout) rounds expiry down to whole-day granularity before deriving tokenId and deploying, enforcing a single daily expiry per underlying.</step>
+      <step index="2">Another code path (deploy) accepts expiry_ directly without rounding, but still derives tokenId from expiry_/1 days, which discards intra-day precision.</step>
+      <step index="3">As a result, multiple distinct expiry_ values within the same day map to the same tokenId, while the stored token metadata preserves the unrounded expiry_, creating an ID-to-expiry mismatch.</step>
+      <step index="4">An attacker can exploit this by pre-deploying the day-bucket token with a chosen unrounded expiry_, making the tokenId active and forcing subsequent uses of that tokenId to inherit the attacker-selected expiry behavior.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3758</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Time Rounding</tags>
+      <ingested_at>2026-02-18T18:12:00.161620+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="rounding_error">
+    <pattern>Timestamp bucketization with integer division causes rounding-based boundary bypass of time-window guards</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Bypass of intended 2-day anti-manipulation window; attacker can satisfy the 'two-day' requirement with ~2 blocks of oracle manipulation instead of sustained manipulation</loss>
+      <date>unknown</date>
+      <severity>MEDIUM</severity>
+      <entry_function>Oracle update/read path that derives `day` from `block.timestamp / 1 days` (e.g., Oracle.sol around L124)</entry_function>
+      <steps>
+        <step index="1">Identify that the oracle's 'two-day feature' relies on `uint day = block.timestamp / 1 days`, which truncates toward zero and bins timestamps into whole-day buckets.</step>
+        <step index="2">Manipulate the oracle in the last block of day X (e.g., ~23:59:50) so the oracle records/uses day X while reflecting attacker-controlled pricing.</step>
+        <step index="3">Manipulate the oracle again in the first block of day X+1 (e.g., ~00:00:02) so the oracle records/uses day X+1 while still reflecting attacker-controlled pricing.</step>
+        <step index="4">Leverage the day-boundary crossing to appear as if the oracle has satisfied a multi-day spacing rule, thereby bypassing the intended two-day protection with only two brief manipulations.</step>
+      </steps>
+      <code_snippet>uint day = block.timestamp / 1 days;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">Attacker must execute manipulations in blocks that straddle a UTC day boundary (end of day X and start of day X+1) to exploit integer-division truncation.</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Attacker must have sufficient capability/capital/control to influence the oracle value for at least two blocks (even if only briefly).</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">The protocol's two-day protection must be implemented in terms of the computed `day` bucket (or deltas between such buckets), rather than an exact seconds-based interval.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The oracle converts `block.timestamp` to a day index via integer division by 86400, which truncates and discards intra-day time.</step>
+      <step index="2">Truncation creates a discontinuity at the day boundary: timestamps seconds apart can map to different `day` values (X vs X+1).</step>
+      <step index="3">If the two-day feature relies on day buckets, an attacker can force state transitions across buckets with minimal real time elapsed by acting in two blocks around midnight.</step>
+      <step index="4">Therefore the intended requirement of sustained manipulation over a long interval can be reduced to ~2 blocks, defeating the protection through a rounding/bucket-boundary bypass.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5736</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-10-inverse</source_link>
+      <quality_score>5</quality_score>
+      <tags>Bypass limit, Oracle, Rounding</tags>
+      <ingested_at>2026-02-18T18:12:17.517242+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="rounding_error">
+    <pattern>Rounding up a computed entitlement from 0 to 1 on first-mint allows an attacker to obtain a non-negligible share of value with near-zero input, enabling economic extraction (honeypot/rug) through redemption based on inflated initial allocation.</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Attacker can redeem freshly rounded-up reserved tokens to siphon most of the first contributor's payment (example: ~1001 out of 1100 contributed).</loss>
+      <date>2022-10</date>
+      <severity>HIGH</severity>
+      <entry_function>mintReservesFor</entry_function>
+      <steps>
+        <step index="1">Deploy/launch a project with many similar-priced tiers and set a very low non-zero reserve rate (e.g., 1%) with full redemption (e.g., 100%).</step>
+        <step index="2">Wait for the first victim contribution to mint a user-facing reward in one tier.</step>
+        <step index="3">Immediately call mintReservesFor to mint 1 reserved token in each other tier due to the 'round up to 1' branch when no token has been minted yet.</step>
+        <step index="4">Redeem the newly minted reserved tokens to capture a large fraction of the pool weight/value funded by the victim.</step>
+      </steps>
+      <code_snippet>// No token minted yet? Round up to 1.
+if (_storedTier.initialQuantity == _storedTier.remainingQuantity) return 1;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">For targeted tiers, no tokens have been minted yet (initialQuantity == remainingQuantity), triggering the round-up-to-1 path.</precondition>
+      <precondition type="economic" level="REQUIRED">Reserve rate must be non-zero so that reserved tokens can be minted, and redemption must allow extracting value (e.g., high/100% redemption rate).</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Attacker controls the project/operator allowed to call the reserved-minting flow and perform redemption of reserved tokens.</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">Attack is executed immediately after the first victim contribution, before users can react (e.g., withdraw or vote) or safeguards change state.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The implementation rounds a calculated outstanding reserved amount from 0 up to 1 when no tokens have been minted in a tier, creating a discontinuity at the initial state.</step>
+      <step index="2">With many tiers, minting 1 reserved token per tier can accumulate large total weight compared to the victim's single purchased tier, despite a very low reserve rate.</step>
+      <step index="3">Because redemption value is proportional to token weight, the attacker can redeem these rounded-up reserved tokens to extract most of the first contributor's funds without meaningful capital input.</step>
+      <step index="4">The exploit relies on arithmetic/rounding behavior (0-&gt;1) rather than needing governance delays or explicitly dangerous configuration flags, so it can be executed instantly as a honeypot.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5806</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-10-juicebox</source_link>
+      <quality_score>5</quality_score>
+      <tags>Rounding</tags>
+      <ingested_at>2026-02-18T18:12:34.109504+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="rounding_error">
+    <pattern>Cumulative rounding-down inconsistency between settlement and refunds causes overpayment to one party and underfunds subsequent withdrawals, potentially locking user funds due to insufficient contract balance.</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Unused bidder quote-token refunds can become unwithdrawable (funds locked / withdrawal revert) because the contract transfers out more quote tokens to the seller than the aggregate bidder debits due to repeated mulDivDown rounding.</loss>
+      <date>2022-11</date>
+      <severity>HIGH</severity>
+      <entry_function>finalize() -&gt; withdraw()</entry_function>
+      <steps>
+        <step index="1">Multiple bidders place bids denominated in quote tokens for some base amount, resulting in per-bid accounting values stored on-chain.</step>
+        <step index="2">Auction is finalized and the seller is paid a quote-token amount computed from filledBase * clearingQuote / clearingBase using mulDivDown (single rounding event).</step>
+        <step index="3">Each bidder later withdraws, and their consumed quote amount is recomputed per-withdraw as baseAmount * lowestQuote / lowestBase using mulDivDown (multiple rounding-down events across bidders).</step>
+        <step index="4">Because the sum of per-bid rounded-down quoteBought values can be less than the seller's rounded-down filledQuote payment, the contract's remaining quote-token balance becomes insufficient, causing the last bidder's refund transfer to revert.</step>
+      </steps>
+      <code_snippet>uint256 filledQuote = FixedPointMathLib.mulDivDown(clearingQuote, data.filledBase, clearingBase);
+
+if (b.quoteAmount != 0) {
+    uint256 quoteBought = FixedPointMathLib.mulDivDown(baseAmount, a.data.lowestQuote, a.data.lowestBase);
+    uint256 refundedQuote = b.quoteAmount - quoteBought;
+    b.quoteAmount = 0;
+
+    SafeTransferLib.safeTransfer(ERC20(a.params.quoteToken), msg.sender, refundedQuote);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">At least two bidders withdraw such that per-bid mulDivDown rounding causes the aggregate quoteBought to be lower than the seller payout computed from filledBase at the same clearing price, leaving the contract short on quote tokens.</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Finalization transfers quote tokens to the seller based on filledBase-derived filledQuote, and bidder withdrawals later depend on the contract retaining enough quote-token balance to refund unused amounts.</precondition>
+      <precondition type="timing" level="REQUIRED" inferred="true">The auction must be finalized before bidders attempt to withdraw refunds, so the seller payout can deplete the contract's quote-token balance first.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Settlement pays the seller using a quote amount derived from filledBase and clearing price with a single mulDivDown rounding event.</step>
+      <step index="2">Refund logic recomputes bidder consumption using mulDivDown per withdraw/per bidder, introducing multiple independent round-down operations.</step>
+      <step index="3">Multiple round-down operations across bidders can make the sum of computed quoteBought smaller than the seller's received filledQuote, even at the same nominal clearing price.</step>
+      <step index="4">This creates an accounting mismatch where the contract has transferred out more quote tokens than it can later return as refunds, causing withdrawal transfers to revert due to insufficient balance and locking bidder funds.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5820</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-11-size</source_link>
+      <quality_score>5</quality_score>
+      <tags>Rounding</tags>
+      <ingested_at>2026-02-18T18:12:48.308007+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="rounding_error">
+    <pattern>Integer-division rounding to zero in proportional payout calculation, combined with unconditional state reset, causes permanent loss of small entitlements and enables griefing via forced claims.</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>User receives 0 reward tokens due to rounding; their accrued reward accounting is cleared to 0, so the entitlement is effectively forfeited and can be redistributed to others later.</loss>
+      <date>2022-11</date>
+      <severity>HIGH</severity>
+      <entry_function>PirexRewards.claim(ERC20 producerToken, address user)</entry_function>
+      <steps>
+        <step index="1">Victim accrues a small `userRewards` value relative to `globalRewards` (e.g., by staking a tiny amount compared to total supply/other users).</step>
+        <step index="2">Anyone calls the permissionless `claim` function for the victim at a moment when `(rewardState * userRewards) / globalRewards` truncates to 0.</step>
+        <step index="3">The function updates accounting by subtracting `userRewards` from `globalRewards` and sets `p.userStates[user].rewards = 0` before/without transferring any reward tokens (since `amount == 0`).</step>
+        <step index="4">Victim's accrued rewards are lost; the untransferred tokens remain in the pool and can be claimed by other users in future claims.</step>
+      </steps>
+      <code_snippet>uint256 globalRewards = p.globalState.rewards;
+uint256 userRewards = p.userStates[user].rewards;
+...
+p.globalState.rewards = globalRewards - userRewards;
+p.userStates[user].rewards = 0;
+...
+uint256 rewardState = p.rewardStates[rewardToken];
+uint256 amount = (rewardState * userRewards) / globalRewards;
+if (amount != 0) {
+    p.rewardStates[rewardToken] = rewardState - amount;
+    producer.claimUserReward(address(rewardToken), amount, recipient);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">Victim's `userRewards` must be sufficiently small relative to `globalRewards` such that `(rewardState * userRewards) / globalRewards` rounds down to 0 for at least one reward token.</precondition>
+      <precondition type="access" level="REQUIRED">The `claim` function is permissionless and allows any caller to trigger a claim on behalf of any `user` address.</precondition>
+      <precondition type="timing" level="REQUIRED">Attacker (or any caller) must execute `claim` at a time when the victim's accrued rewards are in the low/rounding-to-zero region (after accrue/harvest updates).</precondition>
+      <precondition type="state" level="REQUIRED">`globalRewards != 0` and `userRewards != 0` so the claim branch executes and the user's rewards state is cleared.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The payout uses integer arithmetic: `amount = (rewardState * userRewards) / globalRewards`, which truncates toward zero in Solidity.</step>
+      <step index="2">When `userRewards` is tiny compared to `globalRewards`, the computed `amount` can be 0 even though the user has a non-zero economic entitlement in real numbers.</step>
+      <step index="3">The function clears `p.userStates[user].rewards = 0` and reduces `p.globalState.rewards` regardless of whether any reward tokens are actually transferred (the transfer is skipped when `amount == 0`).</step>
+      <step index="4">Because the claim can be called by anyone for any user, an attacker can force a victim into this rounding-to-zero claim, causing permanent loss of the victim's accrued rewards and leaving tokens to be captured by others later.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6035</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-11-redactedcartel</source_link>
+      <quality_score>5</quality_score>
+      <tags>Rounding</tags>
+      <ingested_at>2026-02-18T18:13:04.121802+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="rounding_error">
+    <pattern>Rounding-down in integer division when computing required input for a swap/quote lets an attacker pay less than the intended minimum, potentially reaching zero input for non-zero output (free output) in low-liquidity or extreme reserve ratios.</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Attacker can obtain small amounts of fractional tokens for 0 base tokens (or underpay relative to the intended quote), reducing LP fee revenue and slightly degrading pool pricing/fee integrity; insolvency is unlikely due to fees and diminishing opportunity as reserves change.</loss>
+      <date>2022-12</date>
+      <severity>MEDIUM</severity>
+      <entry_function>buyQuote(uint256 outputAmount)</entry_function>
+      <steps>
+        <step index="1">Wait for a reserve state with very small base reserves and very large fractional reserves so the computed base input is &lt; 1 wei.</step>
+        <step index="2">Call the quoting path for buying fractional tokens with a small but non-zero outputAmount (e.g., 0.9 fractional tokens) such that the integer division truncates the required base input to 0.</step>
+        <step index="3">Execute the purchase using the quoted input, paying 0 base tokens while receiving non-zero fractional tokens (free output).</step>
+        <step index="4">Repeat until reserves shift enough that the computed required base input becomes &gt;= 1 wei, at which point the free-output condition no longer holds.</step>
+      </steps>
+      <code_snippet>uint256 input = (outputAmount * 1000 * baseReserves) / ((fractionalReserves - outputAmount) * 997); // rounds down in Solidity, can become 0
+
+// recommended: round up
+return mulDivUp(outputAmount * 1000, baseTokenReserves(), (fractionalTokenReserves() - outputAmount) * 997);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Reserve ratio must be extreme (low base reserves, high fractional reserves) so that computed required base input for a chosen non-zero outputAmount is between 0 and 1 wei, causing truncation to 0.</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker must choose an outputAmount small enough that the quote calculation yields &lt; 1 wei of base input, but non-zero output; profitability is bounded and diminishes as reserves change after repeated trades.</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Function is callable by any user and the downstream buy/swap execution path must accept the rounded-down (possibly zero) required base input without enforcing a minimum input payment.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Integer division in Solidity truncates toward zero, so any computed required input in (0,1) becomes 0.</step>
+      <step index="2">The quote formula for required base input multiplies by reserves and divides by a term based on remaining fractional reserves; with small base reserves and huge fractional reserves, the numerator/denominator ratio can fall below 1.</step>
+      <step index="3">If the protocol uses this rounded-down quote to determine how much base the buyer must provide, the buyer can receive non-zero fractional output while paying 0 base input (free tokens).</step>
+      <step index="4">Rounding direction should favor solvency: round up incoming assets (required input) and round down outgoing assets; using a mulDivUp-style operation prevents zero-input purchases by ensuring at least 1 wei when any positive input is required.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6101</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-12-caviar</source_link>
+      <quality_score>5</quality_score>
+      <tags>Rounding</tags>
+      <ingested_at>2026-02-18T18:13:20.363188+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="rounding_error">
+    <pattern>Rounding/truncation mismatch between value used for debt/price calculation and value actually transferred, causing payer to cover a fractional amount but receive only the truncated integer amount</pattern>
+    <exploit>
+      <protocol>Sherlock (Ajna)</protocol>
+      <loss>Taker pays quote tokens to cover debt for fractional ERC721 collateral (e.g., 1.9) but receives only the truncated whole-unit collateral (e.g., 1.0), with the remaining fraction effectively retained by the borrower</loss>
+      <date>2023-01</date>
+      <severity>HIGH</severity>
+      <entry_function>Auctions.take() -&gt; Auctions._take()</entry_function>
+      <steps>
+        <step index="1">A borrower ends up with fractional (18-decimal) ERC721 collateral balance due to prior partial bucketTake-style operations that do not round the collateral amount.</step>
+        <step index="2">A taker calls take() specifying an integer amount of collateral to take (whole 1e18 units), while the borrower's available collateral includes a fractional amount (e.g., 1.9e18).</step>
+        <step index="3">Internal flow calculations compute debt/quote required using the fractional collateral amount (min(borrowerCollateral, takerRequestedCollateral) = 1.9e18).</step>
+        <step index="4">In the ERC721 branch, the collateral amount to transfer is truncated to a whole-unit multiple of 1e18 (e.g., 1.9e18 -&gt; 1.0e18) without recomputing the previously calculated debt/quote amounts.</step>
+        <step index="5">The taker pays based on the pre-truncation (fractional) collateral but only receives the truncated collateral, and the fractional remainder is not delivered to the taker.</step>
+      </steps>
+      <code_snippet>vars = _calculateTakeFlowsAndBondChange(Maths.min(params_.collateral, params_.takeCollateral), ...);
+...
+if (params_.poolType == uint8(PoolType.ERC721)) {
+    uint256 collateralTaken = (vars.collateralAmount / 1e18) * 1e18; // rounds down
+
+    if (collateralTaken != vars.collateralAmount &amp;&amp; params_.collateral &gt;= collateralTaken + 1e18) {
+        collateralTaken += 1e18;
+        vars.excessQuoteToken = Maths.wmul(collateralTaken - vars.collateralAmount, vars.auctionPrice);
+    }
+
+    vars.collateralAmount = collateralTaken;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Borrower collateral is fractional in 18-decimal accounting (not an exact multiple of 1e18), e.g., produced by prior partial take logic that subtracts an unrounded fractional collateral amount from the borrower</precondition>
+      <precondition type="state" level="REQUIRED">Asset type is non-fungible collateral with whole-unit transfer semantics enforced via rounding (collateral amount ultimately transferred must be an integer multiple of 1e18)</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Any external caller can invoke the take operation (no privileged access required)</precondition>
+      <precondition type="economic" level="REQUIRED">Auction pricing/debt repayment is computed from the pre-rounded (fractional) collateral amount and not recomputed after rounding, so quote paid is higher than value delivered</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The internal debt/quote calculation uses a collateral amount that can be fractional (min(borrowerCollateral, takerRequestedCollateral)).</step>
+      <step index="2">In the ERC721 path, the contract later truncates the collateralAmount to a whole-unit multiple of 1e18 to match ERC721 unit constraints.</step>
+      <step index="3">Because the truncation happens after computing repayment flows, the taker’s payment obligation remains based on the larger fractional amount while the delivered collateral is smaller.</step>
+      <step index="4">This creates a systematic overpayment/under-delivery condition whenever borrower collateral contains a fractional remainder that cannot be rounded up under the branch condition.</step>
+      <step index="5">The fractional remainder effectively stays with the borrower (or at least is not transferred to the taker), so the taker experiences direct economic loss.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6296</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>4</quality_score>
+      <tags>Rounding</tags>
+      <ingested_at>2026-02-18T18:13:36.895407+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="rounding_error">
+    <pattern>Division-before-multiplication precision loss in scaling calculations</pattern>
+    <exploit>
+      <protocol>Numoen</protocol>
+      <loss>0.5 USDC extracted without cost (scalable to larger amounts)</loss>
+      <date>2023-01</date>
+      <severity>HIGH</severity>
+      <entry_function>swap</entry_function>
+      <steps>
+        <step index="1">Attacker identifies a pool with low-decimal tokens (6 decimals) and high-precision liquidity (&gt;24 decimals)</step>
+        <step index="2">Attacker initiates a swap to withdraw a precise amount of token0 that should violate the invariant</step>
+        <step index="3">The invariant() function calculates scale0 with division-before-multiplication, causing precision loss that masks the reserve depletion</step>
+        <step index="4">The invariant check incorrectly passes due to rounding errors, allowing the swap to succeed</step>
+        <step index="5">Attacker receives free tokens while the corrupted invariant reports the state as valid</step>
+      </steps>
+      <code_snippet>uint256 scale0 = FullMath.mulDiv(amount0, 1e18, liquidity) * token0Scale;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Target token must have low decimals (e.g., 6) relative to liquidity magnitude (&gt;24 decimals)</precondition>
+      <precondition type="economic" level="REQUIRED">Withdrawal amount must fall within the rounding error margin of the scaling calculation</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Attacker must have access to call the swap() function</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The invariant calculation performs FullMath.mulDiv(amount0, 1e18, liquidity) * token0Scale, executing division before the final multiplication</step>
+      <step index="2">When liquidity has high decimals and token0 has low decimals, the intermediate division result loses significant precision through rounding</step>
+      <step index="3">This precision loss causes the scaled values (scale0, scale1) to remain constant despite meaningful changes in underlying reserve amounts</step>
+      <step index="4">Consequently, the invariant check (a + b &gt;= c + d) returns true even when actual reserves violate the intended mathematical relationship</step>
+      <step index="5">An attacker can exploit this by withdrawing amounts that fit within the rounding error, extracting value without triggering the invariant revert</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6510</solodit_id>
+      <source_link>https://code4rena.com/reports/2023-01-numoen</source_link>
+      <quality_score>4</quality_score>
+      <tags>Precision Loss, Rounding</tags>
+      <ingested_at>2026-02-18T23:11:46.224081+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="rounding_error">
+    <pattern>Cumulative rounding error from chained integer divisions in reward/share calculations</pattern>
+    <exploit>
+      <protocol>River (Spearbit audit)</protocol>
+      <loss>No direct theft; systematic underpayment of operator rewards due to truncation bias, with value retained by other stakeholders (users/treasury)</loss>
+      <date>unknown</date>
+      <severity>MEDIUM</severity>
+      <entry_function>_onEarnings</entry_function>
+      <steps>
+        <step index="1">Call the earnings update flow that computes `sharesToMint` using integer division of a large numerator by a denominator derived from asset balance and fee terms.</step>
+        <step index="2">Compute `operatorRewards` as a second integer division: `(sharesToMint * rewardShare) / BASE`, introducing additional truncation.</step>
+        <step index="3">Forward the already-rounded `operatorRewards` into `_rewardOperators`, compounding truncation and biasing rewards downward whenever fractions exist.</step>
+        <step index="4">Over many earnings events, operators receive less than the ideal proportional amount; the remainder stays with non-operator stakeholders.</step>
+      </steps>
+      <code_snippet>uint256 globalFee = GlobalFee.get();
+uint256 numerator = _amount * currentTotalSupply * globalFee;
+uint256 denominator = (_assetBalance() * BASE) - (_amount * globalFee);
+uint256 sharesToMint = denominator == 0 ? 0 : (numerator / denominator);
+uint256 operatorRewards = (sharesToMint * OperatorRewardsShare.get()) / BASE;
+uint256 mintedRewards = _rewardOperators(operatorRewards);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Denominator terms must be non-zero to produce non-trivial minting/reward outcomes; otherwise the calculation yields 0 or should skip rewarding</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">At least one division produces a fractional result (i.e., non-multiple of the denominator/BASE), so EVM truncation occurs and accumulates over repeated events</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">Issue manifests over multiple earnings updates; repeated calls amplify cumulative rounding loss relative to a single event</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">EVM integer division truncates toward zero, discarding remainders.</step>
+      <step index="2">Performing multiple sequential divisions in a financial formula can introduce extra truncation compared to a single combined division.</step>
+      <step index="3">Here, `sharesToMint` is computed with a division, then `operatorRewards` applies another division by `BASE`, reducing precision further.</step>
+      <step index="4">Passing an already-rounded value into the reward distribution function compounds rounding bias, systematically underpaying the intended recipient class.</step>
+      <step index="5">Combining factors into one numerator/denominator pair and deferring division to a single place reduces cumulative rounding error and makes rounding behavior consistent.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7020</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/LiquidCollective-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Rounding</tags>
+      <ingested_at>2026-02-18T18:14:39.479530+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="arithmetic" subcategory="rounding_error">
+    <pattern>Inconsistent fee rounding across aggregated vs per-item computations causing accounted fees to exceed collected fees (round-up amplification across constituents).</pattern>
+    <exploit>
+      <protocol>Spearbit</protocol>
+      <loss>Denial of fee collection (revert) or 1+ wei shortfall where per-order rounded-up fee accounting exceeds the rounded-up aggregate fee actually collected.</loss>
+      <date/>
+      <severity>HIGH</severity>
+      <entry_function>OrderBook.collectFees()</entry_function>
+      <steps>
+        <step index="1">Configure a non-integer-fee-rate (e.g., 10.0011%) so fee computation produces fractional results that trigger rounding.</step>
+        <step index="2">Execute a taker action that fills multiple maker orders in one operation, collecting taker fee rounded up once on the aggregate filled amount.</step>
+        <step index="3">Account for maker-side fee deltas per filled maker order with rounding up per order, summing to more than the aggregate fee collected.</step>
+        <step index="4">Call fee claiming/accounting paths (e.g., claim) so the internal fee balance reflects the higher rounded-up-per-order total, then attempt collectFees(), which reverts due to insufficient token balance.</step>
+      </steps>
+      <code_snippet>function testClaimFeesFailFromRounding() public {
+    _createOrderBook(0, 100011); // 10.0011% taker fee
+    // create 2 orders
+    uint256 orderIndex1 = _createPostOnlyOrder(Constants.BID, Constants.RAW_AMOUNT);
+    uint256 orderIndex2 = _createPostOnlyOrder(Constants.BID, Constants.RAW_AMOUNT);
+    // take both orders
+    _createTakeOrder(Constants.BID, 2 * Constants.RAW_AMOUNT);
+    CloberOrderBook.OrderKey[] memory ids = new CloberOrderBook.OrderKey[](2);
+    ids[0] = CloberOrderBook.OrderKey({
+        isBid: Constants.BID,
+        priceIndex: Constants.PRICE_INDEX,
+        orderIndex: orderIndex1
+    });
+    ids[1] = CloberOrderBook.OrderKey({
+        isBid: Constants.BID,
+        priceIndex: Constants.PRICE_INDEX,
+        orderIndex: orderIndex2
+    });
+    // perform claim
+    orderBook.claim(
+        address(this),
+        ids
+    );
+    // try to claim fees, will revert
+    vm.expectRevert(&quot;ERC20: transfer amount exceeds balance&quot;);
+    orderBook.collectFees();
+}
+</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">Fee rate and order amounts must produce fractional fee values such that rounding up changes results (non-multiple of denominator and small enough to create per-order rounding deltas).</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">A single taker execution must fill multiple maker orders, and the protocol must compute/collect taker fee once on the aggregate fill while separately accounting maker/constituent fees per order with rounding up.</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Any user who can place maker orders and submit a taker trade (or otherwise trigger multi-order fills) can induce the rounding discrepancy; no privileged access required.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Rounding up is non-linear under summation: sum(ceil(x_i)) can exceed ceil(sum(x_i)), so per-order rounding can inflate totals versus aggregate rounding.</step>
+      <step index="2">The system collects a taker fee rounded once on the total filled amount, but internally attributes/accumulates fees for each filled maker order with rounding up per order.</step>
+      <step index="3">When multiple orders are filled, the accumulated accounted fee can exceed the actual fee tokens collected by at least 1 wei (or more with many orders).</step>
+      <step index="4">Subsequent fee withdrawal/collection attempts transfer based on the accounted balance, which can exceed the contract's real token balance, causing a revert and creating a denial-of-service for fee collection.</step>
+      <step index="5">A concrete reproduction uses a 10.0011% fee and two fills, where per-order rounded fees sum to 1 wei more than the rounded aggregate fee collected.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7258</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Clober-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Rounding</tags>
+      <ingested_at>2026-02-18T18:15:13.413494+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

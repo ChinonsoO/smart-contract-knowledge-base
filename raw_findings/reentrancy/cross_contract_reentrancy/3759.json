@@ -1,0 +1,94 @@
+{
+  "assignment": {
+    "category": "reentrancy",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "reentrancy.cross_contract_reentrancy"
+    ],
+    "subcategory": "cross_contract_reentrancy"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2022-11-bond-judging/issues/23 \n\n## Found by \nZarf\n\n## Summary\n\nWhen minting new ERC1155 bonds in the `BondFixedTermTeller` contract, the total supply of this specific bond is updated after the new bonds are sent to the recipient, which introduces a reentrancy attack.\n\n## Vulnerability Detail\n\nWhenever a new ERC1155 bond is minted in the `BondFixedTermTeller` contract, either through `_handlePayout()` or `create()`, the total supply is updated after the bond has been minted. \n\nERC1155 tokens will perform a callback to the recipient in case the recipient implements the `ERC1155TokenReceiver` interface. Therefore, the recipient (`msg.sender` in `create()` or `recipient_` in `_handlePayout()` ) is able to perform a call to an arbitrary contract before the total supply of the bonds is updated.\n\nWhile the recipient could enter the current `BondFixedTermTeller` contract to call any function, there is no interesting function which might result in financial loss in case it gets called in the callback. Alternatively, the recipient could enter a smart contract which uses the the public mapping `tokenMetadata` in `BondFixedTermTeller` to calculate the current bond price based on the supply. As the supply is not yet updated, but the tokens are minted, this might result in a miscalculation of the price.\n\n## Impact\n\nWhile the `BondFixedTermTeller` contract itself is not at risk, any protocols integrating with `BondFixedTermTeller` and using the total supply of the ERC1155 bond token to calculate the price, might come at risk.\n\n## Code Snippet\n\n[https://github.com/sherlock-audit/2022-11-bond/blob/main/src/BondFixedTermTeller.sol#L218-L225](https://github.com/sherlock-audit/2022-11-bond/blob/main/src/BondFixedTermTeller.sol#L218-L225)\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nUpdate the total supply and mint the tokens afterwards:\n\n```solidity\nfunction _mintToken(\n    address to_,\n    uint256 tokenId_,\n    uint256 amount_\n) internal {\n    tokenMetadata[tokenId_].supply += amount_;\n    _mint(to_, tokenId_, amount_, bytes(\"\"));\n}\n```\n\n## Discussion\n\n**Evert0x**\n\nMessage from sponsor\n\n----\n\nAgree with this issue. We updated the `_mintToken()` and `_burnToken()` functions to update supply prior to minting/burning tokens to avoid the reentrancy issue.\n\n**xiaoming9090**\n\nFixed in https://github.com/Bond-Protocol/bonds/commit/fafd81d04d685d15612cc56af635513e11ddc626",
+    "contest_id": "20",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/20",
+    "contest_prize_txt": "33333 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 5,
+    "github_link": "https://github.com/sherlock-audit/2022-11-bond-judging/issues/23",
+    "id": "3759",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Zarf"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Reentrancy"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "102",
+    "protocol_name": "Bond Protocol",
+    "protocols_protocol": {
+      "name": "Bond Protocol",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Synthetics"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "RWA Lending"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-3-read-only-reentrancy-in-bondfixedtermteller-sherlock-bond-bond-protocol-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Bond",
+    "summary": "\nA bug was identified in the BondFixedTermTeller contract, which is part of the Bond Protocol, by a manual review conducted by Zarf. This bug allows a reentrancy attack when minting new ERC1155 bonds. Whenever a new bond is minted, the total supply is updated after the bond has been sent to the recipient and the recipient can perform a call to an arbitrary contract before the total supply is updated. This could lead to a miscalculation of the price as the supply is not yet updated but the tokens are minted. \n\nThe BondFixedTermTeller contract itself is not at risk, but any protocols integrating with it and using the total supply of the ERC1155 bond token to calculate the price, might come at risk. To fix this bug, the total supply and mint the tokens afterwards should be updated. The bug was fixed in the Bond Protocol with a commit to the GitHub repository.",
+    "title": "M-3: Read-only reentrancy in BondFixedTermTeller"
+  }
+}

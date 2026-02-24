@@ -1,0 +1,109 @@
+{
+  "assignment": {
+    "category": "price_manipulation",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "price_manipulation.oracle_manipulation"
+    ],
+    "subcategory": "oracle_manipulation"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2022-08-sentiment-judging/tree/main/133-M \n## Found by \nxiaoming90, IllIllI\n\n## Summary\n\nERC4626 oracle is vulnerable to price manipulation. This allows an attacker to increase or decrease the price to carry out various attacks against the protocol.\n\n## Vulnerability Detail\n\nThe `getPrice` function within the `ERC4626Oracle` contract is vulnerable to price manipulation because the price can be increased or decreased within a single transaction/block.\n\nBased on the `getPrice` function, the price of the LP token of an ERC4626 vault is dependent on the `ERC4626.previewRedeem` and `oracleFacade.getPrice` functions. If the value returns by either `ERC4626.previewRedeem` or `oracleFacade.getPrice` can be manipulated within a single transaction/block, the price of the LP token of an ERC4626 vault is considered to be vulnerable to price manipulation.\n\nhttps://github.com/sherlock-audit/2022-08-sentiment/blob/main/oracle/src/erc4626/ERC4626Oracle.sol#L8\n\n```solidity\nFile: ERC4626Oracle.sol\n35:     function getPrice(address token) external view returns (uint) {\n36:         uint decimals = IERC4626(token).decimals();\n37:         return IERC4626(token).previewRedeem(\n38:             10 ** decimals\n39:         ).mulDivDown(\n40:             oracleFacade.getPrice(IERC4626(token).asset()),\n41:             10 ** decimals\n42:         );\n43:     }\n```\n\nIt was observed that the `ERC4626.previewRedeem` couldbe manipulated within a single transaction/block. As shown below, the `previewRedeem` function will call the `convertToAssets` function. Within the `convertToAssets`, the number of assets per share is calculated based on the current/spot total assets and current/spot supply that can be increased or decreased within a single block/transaction by calling the vault's deposit, mint, withdraw or redeem functions. This allows the attacker to artificially inflate or deflate the price within a single block/transaction.\n\nhttps://github.com/sherlock-audit/2022-08-sentiment/blob/main/protocol/src/tokens/utils/ERC4626.sol#L154\n\n```solidity\nFile: ERC4626.sol\n154:     function previewRedeem(uint256 shares) public view virtual returns (uint256) {\n155:         return convertToAssets(shares);\n156:     }\n```\n\nhttps://github.com/sherlock-audit/2022-08-sentiment/blob/main/protocol/src/tokens/utils/ERC4626.sol#L132\n\n```solidity\nFile: ERC4626.sol\n132:     function convertToAssets(uint256 shares) public view virtual returns (uint256) {\n133:         uint256 supply = totalSupply; // Saves an extra SLOAD if totalSupply is non-zero.\n134: \n135:         return supply == 0 ? shares : shares.mulDivDown(totalAssets(), supply);\n136:     }\n```\n\n## Impact\n\nThe attacker could perform price manipulation to make the apparent value of an asset to be much higher or much lower than the true value of the asset. Following are some risks of price manipulation:\n\n- An attacker can increase the value of their collaterals to increase their borrowing power so that they can borrow more assets than they are allowed from Sentiment.\n- An attacker can decrease the value of some collaterals and attempt to liquidate another user account prematurely.\n\n## Recommendation\n\nAvoid using `previewRedeem` function to calculate the price of the LP token of an ERC4626 vault. Consider implementing TWAP so that the price cannot be inflated or deflated within a single block/transaction or within a short period of time.\n\n## Sentiment Team\nDepends on the integration itself, so there's no action that can be taken right now.\n\n## Lead Senior Watson\nAcknowledged.",
+    "contest_id": "1",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/1",
+    "contest_prize_txt": "75000 USDC",
+    "finders_count": 2,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 5,
+    "github_link": "https://github.com/sherlock-audit/2022-08-sentiment-judging/tree/main/133-M",
+    "id": "3366",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "IllIllI"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "xiaoming90"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Oracle"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Flash Loan"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "ERC4626"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "150",
+    "protocol_name": "Sentiment",
+    "protocols_protocol": {
+      "name": "Sentiment",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-10-erc4626oracle-vulnerable-to-price-manipulation-sherlock-sentiment-sentiment-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Sentiment",
+    "summary": "\nERC4626 oracle is vulnerable to price manipulation, which was discovered by xiaoming90 and IllIllI. This vulnerability allows an attacker to increase or decrease the price of the LP token of an ERC4626 vault within a single transaction/block. This is possible because the `getPrice` function is dependent on the `ERC4626.previewRedeem` and `oracleFacade.getPrice` functions, and the number of assets per share is calculated based on the current/spot total assets and current/spot supply that can be increased or decreased within a single block/transaction.\n\nThe attacker could use this vulnerability to make the apparent value of an asset to be much higher or much lower than the true value of the asset. This could be used to increase their borrowing power, or to liquidate another user account prematurely.\n\nTo avoid this vulnerability, the team should avoid using `previewRedeem` function to calculate the price of the LP token of an ERC4626 vault. Instead, they should consider implementing TWAP (Time Weighted Average Price) so that the price cannot be inflated or deflated within a single block/transaction or within a short period of time.",
+    "title": "M-10: ERC4626Oracle Vulnerable To Price Manipulation"
+  }
+}

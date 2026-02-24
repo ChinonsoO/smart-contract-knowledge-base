@@ -1,0 +1,58 @@
+{
+  "entry_id": "business_logic/incorrect_state_transition#5692",
+  "category": "business_logic",
+  "subcategory": "incorrect_state_transition",
+  "vulnerability_pattern": "Fixed-size pricing probe causes incorrect state transition by reverting critical valuation paths when pool liquidity is insufficient, enabling collateral to become unpriceable and blocking subsequent actions (withdraw/liquidate/borrow).",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "User funds can become stuck (withdrawals blocked) and liquidations can be prevented, leading to uncollectable debt/bad debt risk; attacker can obtain a risk-reduced loan by making collateral temporarily unpriceable.",
+    "date": "2022-11",
+    "severity": "HIGH",
+    "entry_function": "Vault valuation paths calling depositReceipt.priceLiquidity(...) via totalCollateralValue(...) / _priceCollateral(...), which internally relies on a router.getAmountOut(fixed_amount, token, USDC) probe",
+    "steps": [
+      "Deposit LP collateral that includes a high-value/low-liquidity token so that pricing depends on swapping a fixed large nominal amount (e.g., 100 tokens) in the router quote path.",
+      "Borrow against the collateral while liquidity is sufficient for the fixed-size quote to pass slippage/validity checks.",
+      "Reduce available pool liquidity (e.g., withdraw remaining LP / liquidity dries up) so the fixed-size quote reverts or fails slippage checks during subsequent valuation.",
+      "Because valuation now reverts, protocol actions that require pricing (including liquidation and potentially withdrawals/other vault actions) are blocked, trapping deposits and shielding the position from liquidation."
+    ],
+    "code_snippet": "// check swap value of 100 tokens to USDC to protect against flash loan attacks\nuint256 amountOut; // amount received by trade\nbool stablePool; // if the traded pool is stable or volatile.\n(amountOut, stablePool) = router.getAmountOut(HUNDRED_TOKENS, token1, USDC);\n\nfunction _priceCollateral(IDepositReceipt depositReceipt, uint256 _NFTId) internal view returns(uint256){\n    uint256 pooledTokens = depositReceipt.pooledTokens(_NFTId);\n    return depositReceipt.priceLiquidity(pooledTokens);\n}\n\nfunction totalCollateralValue(address _collateralAddress, address _owner) public view returns(uint256){\n    NFTids memory userNFTs = loanNFTids[_collateralAddress][_owner];\n    IDepositReceipt depositReceipt = IDepositReceipt(_collateralAddress);\n    uint256 totalPooledTokens;\n    for(uint256 i = 0; i < NFT_LIMIT; i++){\n        if (userNFTs.ids[i] != 0){\n            totalPooledTokens += depositReceipt.pooledTokens(userNFTs.ids[i]);\n        }\n    }\n    return depositReceipt.priceLiquidity(totalPooledTokens);\n}"
+  },
+  "constraints": [
+    {
+      "type": "ECONOMIC",
+      "condition": "Underlying pool liquidity and slippage settings must be such that quoting/swapping a fixed large nominal amount of the token (e.g., 100 units) reverts or produces unacceptable slippage.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Protocol must require successful collateral valuation (via priceLiquidity/router quote) for key state transitions such as liquidation, withdrawals, or borrow/repay accounting in the vault.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "Liquidity must be sufficient at deposit/borrow time but become insufficient later (or be made insufficient by the attacker) so that valuation succeeds initially and fails afterward.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The design uses a fixed-size router quote (100 tokens) as a defensive pricing check; this assumes the probe amount is always reasonably swappable for supported collateral.",
+    "For high-value or low-liquidity tokens, swapping/quoting 100 whole tokens is economically huge and can exceed available liquidity or violate slippage constraints, causing getAmountOut/price checks to revert.",
+    "Vault flows depend on depositReceipt.priceLiquidity(...) for collateral valuation; if valuation reverts, those flows cannot complete, blocking state transitions that require pricing (including liquidation and potentially withdrawals).",
+    "An attacker can intentionally create a state where valuation passes when borrowing (adequate liquidity), then reduce liquidity so valuation reverts, preventing liquidation and creating trapped collateral/bad-debt conditions."
+  ],
+  "metadata": {
+    "solodit_id": "5692",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic",
+      "Decimals"
+    ],
+    "ingested_at": "2026-02-18T18:29:20.622095+00:00",
+    "title": "H-9: Swapping 100 tokens in DepositReceipt_ETH and DepositReciept_USDC breaks usage of WBTC LP and other high value tokens",
+    "impact": "HIGH"
+  }
+}

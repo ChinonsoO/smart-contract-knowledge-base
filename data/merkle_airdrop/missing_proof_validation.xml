@@ -1,0 +1,139 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="merkle_airdrop" subcategory="missing_proof_validation">
+  <vulnerability category="merkle_airdrop" subcategory="missing_proof_validation">
+    <pattern>second_preimage_attack_on_merkle_tree_via_unhashed_leaves</pattern>
+    <exploit>
+      <protocol>OpenSea Seaport</protocol>
+      <loss>Offerer receives NFT with unintended tokenId (intermediate Merkle hash) instead of criteria-compliant asset</loss>
+      <date>2022-05</date>
+      <severity>Medium</severity>
+      <entry_function>CriteriaResolution._verifyProof</entry_function>
+      <steps>
+        <step index="1">Attacker identifies a criteria-based order accepting multiple tokenIds committed to a Merkle root</step>
+        <step index="2">Attacker computes intermediate node hashes from the valid Merkle proof path</step>
+        <step index="3">Attacker acquires or mints an NFT with tokenId equal to one of these intermediate hashes</step>
+        <step index="4">Attacker submits fulfillment using the intermediate hash as identifier with empty proof, passing validation as a valid leaf</step>
+      </steps>
+      <code_snippet>function _verifyProof(
+    uint256 leaf,
+    uint256 root,
+    bytes32[] memory proof
+) internal pure {
+    bool isValid;
+    assembly {
+        let computedHash := leaf
+        // ... continues hashing without leaf validation
+    }</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Target ERC721 contract allows minting arbitrary tokenIds not restricted to sequential counters</precondition>
+      <precondition type="state" level="REQUIRED">Attacker possesses NFT with tokenId equal to target Merkle intermediate node hash</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Cost to acquire intermediate-hash tokenId is less than value of legitimate criteria tokens</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Merkle proof verification recursively hashes inputs to check inclusion against a root</step>
+      <step index="2">When raw tokenIds are used as leaves without prior hashing, leaf values occupy the same 32-byte space as intermediate node hashes</step>
+      <step index="3">Without domain separation between leaves and intermediate nodes, the verification algorithm cannot distinguish a genuine leaf from an intermediate hash value</step>
+      <step index="4">Consequently, an attacker can pass an intermediate node hash as the leaf parameter and satisfy the proof without owning any of the intended criteria tokens</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>2623</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-05-opensea-seaport</source_link>
+      <quality_score>5</quality_score>
+      <tags>Immediate Hash, Merkle Tree</tags>
+      <ingested_at>2026-02-19T01:25:10.753318+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="merkle_airdrop" subcategory="missing_proof_validation">
+    <pattern>Missing redemption state tracking in merkle distribution contracts allowing proof replay attacks</pattern>
+    <exploit>
+      <protocol>Beanstalk: The Finale</protocol>
+      <loss>Unlimited minting of governance tokens (stalk and roots) via repetitive claims</loss>
+      <date>N/A</date>
+      <severity>HIGH</severity>
+      <entry_function>redeemDepositsAndInternalBalances</entry_function>
+      <steps>
+        <step index="1">Attacker obtains valid merkle proof and signature authorizing a specific deposit claim</step>
+        <step index="2">Attacker calls entry function with valid parameters which passes merkle verification and signature checks</step>
+        <step index="3">Contract credits stalk and roots to receiver but does not persist the merkle leaf hash as spent</step>
+        <step index="4">Attacker replays transaction with identical calldata to accumulate unlimited additional tokens before deadline expiry</step>
+      </steps>
+      <code_snippet>function verifyDepositsAndInternalBalances(...) internal pure {
+    bytes32 leaf = keccak256(abi.encode(account, deposits, internalBalances, ownerRoots));
+    require(MerkleProof.verify(proof, MERKLE_ROOT, leaf), &quot;Migration: invalid proof&quot;);
+    // Missing: isRedeemed[leaf] check and storage update
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Contract lacks mapping to track spent merkle leaves (isRedeemed[leaf])</precondition>
+      <precondition type="state" level="REQUIRED">Token balance updates use additive assignment (+=) allowing value accumulation</precondition>
+      <precondition type="access" level="REQUIRED">Function callable by any external address without nonce-based replay protection</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">Block timestamp is within the signature deadline window</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Merkle proof verification cryptographically validates data inclusion but does not enforce execution uniqueness</step>
+      <step index="2">Storage analysis reveals no state variable tracking previously processed leaf hashes or redemption history</step>
+      <step index="3">Signature verification relies solely on deadline expiry rather than nonces or spent-signature tracking</step>
+      <step index="4">Balance update logic uses additive accumulation (+=) enabling repeated claims to compound token balances indefinitely</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>36240</solodit_id>
+      <source_link>https://github.com/Cyfrin/2024-05-beanstalk-the-finale</source_link>
+      <quality_score>5</quality_score>
+      <tags>Merkle Tree, Replay Attack</tags>
+      <ingested_at>2026-02-19T01:25:48.025223+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="merkle_airdrop" subcategory="missing_proof_validation">
+    <pattern>Merkle proof validation decoupled from asset withdrawal enabling NFT substitution attacks</pattern>
+    <exploit>
+      <protocol>Caviar</protocol>
+      <loss>Stolen airdrop tokens and staking rewards from all NFTs held by the liquidity pool contract</loss>
+      <date>2022-12</date>
+      <severity>Medium</severity>
+      <entry_function>wrap() and unwrap()</entry_function>
+      <steps>
+        <step index="1">Attacker acquires one whitelisted NFT with valid Merkle proof and wraps it to receive fractional tokens</step>
+        <step index="2">Attacker iterates through all NFT token IDs held by the Pair contract</step>
+        <step index="3">For each NFT ID, attacker unwraps it (burning fractional tokens), claims airdrop or staking rewards by temporarily holding the NFT, then wraps it back to refund fractional tokens</step>
+        <step index="4">Attacker unwraps their original NFT to recover it and exits with all stolen airdrops</step>
+      </steps>
+      <code_snippet>function wrap(uint256[] calldata tokenIds, bytes32[][] calldata proofs) public returns (uint256 fractionalTokenAmount) {
+    require(closeTimestamp == 0, &quot;Wrap: closed&quot;);
+    _validateTokenIds(tokenIds, proofs);
+    fractionalTokenAmount = tokenIds.length * ONE;
+    _mint(msg.sender, fractionalTokenAmount);
+    for (uint256 i = 0; i &lt; tokenIds.length; i++) {
+        ERC721(nft).safeTransferFrom(msg.sender, address(this), tokenIds[i]);
+    }
+}
+
+function unwrap(uint256[] calldata tokenIds) public returns (uint256 fractionalTokenAmount) {
+    fractionalTokenAmount = tokenIds.length * ONE;
+    _burn(msg.sender, fractionalTokenAmount);
+    for (uint256 i = 0; i &lt; tokenIds.length; i++) {
+        ERC721(nft).safeTransferFrom(address(this), msg.sender, tokenIds[i]);
+    }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Contract must hold at least one NFT in its balance</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must possess at least one whitelisted NFT with valid Merkle proof</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Target NFT collection must have active airdrop claims or staking rewards available</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">Attack must execute before legitimate fractional owners unwrap to claim their respective airdrops</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The wrap() function validates token IDs against a Merkle tree but mints fungible fractional tokens not linked to specific NFT IDs</step>
+      <step index="2">The unwrap() function burns fractional tokens and transfers arbitrary NFTs from the contract balance without verifying the user originally deposited those specific IDs</step>
+      <step index="3">This creates a decoupling between deposit proofs and withdrawal rights, allowing a user to deposit NFT ID A (with proof) and withdraw NFT ID B (without proof)</step>
+      <step index="4">By cycling through all contract-held NFTs in a single atomic transaction, an attacker can transiently claim ownership of each ID to steal airdrops while maintaining the same fractional token collateral</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6102</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-12-caviar</source_link>
+      <quality_score>5</quality_score>
+      <tags>Airdrop, NFT, Ownership</tags>
+      <ingested_at>2026-02-19T01:26:16.326883+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

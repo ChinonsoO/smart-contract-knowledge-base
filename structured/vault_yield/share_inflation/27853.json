@@ -1,0 +1,65 @@
+{
+  "entry_id": "vault_yield/share_inflation#27853",
+  "category": "vault_yield",
+  "subcategory": "share_inflation",
+  "vulnerability_pattern": "Vault Share Inflation via Collateral Manipulation",
+  "exploit_instance": {
+    "protocol": "Curve Finance",
+    "loss": "Variable (demonstrated as 5 ETH profit in example scenario)",
+    "date": "Not specified",
+    "severity": "HIGH",
+    "entry_function": "create_loan, repay, exchange",
+    "steps": [
+      "Attacker initializes an empty tick with 1 wei share and minimal collateral to establish baseline ratio",
+      "Attacker inflates collateral without increasing share count by executing cyclic create_loan()+repay() operations, leveraging rounding errors to increase collateral by 1.5x per iteration",
+      "Attacker front-runs victim's deposit transaction to inflate tick collateral to specific ratio (e.g., 10 ETH + 1 wei)",
+      "Victim deposits substantial collateral but receives only 1 wei share due to rounding error in share calculation formula: existing_shares * deposit / total_collateral",
+      "Attacker liquidates position to withdraw 50% of total tick assets, profiting from the disproportionate share ownership"
+    ],
+    "code_snippet": "// Share calculation with rounding error\nshares = existing_shares * deposit_amount / total_collateral\n// Example: 1 wei * 20 ETH / (10 ETH + 1 wei) = 1 wei share\n\n// Collateral inflation mechanism\n// Initial: 1 wei share, 106 wei collateral  \n// Deposit: (106 * 2 - 1) wei\n// Minted shares: 1 * (212-1) / 106 = 1 wei (rounded down)\n// After repay: collateral increases to ~106 * 3 / 2 wei\n// 100 iterations inflate 106 wei to 42 ETH without changing share count"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Target vault/tick must contain exactly 1 wei share (minimal share state)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attacker must be able to front-run victim deposit transactions via mempool monitoring",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Cost of executing inflation cycles (gas fees) must be less than extracted profit",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Protocol must permit arbitrary deposit amounts without minimum thresholds or virtual offsets",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Identify that share minting uses proportional calculation with integer division: shares = existing_shares * deposit / collateral",
+    "Recognize that when existing_shares equals 1 wei, rounding errors dominate the calculation for large collateral values",
+    "Exploit the mathematical invariant that create_loan()+repay() cycles increase collateral by 1.5x per iteration without increasing share count due to rounding down",
+    "Front-run victim deposit to manipulate collateral ratio such that victim's large deposit rounds down to 1 wei share",
+    "Extract profit by liquidating the attacker's 1 wei share for 50% of the inflated total collateral pool"
+  ],
+  "metadata": {
+    "solodit_id": "27853",
+    "source_link": "https://github.com/mixbytes/audits_public/blob/master/Curve%20Finance/Curve%20Stablecoin%20(crvUSD)/README.md#2-inflation-attack-on-empty-ticks",
+    "quality_score": 5,
+    "tags": [
+      "Share Inflation"
+    ],
+    "ingested_at": "2026-02-19T05:09:24.167797+00:00",
+    "title": "Inflation attack on empty ticks",
+    "impact": "HIGH"
+  }
+}

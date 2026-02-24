@@ -1,0 +1,65 @@
+{
+  "entry_id": "business_logic/missing_validation#7029",
+  "category": "business_logic",
+  "subcategory": "missing_validation",
+  "vulnerability_pattern": "Missing validation on computed mint amount allows zero-share minting under manipulated pre-state (donation/front-run), causing depositor funds to be taken while receiving 0 shares",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Depositor transfers underlyingAssetValue but receives 0 shares (effective loss of deposit amount to existing shareholders via share price inflation)",
+    "date": "",
+    "severity": "MEDIUM",
+    "entry_function": "SharesManager._mintShares (reachable from UserDepositManagerV1._deposit)",
+    "steps": [
+      "Attacker monitors the mempool for a pending deposit transaction that will call the share-minting logic.",
+      "Before the victim deposit executes, attacker increases the contract's pre-deposit asset balance (e.g., via forced ETH transfer such as selfdestruct), inflating oldTotalAssetBalance.",
+      "Victim deposit executes; sharesToMint is computed as (underlyingAssetValue * totalSupply) / oldTotalAssetBalance and rounds down to 0 due to the inflated denominator.",
+      "Protocol still pulls underlyingAssetValue from the victim, but mints 0 shares, effectively diluting the victim into existing share value."
+    ],
+    "code_snippet": "sharesToMint = (underlyingAssetValue * totalSupply()) / oldTotalAssetBalance;"
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "Attacker must front-run the victim deposit transaction (mempool visibility and ordering control).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "share minting uses oldTotalAssetBalance as denominator and performs integer division with truncation; if oldTotalAssetBalance > underlyingAssetValue * totalSupply then sharesToMint becomes 0.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must be able to increase the contract's asset balance by at least totalSupplyBefore * (underlyingAssetValue - 1) + 1 wei (or attackerShares * (underlyingAssetValue - 1) + 1 in a price-setting scenario).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker does not need to be whitelisted to force-send wei to the contract; whitelisting only restricts depositing, not balance manipulation.",
+      "required": false,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Shares minted are computed from a ratio that depends on a pre-state asset balance (oldTotalAssetBalance) and uses integer division.",
+    "An attacker can manipulate the pre-state denominator by force-sending value to the contract right before the victim deposit is processed.",
+    "If the denominator is inflated enough, the computed shares round down to zero while the deposit transfer still occurs, creating a zero-share deposit outcome.",
+    "Adding a validation such as require(sharesToMint > 0) prevents silent value extraction and turns the scenario into a revert rather than a loss."
+  ],
+  "metadata": {
+    "solodit_id": "7029",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/LiquidCollective-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Front-Running",
+      "Share Inflation",
+      "Validation"
+    ],
+    "ingested_at": "2026-02-18T18:46:13.160341+00:00",
+    "title": "SharesManager._mintShares - Depositors may receive zero shares due to front-running",
+    "impact": "MEDIUM"
+  }
+}

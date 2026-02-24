@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="vault_yield" subcategory="yield_calculation">
+  <vulnerability category="vault_yield" subcategory="yield_calculation">
+    <pattern>ERC4626 Vault Inflation Attack via Direct Asset Transfer</pattern>
+    <exploit>
+      <protocol>Napier</protocol>
+      <loss>25% of victim deposit (2.5 ETH in demonstrated scenario)</loss>
+      <date>2024-01</date>
+      <severity>HIGH</severity>
+      <entry_function>prefundedDeposit</entry_function>
+      <steps>
+        <step index="1">Attacker deposits minimum amount (1 wei) to mint 1 share, establishing minimal totalSupply</step>
+        <step index="2">Attacker directly transfers assets to vault contract to artificially inflate totalAssets without minting additional shares</step>
+        <step index="3">Victim deposits large amount but receives only 1 wei of shares due to rounding error in shares = assets * totalSupply / totalAssets calculation</step>
+        <step index="4">Attacker redeems shares for proportional share of total vault assets, extracting value from victim's deposit</step>
+      </steps>
+      <code_snippet>function prefundedDeposit() external nonReentrant returns (uint256, uint256) {
+    uint256 bufferEthCache = bufferEth;
+    uint256 queueEthCache = withdrawalQueueEth;
+    uint256 assets = IWETH9(WETH).balanceOf(address(this)) - bufferEthCache;
+    uint256 shares = previewDeposit(assets);
+
+    if (assets == 0) return (0, 0);
+    if (shares == 0) revert ZeroShares();</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault totalSupply is minimal (0 or 1 wei) allowing first depositor to control exchange rate</precondition>
+      <precondition type="timing" level="REQUIRED">Attacker must front-run victim's deposit transaction to establish manipulated exchange rate</precondition>
+      <precondition type="state" level="REQUIRED">totalAssets() uses balanceOf() or external query vulnerable to direct transfers rather than internal accounting</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The vault calculates shares using previewDeposit which implements shares = assets * totalSupply / totalAssets, where totalAssets is derived from balanceOf(address(this))</step>
+      <step index="2">Direct asset transfers to the contract increase totalAssets without corresponding increase in totalSupply, artificially inflating the exchange rate per share</step>
+      <step index="3">With totalSupply=1 wei and inflated totalAssets=5 ETH, depositing 10 ETH computes as floor(10e18 * 1 / 5e18) = 1 share due to integer division rounding down</step>
+      <step index="4">Attacker retains 50% ownership (1 of 2 total shares) and redeems for half of the 15 ETH total assets, extracting 2.5 ETH profit from the victim</step>
+      <step index="5">The zero-share check only prevents complete rounding to zero but fails to prevent severe rounding errors that still allow significant value extraction</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>30578</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2024-01-napier-judging/issues/94</source_link>
+      <quality_score>5</quality_score>
+      <tags>ERC4626, First Depositor Issue, Vault</tags>
+      <ingested_at>2026-02-19T05:21:08.942323+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

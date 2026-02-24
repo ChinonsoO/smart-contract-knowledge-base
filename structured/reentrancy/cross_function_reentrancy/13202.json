@@ -1,0 +1,57 @@
+{
+  "entry_id": "reentrancy/cross_function_reentrancy#13202",
+  "category": "reentrancy",
+  "subcategory": "cross_function_reentrancy",
+  "vulnerability_pattern": "Reentrant fund distribution via external call to untrusted recipient",
+  "exploit_instance": {
+    "protocol": "Rocket Pool Atlas",
+    "loss": "Drain of all ETH funds from distributor contract",
+    "date": "Not specified",
+    "severity": "HIGH",
+    "entry_function": "distribute()",
+    "steps": [
+      "Attacker configures node withdrawal address to a malicious contract under their control",
+      "Attacker calls distribute() which calculates nodeShare and performs external ETH transfer to the malicious withdrawal address",
+      "Malicious contract's receive/fallback function recursively calls back into distribute() before the first call completes",
+      "Each reentrant call recalculates and transfers additional shares until the contract balance is fully drained"
+    ],
+    "code_snippet": "function distribute() override external {\n    // Calculate node share\n    uint256 nodeShare = getNodeShare();\n    // Transfer node share\n    address withdrawalAddress = rocketStorage.getNodeWithdrawalAddress(nodeAddress);\n    (bool success,) = withdrawalAddress.call{value : nodeShare}(\"\");\n    require(success);\n    // Transfer user share\n    uint256 userShare = address(this).balance;\n    address rocketTokenRETH = rocketStorage.getAddress(rocketTokenRETHKey);\n    payable(rocketTokenRETH).transfer(userShare);\n    // Emit event\n    emit FeesDistributed(nodeAddress, userShare, nodeShare, block.timestamp);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Distributor contract holds a positive ETH balance",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Node withdrawal address is set to a contract capable of reentering",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Reentrancy guard is not active on the distribute function",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The distribute() function performs an external ETH transfer to the node withdrawal address using a low-level call before completing state updates",
+    "The withdrawal address can be set to any contract address, including malicious ones capable of executing fallback logic",
+    "Because the function lacks reentrancy protection and follows an interactions-before-effects pattern, the external call allows the recipient to reenter distribute()",
+    "Each recursive execution recalculates the node share from the remaining balance and transfers additional funds, enabling complete drainage of the contract"
+  ],
+  "metadata": {
+    "solodit_id": "13202",
+    "source_link": "https://consensys.net/diligence/audits/2023/01/rocket-pool-atlas-v1.2/",
+    "quality_score": 5,
+    "tags": [
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:41:54.400190+00:00",
+    "title": "RocketNodeDistributorDelegate - Reentrancy in distribute() allows node owner to drain distributor funds \u2713\u00a0Fixed",
+    "impact": "HIGH"
+  }
+}

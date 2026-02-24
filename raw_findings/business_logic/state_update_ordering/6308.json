@@ -1,0 +1,99 @@
+{
+  "assignment": {
+    "category": "business_logic",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "business_logic.state_update_ordering"
+    ],
+    "subcategory": "state_update_ordering"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2023-01-ajna-judging/issues/104 \n\n## Found by \nhyh\n\n## Summary\n\nERC721Pool's settle() lacks collateral ids array rebalance when the settlement isn't full, i.e. when `t0DebtRemaining > 0`.\n\n## Vulnerability Detail\n\nAuctions's settlePoolDebt() returns current state of the borrower after the settlement. If any of borrower's collateral id were removed from them it needs to be accounted for, but when `t0DebtRemaining > 0` this doesn't happen, i.e. removed borrower's tokens aren't added to the buckets cumulative collateral ids array and so this collateral is still unavailable for lenders.\n\n## Impact\n\nThe settled collateral of the borrower will not be available for LP's withdrawal as the corresponding function will revert on an attempt to extract token ids from `bucketTokenIds` array.\n\nThe length of such freeze can vary up to be permanent, for example if there is no funds (reserves and deposits) to fully settle the borrower. This is principal fund loss scenario for the lenders, but given the prerequisite of the full default setting the severity to be medium.\n\n## Code Snippet\n\nWhen a borrower has some unsettled debt, `t0DebtRemaining > 0`, all of their collateral remain locked with `borrowerTokenIds` as _rebalanceTokens() isn't called in this case:\n\nhttps://github.com/sherlock-audit/2023-01-ajna/blob/main/contracts/src/ERC721Pool.sol#L353-L385\n\n```solidity\n    function settle(\n        address borrowerAddress_,\n        uint256 maxDepth_\n    ) external nonReentrant override {\n        PoolState memory poolState = _accruePoolInterest();\n\n        uint256 assets = Maths.wmul(poolBalances.t0Debt, poolState.inflator) + _getPoolQuoteTokenBalance();\n        uint256 liabilities = Deposits.treeSum(deposits) + auctions.totalBondEscrowed + reserveAuction.unclaimed;\n\n        SettleParams memory params = SettleParams(\n            {\n                borrower:    borrowerAddress_,\n                reserves:    (assets > liabilities) ? (assets-liabilities) : 0,\n                inflator:    poolState.inflator,\n                bucketDepth: maxDepth_,\n                poolType:    poolState.poolType\n            }\n        );\n        (\n            uint256 collateralRemaining,\n            uint256 t0DebtRemaining,\n            uint256 collateralSettled,\n            uint256 t0DebtSettled\n        ) = Auctions.settlePoolDebt(\n            auctions,\n            buckets,\n            deposits,\n            loans,\n            params\n        );\n\n        // slither-disable-next-line incorrect-equality\n        if (t0DebtRemaining == 0) _rebalanceTokens(params.borrower, collateralRemaining);\n```\n\nThis can happen when settlement exits when `params_.bucketDepth == 0`: \n\nhttps://github.com/sherlock-audit/2023-01-ajna/blob/main/contracts/src/libraries/external/Auctions.sol#L277-L337\n\n```solidity\n        // if there's still debt and no collateral\n        if (borrower.t0Debt != 0 && borrower.collateral == 0) {\n            // settle debt from reserves -- round reserves down however\n            borrower.t0Debt -= Maths.min(borrower.t0Debt, (params_.reserves / params_.inflator) * 1e18);\n\n            // if there's still debt after settling from reserves then start to forgive amount from next HPB\n            // loop through remaining buckets if there's still debt to settle\n            while (params_.bucketDepth != 0 && borrower.t0Debt != 0) {\n                SettleLocalVars memory vars;\n\n                (vars.index, , vars.scale) = Deposits.findIndexAndSumOfSum(deposits_, 1);\n                vars.unscaledDeposit = Deposits.unscaledValueAt(deposits_, vars.index);\n                vars.depositToRemove = Maths.wmul(vars.scale, vars.unscaledDeposit);\n                vars.debt            = Maths.wmul(borrower.t0Debt, params_.inflator);\n\n                // enough deposit in bucket to settle entire debt\n                if (vars.depositToRemove >= vars.debt) {\n                    Deposits.unscaledRemove(deposits_, vars.index, Maths.wdiv(vars.debt, vars.scale));\n                    borrower.t0Debt  = 0;                                                              // no remaining debt to settle\n\n                // not enough deposit to settle entire debt, we settle only deposit amount\n                } else {\n                    borrower.t0Debt -= Maths.wdiv(vars.depositToRemove, params_.inflator);             // subtract from remaining debt the corresponding t0 amount of deposit\n\n                    Deposits.unscaledRemove(deposits_, vars.index, vars.unscaledDeposit);              // Remove all deposit from bucket\n                    Bucket storage hpbBucket = buckets_[vars.index];\n                    \n                    if (hpbBucket.collateral == 0) {                                                   // existing LPB and LP tokens for the bucket shall become unclaimable.\n                        emit BucketBankruptcy(vars.index, hpbBucket.lps);\n                        hpbBucket.lps            = 0;\n                        hpbBucket.bankruptcyTime = block.timestamp;\n                    }\n                }\n\n                --params_.bucketDepth;\n            }\n        }\n\n        t0DebtRemaining_ =  borrower.t0Debt;\n        t0DebtSettled_   -= t0DebtRemaining_;\n\n        emit Settle(params_.borrower, t0DebtSettled_);\n\n        if (borrower.t0Debt == 0) {\n            // settle auction\n            borrower.collateral = _settleAuction(\n                auctions_,\n                buckets_,\n                deposits_,\n                params_.borrower,\n                borrower.collateral,\n                params_.poolType\n            );\n        }\n\n        collateralRemaining_ =  borrower.collateral;\n        collateralSettled_   -= collateralRemaining_;\n\n        // update borrower state\n        loans_.borrowers[params_.borrower] = borrower;\n    }\n```\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nConsider rebalancing each time when there is something to rebalance, for example:\n\nhttps://github.com/sherlock-audit/2023-01-ajna/blob/main/contracts/src/ERC721Pool.sol#L353-L385\n\n```solidity\n    function settle(\n        address borrowerAddress_,\n        uint256 maxDepth_\n    ) external nonReentrant override {\n        ...\n        (\n            uint256 collateralRemaining,\n            uint256 t0DebtRemaining,\n            uint256 collateralSettled,\n            uint256 t0DebtSettled\n        ) = Auctions.settlePoolDebt(\n            ...\n        );\n\n        // slither-disable-next-line incorrect-equality\n-        if (t0DebtRemaining == 0) _rebalanceTokens(params.borrower, collateralRemaining);\n+        if (collateralSettled > 0) _rebalanceTokens(params.borrower, collateralRemaining);\n```",
+    "contest_id": "32",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/32",
+    "contest_prize_txt": "75000 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 3,
+    "github_link": "https://github.com/sherlock-audit/2023-01-ajna-judging/issues/104",
+    "id": "6308",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "hyh"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Don't update state"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Business Logic"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "46",
+    "protocol_name": "Ajna",
+    "protocols_protocol": {
+      "name": "Ajna",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Launchpad"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Synthetics"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "m-11-settled-collateral-of-a-borrower-arent-available-for-lenders-until-borrowers-debt-is-fully-cleared-sherlock-ajna-ajna-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Ajna",
+    "summary": "\nThis bug report is about an issue in the ERC721Pool smart contract. When a borrower settles their debt, their collateral remains locked and unavailable for lenders until the borrower's debt is fully cleared. The current code does not account for any of the borrower's collateral ids that are removed from them when the debt isn't fully settled, meaning they are still unavailable for lenders. This could lead to a permanent freeze of the collateral, resulting in a principal fund loss for the lenders. \n\nThe code snippet provided shows that the `_rebalanceTokens()` function is not called when the debt isn't fully settled. The recommendation is to consider rebalancing each time when there is something to rebalance, as shown in the code snippet provided. This bug was found manually by hyh.",
+    "title": "M-11: Settled collateral of a borrower aren't available for lenders until borrower's debt is fully cleared"
+  }
+}

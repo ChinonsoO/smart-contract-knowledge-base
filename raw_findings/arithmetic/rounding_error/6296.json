@@ -1,0 +1,94 @@
+{
+  "assignment": {
+    "category": "arithmetic",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "arithmetic.rounding_error"
+    ],
+    "subcategory": "rounding_error"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2023-01-ajna-judging/issues/68 \n\n## Found by \nhyh\n\n## Summary\n\nCaller of take() can end up paying the debt corresponding to the fractional ERC721 collateral of a borrower, but receiving only truncated part of the this collateral in return (paying the debt for `1.9`, receiving `1.0`), with the borrower keeping the remainder.\n\n## Vulnerability Detail\n\nFractional part of ERC721 collateral is gifted to the borrower in Auctions's _take() (L889-898) when `params_.collateral` doesn't allow an increase. Say when `vars.collateralAmount = params_.collateral = 1.9e18`, while taker specified collateral is `2`, it will proceed with paying the debt corresponding to `1.9e18`, which was calculated before in _calculateTakeFlowsAndBondChange(), but will pay the caller only `1e18` of collateral, leaving `0.9e18` with the borrower at caller's expense.\n\nIt happens only when `params_.collateral = borrower.collateral` isn't whole 18dp integer, the state that can periodically occur after ERC721Pool's bucketTake(), which applies _calculateTakeFlowsAndBondChange() result to the borrower's balance without rounding, so a partial bucketTake() will leave it as a 18dp fraction.\n\n## Impact\n\nCaller's funds will be lost as they pay borrower's debt according to the untruncated `params_.collateral` value, but receive only truncated amount of collateral.\n\nAs both take() and bucketTake() are routine operations and there are no low probability prerequisites, and given the loss of funds for the taker, setting the severity to be high.\n\n## Code Snippet\n\nDebt is calculated off `min(params_.collateral, params_.takeCollateral)`, but if `params_.collateral` is a fraction, say `1.9e18`, the `0.9e18` of collateral is gifted back to the borrower:\n\nhttps://github.com/sherlock-audit/2023-01-ajna/blob/main/contracts/src/libraries/external/Auctions.sol#L854-L909\n\n```solidity\n    function _take(\n        AuctionsState storage auctions_,\n        TakeParams memory params_\n    ) internal returns (uint256, uint256, uint256, uint256, uint256, uint256) {\n        ...\n\n        vars = _calculateTakeFlowsAndBondChange(\n            Maths.min(params_.collateral, params_.takeCollateral),\n            params_.inflator,\n            params_.collateralScale,\n            vars\n        );\n\n        ...\n\n        if (params_.poolType == uint8(PoolType.ERC721)) {\n            // slither-disable-next-line divide-before-multiply\n            uint256 collateralTaken = (vars.collateralAmount / 1e18) * 1e18; // solidity rounds down, so if 2.5 it will be 2.5 / 1 = 2\n\n            if (collateralTaken != vars.collateralAmount && params_.collateral >= collateralTaken + 1e18) { // collateral taken not a round number\n                collateralTaken += 1e18; // round up collateral to take\n                // taker should send additional quote tokens to cover difference between collateral needed to be taken and rounded collateral, at auction price\n                // borrower will get quote tokens for the difference between rounded collateral and collateral taken to cover debt\n                vars.excessQuoteToken = Maths.wmul(collateralTaken - vars.collateralAmount, vars.auctionPrice);\n            }\n\n            vars.collateralAmount = collateralTaken;\n        }\n\n        return ...;\n    }\n```\n\n`params_.takeCollateral` is caller specified collateral value, while `params_.collateral` is `borrower.collateral`:\n\nhttps://github.com/sherlock-audit/2023-01-ajna/blob/main/contracts/src/libraries/external/Auctions.sol#L538-L571\n\n```solidity\n    function take(\n        AuctionsState storage auctions_,\n        mapping(uint256 => Bucket) storage buckets_,\n        DepositsState storage deposits_,\n        LoansState storage loans_,\n        PoolState memory poolState_,\n        address borrowerAddress_,\n        uint256 collateral_,\n        uint256 collateralScale_\n    ) external returns (TakeResult memory result_) {\n        Borrower memory borrower = loans_.borrowers[borrowerAddress_];\n\n        // revert if borrower's collateral is 0 or if maxCollateral to be taken is 0\n        if (borrower.collateral == 0 || collateral_ == 0) revert InsufficientCollateral();\n\n        (\n            result_.collateralAmount,\n            result_.quoteTokenAmount,\n            result_.t0RepayAmount,\n            borrower.t0Debt,\n            result_.t0DebtPenalty,\n            result_.excessQuoteToken\n        ) = _take(\n            auctions_,\n            TakeParams({\n                borrower:        borrowerAddress_,\n                collateral:      borrower.collateral,\n                t0Debt:          borrower.t0Debt,\n                takeCollateral:  collateral_,\n                inflator:        poolState_.inflator,\n                poolType:        poolState_.poolType,\n                collateralScale: collateralScale_\n            })\n        );\n```\n\nCaller specified `params_.takeCollateral = collateral_` of ERC721Pool's take() is always whole 1e18 integer via `Maths.wad(collateral_)`:\n\nhttps://github.com/sherlock-audit/2023-01-ajna/blob/main/contracts/src/ERC721Pool.sol#L405-L422\n\n```solidity\n    function take(\n        address        borrowerAddress_,\n        uint256        collateral_,\n        address        callee_,\n        bytes calldata data_\n    ) external override nonReentrant {\n        PoolState memory poolState = _accruePoolInterest();\n\n        TakeResult memory result = Auctions.take(\n            auctions,\n            buckets,\n            deposits,\n            loans,\n            poolState,\n            borrowerAddress_,\n            Maths.wad(collateral_),\n            1\n        );\n```\n\nBut `params_.collateral = borrower.collateral` can be fractional as bucketTake() do not round collateral result in the ERC721 case and subtract this result from `borrower.collateral`:\n\nhttps://github.com/sherlock-audit/2023-01-ajna/blob/main/contracts/src/libraries/external/Auctions.sol#L472-L507\n\n```solidity\n    function bucketTake(\n        AuctionsState storage auctions_,\n        mapping(uint256 => Bucket) storage buckets_,\n        DepositsState storage deposits_,\n        LoansState storage loans_,\n        PoolState memory poolState_,\n        address borrowerAddress_,\n        bool    depositTake_,\n        uint256 index_,\n        uint256 collateralScale_\n    ) external returns (BucketTakeResult memory result_) {\n        Borrower memory borrower = loans_.borrowers[borrowerAddress_];\n\n        if (borrower.collateral == 0) revert InsufficientCollateral(); // revert if borrower's collateral is 0\n\n        (\n            result_.collateralAmount,\n            result_.t0RepayAmount,\n            borrower.t0Debt,\n            result_.t0DebtPenalty \n        ) = _takeBucket(\n            auctions_,\n            buckets_,\n            deposits_,\n            BucketTakeParams({\n                borrower:        borrowerAddress_,\n                collateral:      borrower.collateral,\n                t0Debt:          borrower.t0Debt,\n                inflator:        poolState_.inflator,\n                depositTake:     depositTake_,\n                index:           index_,\n                collateralScale: collateralScale_\n            })\n        );\n\n        borrower.collateral -= result_.collateralAmount;\n```\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nOne way is to revert such take attempts:\n\nhttps://github.com/sherlock-audit/2023-01-ajna/blob/main/contracts/src/libraries/external/Auctions.sol#L887-L899\n\n```solidity\n        if (params_.poolType == uint8(PoolType.ERC721)) {\n            // slither-disable-next-line divide-before-multiply\n            uint256 collateralTaken = (vars.collateralAmount / 1e18) * 1e18; // solidity rounds down, so if 2.5 it will be 2.5 / 1 = 2\n\n-           if (collateralTaken != vars.collateralAmount && params_.collateral >= collateralTaken + 1e18) { // collateral taken not a round number\n+           if (collateralTaken != vars.collateralAmount) { // collateral taken not a round number\n+               if (params_.collateral >= collateralTaken + 1e18) {\n                    collateralTaken += 1e18; // round up collateral to take\n                    // taker should send additional quote tokens to cover difference between collateral needed to be taken and rounded collateral, at auction price\n                    // borrower will get quote tokens for the difference between rounded collateral and collateral taken to cover debt\n                    vars.excessQuoteToken = Maths.wmul(collateralTaken - vars.collateralAmount, vars.auctionPrice);\n+                   vars.collateralAmount = collateralTaken;\n+               } else {\n+                   revert collateralRoundingIsNeededButNotPossible();        \n+               }\n            }\n\n-           vars.collateralAmount = collateralTaken;\n        }\n```\n\nA drawback is that, while the taker can repeat the call with `1` collateral and succeed with it, the `0.9` part will be untakeable. It looks to be a natural limitation of using ERC721 collaterals. From this point some borrower collateral pooling mechanics can be accessed similar to the existing bucket's fractional collateral pooling logic.\n\nEarly revert when borrower's collateral is less than `1` can be advised if the pool is ERC721:\n\nhttps://github.com/sherlock-audit/2023-01-ajna/blob/main/contracts/src/libraries/external/Auctions.sol#L538-L552\n\n```solidity\n    function take(\n        ...\n    ) external returns (TakeResult memory result_) {\n        Borrower memory borrower = loans_.borrowers[borrowerAddress_];\n\n        // revert if borrower's collateral is 0 or if maxCollateral to be taken is 0\n        if (borrower.collateral == 0 || collateral_ == 0) revert InsufficientCollateral();\n\n```",
+    "contest_id": "32",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/32",
+    "contest_prize_txt": "75000 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 4,
+    "github_link": "https://github.com/sherlock-audit/2023-01-ajna-judging/issues/68",
+    "id": "6296",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "hyh"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Rounding"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "46",
+    "protocol_name": "Ajna",
+    "protocols_protocol": {
+      "name": "Ajna",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Launchpad"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Synthetics"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "h-10-erc721pools-take-will-proceed-with-truncated-collateral-amount-and-full-debt-when-borrowers-collateral-is-fractional-sherlock-ajna-ajna-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Ajna",
+    "summary": "\nThis bug report is about an issue in the ERC721Pool's take() function of the Auctions library. The issue is that when the borrower's collateral is fractional, the caller of take() can end up paying the debt corresponding to the fractional ERC721 collateral of the borrower, but receiving only the truncated part of the collateral in return. The remainder of the collateral is kept by the borrower, resulting in the caller losing funds.\n\nThe issue occurs when the `params_.takeCollateral` is a whole 1e18 integer, while the `params_.collateral` is a fraction. This can happen periodically after the ERC721Pool's bucketTake() function, which applies the _calculateTakeFlowsAndBondChange() result to the borrower's balance without rounding.\n\nThe impact of this issue is that the caller's funds will be lost as they pay the borrower's debt according to the untruncated `params_.collateral` value, but receive only the truncated amount of collateral.\n\nA recommendation to fix this issue is to revert such take attempts. Another recommendation is to add an early revert when the borrower's collateral is less than `1` if the pool is ERC721. A drawback is that, while the taker can repeat the call with `1` collateral and succeed with it, the `0.9` part will be untakeable.",
+    "title": "H-10: ERC721Pool's take will proceed with truncated collateral amount and full debt when borrower's collateral is fractional"
+  }
+}

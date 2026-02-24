@@ -1,0 +1,60 @@
+{
+  "entry_id": "dos/unbounded_loop#26107",
+  "category": "dos",
+  "subcategory": "unbounded_loop",
+  "vulnerability_pattern": "missing_negation_of_negative_signed_return_value_before_unsigned_cast",
+  "exploit_instance": {
+    "protocol": "Maia DAO Ecosystem",
+    "loss": "DoS of bridge operations",
+    "date": "2023-05",
+    "severity": "MEDIUM",
+    "entry_function": "anyExecute",
+    "steps": [
+      "Initiate cross-chain message execution via anyExecute() or callOut functions",
+      "Internal _gasSwapIn() or _gasSwapOut() invokes external UniswapV3Pool.swap()",
+      "Pool returns negative int256 for output amount (exact input swap)",
+      "Contract casts negative value directly to uint256 without negation, causing underflow to large value",
+      "SafeCastLib.toUint128() reverts on overflow check, blocking transaction completion"
+    ],
+    "code_snippet": "try IUniswapV3Pool(poolAddress).swap(...) returns (int256 amount0, int256 amount1) {\n    return uint256(zeroForOneOnInflow ? amount1 : amount0);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "UniswapV3Pool.swap() returns negative value indicating exact input swap",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "External swap call must succeed and return signed integers",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Result is downcast to uint128 via SafeCastLib",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "UniswapV3Pool.swap() returns signed integers where negative values indicate tokens leaving the pool",
+    "For exact input swaps, the output token amount returned is negative",
+    "Direct casting of negative int256 to uint256 in Solidity applies two's complement wrapping, producing a value near 2^256",
+    "Subsequent downcasting to uint128 via SafeCastLib.toUint128() detects the overflow and reverts",
+    "Revert in gas swapping functions blocks anyExecute and bridge operations, causing permanent DoS"
+  ],
+  "metadata": {
+    "solodit_id": "26107",
+    "source_link": "https://code4rena.com/reports/2023-05-maia",
+    "quality_score": 5,
+    "tags": [
+      "DOS",
+      "Signed/Unsigned"
+    ],
+    "ingested_at": "2026-02-18T23:54:51.375164+00:00",
+    "title": "[M-38] DoS of `RootBridgeAgent` due to missing negation of return values for `UniswapV3Pool.swap()`",
+    "impact": "MEDIUM"
+  }
+}

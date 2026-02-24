@@ -1,0 +1,57 @@
+{
+  "entry_id": "arithmetic/precision_loss#3721",
+  "category": "arithmetic",
+  "subcategory": "precision_loss",
+  "vulnerability_pattern": "Unadjusted token decimal mismatch causing precision loss and inflated share minting",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Attacker mints ~100x excess vault shares due to decimal mismatch, capturing disproportionate pro-rata yield and diluting other users",
+    "date": "2022-10",
+    "severity": "HIGH",
+    "entry_function": "Lender#lend (Sense path)",
+    "steps": [
+      "Choose a market where the principal token uses more decimals than the vault share token (e.g., principal 8 decimals vs vault 6 decimals).",
+      "Call the lending function to swap underlying into principal tokens; the contract computes `received` as post-swap balance minus starting balance in principal-token units.",
+      "Because `received` is in higher-decimal units and is not scaled to vault decimals, the contract mints vault shares 1:1 with `received`, resulting in an inflated share amount.",
+      "Hold or redeem the inflated shares to claim an outsized fraction of yield distributed pro-rata, effectively stealing yield from other share holders."
+    ],
+    "code_snippet": "uint256 starting = token.balanceOf(address(this));\nISensePeriphery(x).swapUnderlyingForPTs(adapter, s, lent, r);\nreceived = token.balanceOf(address(this)) - starting;\nif (received < r) {\n    revert Exception(11, 0, 0, address(0), address(0));\n}\nIERC5095(principalToken(u, m)).authMint(msg.sender, received);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The principal token decimals differ from the vault share decimals and the implementation does not scale `received` to the vault's decimal domain before minting",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "There exists meaningful yield distributed pro-rata to share supply such that over-minting shares results in a profitable dilution of other users",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker can call the lending entry function and supply the underlying asset for the affected market (no privileged role required)",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The contract measures `received` using the principal token balance delta, which is denominated in the principal token's smallest units.",
+    "The mint call treats `received` as if it were already in the vault share token's decimal units, implicitly assuming decimals match.",
+    "If the principal token has more decimals than the vault shares, the same economic amount corresponds to a larger integer `received`, inflating minted shares (precision/scale error).",
+    "Yield distribution is pro-rata by share count, so inflated shares let the attacker capture an outsized portion of yield while diluting others' returns."
+  ],
+  "metadata": {
+    "solodit_id": "3721",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 4,
+    "tags": [
+      "Decimals"
+    ],
+    "ingested_at": "2026-02-18T18:02:46.046248+00:00",
+    "title": "H-9: Lender#lend for Sense has mismatched decimals",
+    "impact": "HIGH"
+  }
+}

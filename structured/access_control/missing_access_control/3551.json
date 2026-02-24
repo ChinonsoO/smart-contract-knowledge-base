@@ -1,0 +1,57 @@
+{
+  "entry_id": "access_control/missing_access_control#3551",
+  "category": "access_control",
+  "subcategory": "missing_access_control",
+  "vulnerability_pattern": "Missing access control on role administration due to an over-privileged admin bypass in role checks, allowing unauthorized role grants/revocations even when a role-freeze mechanism is intended to prevent changes",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Role-freezing guardrails are bypassed; privileged admin can still modify roles (grant/revoke) despite intended immutability, undermining the access-control model and enabling unintended permission changes.",
+    "date": "2022-10",
+    "severity": "MEDIUM",
+    "entry_function": "AccessControlUpgradeable.grantRole / AccessControlUpgradeable.revokeRole (reachable because GranularRoles.hasRole treats ADMIN_ROLE as satisfying all role checks, including DEFAULT_ADMIN_ROLE requirements)",
+    "steps": [
+      "Obtain or control an account that has the special admin-bypass role checked by the overridden role predicate (ADMIN_ROLE).",
+      "Trigger the system's role-freeze mechanism (or operate after roles are frozen) to put the protocol into the state where role changes are intended to be disallowed via the usual update path.",
+      "Call the underlying access control administrative functions `grantRole(role, account)` and/or `revokeRole(role, account)` directly on the target contract.",
+      "Because the role check is bypassed by the admin-bypass role, the call succeeds and roles are modified despite the freeze, enabling unauthorized permission changes."
+    ],
+    "code_snippet": "function hasRole(bytes32 role, address account)\n    public\n    view\n    virtual\n    override\n    returns (bool)\n{\n    return\n        super.hasRole(ADMIN_ROLE, account) || super.hasRole(role, account);\n}\n"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Attacker (or misbehaving privileged actor) must possess the admin-bypass role that satisfies all `hasRole` checks (e.g., ADMIN_ROLE).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Contracts rely on a role-freeze mechanism and the design assumption that `grantRole`/`revokeRole` are effectively unreachable without DEFAULT_ADMIN_ROLE, but an overridden `hasRole` makes them reachable anyway.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Target contract exposes inherited `grantRole`/`revokeRole` externally and they are not overridden to revert when roles are frozen.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The permission system intends to prevent arbitrary role mutation by never assigning DEFAULT_ADMIN_ROLE and leaving role admins as DEFAULT_ADMIN_ROLE.",
+    "A custom `hasRole` override returns true if the caller has a special admin role, effectively making that role equivalent to every role check in the system.",
+    "OpenZeppelin AccessControl uses `onlyRole(getRoleAdmin(role))` (often DEFAULT_ADMIN_ROLE) for `grantRole`/`revokeRole`, so the bypass causes those checks to pass for the special admin role.",
+    "As a result, even when roles are frozen and delegation should be removed, the privileged admin can still directly grant/revoke roles, nullifying the freeze and constituting missing/ineffective access control relative to intended restrictions."
+  ],
+  "metadata": {
+    "solodit_id": "3551",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 4,
+    "tags": [
+      "Access Control"
+    ],
+    "ingested_at": "2026-02-18T17:46:13.127027+00:00",
+    "title": "M-6: Freezing roles in ERC721NFTProduct and ERC1155NFTProduct is moot",
+    "impact": "MEDIUM"
+  }
+}

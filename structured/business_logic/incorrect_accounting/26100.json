@@ -1,0 +1,57 @@
+{
+  "entry_id": "business_logic/incorrect_accounting#26100",
+  "category": "business_logic",
+  "subcategory": "incorrect_accounting",
+  "vulnerability_pattern": "Incorrect cross-context accounting of prepaid execution vs fallback reserves causes double-spending of a single gas budget, leading to insolvency when both primary execution and fallback draw from the same deposited amount without reserving/deducting fallback up front.",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Insolvency of the gas/WETH budget (e.g., Port wrapped native balance or AnycallConfig gas budget) due to double-charging execution and fallback against the same deposit; may force withdrawals to fail or drain reserves subsidizing users.",
+    "date": "2023-05",
+    "severity": "MEDIUM",
+    "entry_function": "_payExecutionGas / _payFallbackGas",
+    "steps": [
+      "User initiates a cross-chain action and deposits gas intended to cover execution and potential fallback.",
+      "On the executing chain, `_payExecutionGas` computes `minExecCost`, replenishes gas, and treats remaining deposited gas as surplus (accumulated fees or transferred to recipient), without deducting a reserved fallback portion from the original deposit.",
+      "The cross-chain execution fails (e.g., `anyExecute` returns false without a force revert), so fallback is later invoked on the opposite chain.",
+      "Fallback path `_payFallbackGas` withdraws/replenishes `minExecCost` from a shared reserve (e.g., Port WETH balance / AnycallConfig budget) even though the original deposit was already fully accounted/spent on the first chain, causing reserve insolvency over repeated occurrences."
+    ],
+    "code_snippet": "// root chain\nfunction _payExecutionGas(uint128 _depositedGas, uint128 _gasToBridgeOut, uint256 _initialGas, uint24 _fromChain) internal {\n    uint256 availableGas = _depositedGas - _gasToBridgeOut;\n    uint256 minExecCost = tx.gasprice * (MIN_EXECUTION_OVERHEAD + _initialGas - gasleft());\n\n    if (minExecCost > availableGas) {\n        _forceRevert();\n        return;\n    }\n\n    _replenishGas(minExecCost);\n    accumulatedFees += availableGas - minExecCost;\n}\n\n// branch chain\nfunction _payFallbackGas(uint32 _depositNonce, uint256 _initialGas) internal virtual {\n    IPort(localPortAddress).withdraw(address(this), address(wrappedNativeToken), minExecCost);\n    wrappedNativeToken.withdraw(minExecCost);\n    _replenishGas(minExecCost);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "A fallback path can be triggered after an attempted cross-chain execution (e.g., failure without being force-reverted), allowing both execution charging and fallback charging to occur for the same deposit lifecycle.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Accounting treats leftover deposited gas as fees/recipient payout without first reserving/deducting a minimum fallback reserve from the deposit, enabling the deposit to be effectively fully spent before fallback draws from reserves.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Any user can initiate cross-chain actions that include gas deposits; no privileged role is needed to reach the affected accounting paths.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Execution-gas payment logic computes a minimum execution cost, replenishes gas, and then accounts remaining deposited gas as surplus (fees or transfer), potentially exhausting the deposit from an accounting perspective.",
+    "Fallback-gas payment logic later withdraws/replenishes gas from a shared reserve/budget, rather than being bounded by an amount explicitly reserved from the original deposit at the time of execution accounting.",
+    "If both the execution attempt and a later fallback are charged for the same cross-chain operation, the system effectively pays out more gas than was deposited (double-spend of the gas budget).",
+    "Over repeated occurrences, this mismatch accumulates into insolvency of the reserve source (e.g., Port wrapped native balance or a gas budget pool), creating failed withdrawals or subsidized execution at the protocol's expense."
+  ],
+  "metadata": {
+    "solodit_id": "26100",
+    "source_link": "https://code4rena.com/reports/2023-05-maia",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T18:17:57.761321+00:00",
+    "title": "[M-31] Incorrect accounting logic for `fallback` gas will lead to insolvency",
+    "impact": "MEDIUM"
+  }
+}

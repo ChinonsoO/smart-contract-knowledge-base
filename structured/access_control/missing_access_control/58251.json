@@ -1,0 +1,63 @@
+{
+  "entry_id": "access_control/missing_access_control#58251",
+  "category": "access_control",
+  "subcategory": "missing_access_control",
+  "vulnerability_pattern": "Missing access control on downstream time-lock parameters allows a privileged caller to lock shared funds beyond the intended control window",
+  "exploit_instance": {
+    "protocol": "Pashov Audit Group",
+    "loss": "Administrative recovery rights are bypassed because assets can be locked in an external staking contract for a far-future duration, preventing retrieval even after the intended lock expiry",
+    "date": "",
+    "severity": "MEDIUM",
+    "entry_function": "TemporaryHoldings.execute(address to, bytes data, uint256 requiredApprove)",
+    "steps": [
+      "Become (or already be) the designated beneficiary allowed to call execute() before lockedUntil",
+      "Call execute() targeting a whitelisted staking/registry contract with calldata that stakes/extends using a very large duration parameter",
+      "Tokens from TemporaryHolding are approved and staked/locked in the target until a far-future lock end",
+      "After lockedUntil passes, admin regains execute permission but cannot unstake/recover because the downstream lock has not expired"
+    ],
+    "code_snippet": "function execute(address to, bytes calldata data, uint256 requiredApprove) public returns (bytes memory) {\n  require(_canExecute(msg.sender), \"Not allowed to execute\");\n  require(router.networkController().isAllowedVestedTarget(to), \"Target is not allowed\");\n  if (requiredApprove > 0) {\n    tSQD.approve(to, requiredApprove);\n  }\n  return to.functionCall(data);\n}\n\nfunction _canExecute(address executor) internal view override returns (bool) {\n  if (block.timestamp < lockedUntil) {\n    return executor == beneficiary;\n  }\n  return executor == admin;\n}\n\n// downstream target behavior\nuint128 lockStart = router.networkController().nextEpoch();\nuint128 lockEnd = lockStart + durationBlocks;"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Caller must be the beneficiary while block.timestamp < lockedUntil to pass _canExecute()",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "The downstream target contract (e.g., staking/registry) must be whitelisted as an allowed vested target",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "TemporaryHolding must have sufficient token balance and be able to approve the target for the desired amount",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "Downstream staking/locking logic must accept an arbitrarily large duration and enforce it independently of TemporaryHolding.lockedUntil",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The contract enforces who can call execute() based on time (beneficiary before lockedUntil, admin after).",
+    "execute() provides a generic call primitive to any whitelisted target and can also set token approvals for that target.",
+    "No validation is performed on the calldata parameters for sensitive downstream operations like stake/extend durations.",
+    "A beneficiary can choose a very large duration in the whitelisted staking target, causing tokens to be locked past lockedUntil, so admin control after lockedUntil cannot practically recover them."
+  ],
+  "metadata": {
+    "solodit_id": "58251",
+    "source_link": "https://github.com/pashov/audits/blob/master/team/md/Subsquid-security-review.md",
+    "quality_score": 4,
+    "tags": [
+      "Missing Check"
+    ],
+    "ingested_at": "2026-02-18T17:47:45.215811+00:00",
+    "title": "[M-03] User can lock tokens from the TemporaryHolding for an \"infinite\" amount of time",
+    "impact": "MEDIUM"
+  }
+}

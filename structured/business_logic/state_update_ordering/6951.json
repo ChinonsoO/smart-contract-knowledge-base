@@ -1,0 +1,57 @@
+{
+  "entry_id": "business_logic/state_update_ordering#6951",
+  "category": "business_logic",
+  "subcategory": "state_update_ordering",
+  "vulnerability_pattern": "State update ordering bug where a function advances a time/domain checkpoint without first accounting for accrued value since the previous checkpoint, causing cumulative accounting drift across repeated calls",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Incorrect interest accounting leading to misstated issuance/interest variables; potential misallocation or incorrect balances if downstream logic relies on accounted interest",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "TransitionLoanManager.add(address)",
+    "steps": [
+      "Call the add function when the current domain start differs from the current timestamp, causing the contract to advance the domain start checkpoint.",
+      "Because accrued interest since the prior domain start is not accounted before updating the checkpoint, the internal accounted-interest value becomes stale/incorrect.",
+      "Repeat add multiple times (e.g., adding loans in multiple transactions or across different timestamps), compounding the mismatch between real accrued interest and tracked accounted interest.",
+      "Downstream computations that depend on accounted interest/issuance parameters use the incorrect state, producing wrong interest distribution or reporting."
+    ],
+    "code_snippet": "function add(address loan_) external override nonReentrant {\n    ...\n    uint256 domainStart_ = domainStart;\n    uint256 accruedInterest;\n    if (domainStart_ == 0 || domainStart_ != block.timestamp) {\n        accruedInterest = getAccruedInterest();\n        domainStart = _uint48(block.timestamp);\n    }\n    ...\n    _updateIssuanceParams(issuanceRate += newRate_, accountedInterest + accruedInterest);\n}"
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "add is invoked at least twice across different timestamps or after time has advanced such that additional interest accrues between calls",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The function updates the domain/time checkpoint (domainStart) without first incorporating accrued interest since the previous checkpoint into accountedInterest",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "System behavior (e.g., issuance parameters or interest allocation) depends on accountedInterest being consistent with real accrued interest",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The function advances the global domain start when the stored checkpoint differs from the current timestamp.",
+    "Accrued interest since the last checkpoint is not incorporated before overwriting the checkpoint, so the stored accounted-interest value lags reality.",
+    "Repeated calls to the function across time cause the mismatch to accumulate, making accounting progressively incorrect.",
+    "A defensive fix is to snapshot accrued interest before updating the checkpoint and pass it into the issuance/accounting update, mirroring the canonical global-advance logic under stated preconditions (no late payments)."
+  ],
+  "metadata": {
+    "solodit_id": "6951",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/MapleV2.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Don't update state"
+    ],
+    "ingested_at": "2026-02-18T18:50:47.503952+00:00",
+    "title": "TransitionLoanManager.add does not account for accrued interest since last call",
+    "impact": "MEDIUM"
+  }
+}

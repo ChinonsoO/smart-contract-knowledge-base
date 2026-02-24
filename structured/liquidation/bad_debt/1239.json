@@ -1,0 +1,60 @@
+{
+  "entry_id": "liquidation/bad_debt#1239",
+  "category": "liquidation",
+  "subcategory": "bad_debt",
+  "vulnerability_pattern": "Flash Loan Manipulation of Impermanent Loss Calculations for Reserve Drainage",
+  "exploit_instance": {
+    "protocol": "Vader Protocol",
+    "loss": "Drain of protocol reserve funds up to LP position size",
+    "date": "2021-12",
+    "severity": "HIGH",
+    "entry_function": "VaderPoolV2.burn",
+    "steps": [
+      "Provide liquidity to pool and hold position to accrue IL protection eligibility (scales linearly to 100% over one year)",
+      "Flashloan large amount of pool asset and execute swap to unbalance reserves and artificially inflate impermanent loss calculation",
+      "Remove liquidity via burn function to claim compensation for the engineered IL from protocol reserve",
+      "Re-add liquidity to restore original position and rebalance pool to repay flashloan",
+      "Retain profit from IL compensation payout minus swap fees and slippage"
+    ],
+    "code_snippet": "function calculateLoss(address token, uint256 liquidity) internal view returns (uint256 loss) {\n  (uint256 reserve0, uint256 reserve1) = getReserves(token);\n  // IL calculated based on manipulable spot reserves\n  loss = VaderMath.calculateImpermanentLoss(reserve0, reserve1, amount0, amount1);\n  reserve.reimburseImpermanentLoss(msg.sender, loss);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Pool reserves must be manipulable via flash loan (sufficient liquidity exists for large trades)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "IL protection payout exceeds flash loan fees, swap slippage, and trading costs",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "LP position held long enough to qualify for partial or full IL protection (up to 100% after one year)",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "IL protection refund amount is calculated based on current pool spot reserves at time of withdrawal",
+    "Flash loans enable temporary manipulation of pool spot reserves without upfront capital requirement",
+    "Manipulated reserves produce artificially inflated impermanent loss calculations that do not reflect true economic loss",
+    "Attacker claims compensation for non-existent losses from protocol reserve, effectively creating bad debt",
+    "Attack profitability scales with LP position size and IL protection accrual rate, threatening total reserve drainage"
+  ],
+  "metadata": {
+    "solodit_id": "1239",
+    "source_link": "https://code4rena.com/reports/2021-12-vader",
+    "quality_score": 4,
+    "tags": [
+      "Flash Loan",
+      "Lending Pool"
+    ],
+    "ingested_at": "2026-02-19T01:01:58.077480+00:00",
+    "title": "[H-06] LPs of VaderPoolV2 can manipulate pool reserves to extract funds from the reserve.",
+    "impact": "HIGH"
+  }
+}

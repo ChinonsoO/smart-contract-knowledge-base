@@ -1,0 +1,60 @@
+{
+  "entry_id": "vault_yield/share_inflation#1544",
+  "category": "vault_yield",
+  "subcategory": "share_inflation",
+  "vulnerability_pattern": "ERC4626 vault mint function incorrectly mints asset amount instead of share amount, causing share inflation when vault has accrued yield",
+  "exploit_instance": {
+    "protocol": "Tribe",
+    "loss": "Vault asset drain via share inflation arbitrage",
+    "date": "2022-02",
+    "severity": "HIGH",
+    "entry_function": "mint(uint256 shares, address to)",
+    "steps": [
+      "Attacker identifies vault state where totalAssets exceeds totalSupply (yield accrued)",
+      "Attacker calls mint(shares=X) which calculates required assets via previewMint",
+      "Contract transfers correct asset amount but mints asset amount worth of shares instead of X shares",
+      "Attacker receives disproportionately high share count (inflated shares) relative to assets deposited",
+      "Attacker redeems inflated shares for proportional share of total assets, extracting profit and draining vault"
+    ],
+    "code_snippet": "function mint(uint256 shares, address to) public virtual returns (uint256 amount) {\n    amount = previewMint(shares);\n    asset.safeTransferFrom(msg.sender, address(this), amount);\n    _mint(to, amount); // Bug: should mint `shares`, not `amount`\n    emit Deposit(msg.sender, to, amount, shares);\n    afterDeposit(amount, shares);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "totalAssets > totalSupply (vault has accumulated yield)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "mint function is publicly accessible without restrictions",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Exchange rate between shares and assets diverges from 1:1",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "ERC4626 mint function allows users to specify exact shares to mint in exchange for proportional assets",
+    "Implementation error passes the calculated asset amount to _mint instead of the requested share amount",
+    "When vault has accrued yield, the asset amount required exceeds the share amount (price > 1)",
+    "User receives more shares than entitled to, creating an accounting discrepancy and inflating total supply",
+    "Attacker exploits inflated share balance to redeem for disproportionate share of total assets, enabling drainage through repeated cycles"
+  ],
+  "metadata": {
+    "solodit_id": "1544",
+    "source_link": "https://code4rena.com/reports/2022-02-tribe-turbo",
+    "quality_score": 4,
+    "tags": [
+      "ERC4626",
+      "Share Inflation"
+    ],
+    "ingested_at": "2026-02-19T05:07:39.635459+00:00",
+    "title": "[H-01] ERC4626 mint uses wrong `amount`",
+    "impact": "HIGH"
+  }
+}

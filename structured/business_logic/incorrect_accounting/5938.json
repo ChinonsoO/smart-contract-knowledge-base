@@ -1,0 +1,63 @@
+{
+  "entry_id": "business_logic/incorrect_accounting#5938",
+  "category": "business_logic",
+  "subcategory": "incorrect_accounting",
+  "vulnerability_pattern": "Unprivileged state-changing inventory rotation enables griefing that disrupts accounting/state availability without incurring meaningful economic cost",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Denial of service to staking operations: funds inventory can be repeatedly rotated to keep holdings unavailable for intended staking workflow (no direct theft required)",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "batchRotateLPTokens(address[],LPToken[][],LPToken[][],uint256[][])",
+    "steps": [
+      "Acquire the minimal required LP balance by temporarily depositing underlying value to mint the gating token (then optionally withdrawing later).",
+      "Call the public batch rotation function with chosen vaults and token rotation parameters to move/rotate inventory across targets.",
+      "Repeat rotations frequently to keep inventory in motion/unavailable, preventing the manager/automation from staking funds as expected."
+    ],
+    "code_snippet": "function batchRotateLPTokens(\n    address[] calldata _stakingFundsVaults,\n    LPToken[][] calldata _oldLPTokens,\n    LPToken[][] calldata _newLPTokens,\n    uint256[][] calldata _amounts\n) external {\n    uint256 numOfRotations = _stakingFundsVaults.length;\n    require(numOfRotations > 0, \"Empty arrays\");\n    require(numOfRotations == _oldLPTokens.length, \"Inconsistent arrays\");\n    require(numOfRotations == _newLPTokens.length, \"Inconsistent arrays\");\n    require(numOfRotations == _amounts.length, \"Inconsistent arrays\");\n    require(lpTokenETH.balanceOf(msg.sender) >= 0.5 ether, \"No common interest\");\n    for (uint256 i; i < numOfRotations; ++i) {\n        StakingFundsVault(payable(_stakingFundsVaults[i])).batchRotateLPTokens(_oldLPTokens[i], _newLPTokens[i], _amounts[i]);\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Caller can invoke the rotation entrypoint without privileged role checks (only a balance gate applies).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Caller can satisfy the balance threshold with low/no lasting cost by minting and later burning the gating token (threshold does not represent long-term stake or meaningful slashing risk).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Rotations materially affect whether pooled inventory is positioned/available for the intended staking workflow (i.e., rotation changes operational readiness rather than being a no-op).",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "There exists an operational window where inventory must remain stable/usable for staking; repeated rotations within/around that window can disrupt utilization even if some movements are time-limited by design.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The entry function permits any external caller to trigger batch rotations across multiple vaults, so a non-owner can repeatedly mutate operational state.",
+    "The only anti-griefing control is a minimum balance of a gating token, but that token can be obtained and later redeemed, so it does not reliably indicate long-term aligned interest.",
+    "Because the operation can be invoked repeatedly, an attacker can keep rotating inventory to interfere with the system's ability to allocate funds for staking when needed.",
+    "This yields a business-logic denial of service impacting staking availability/accounting of deployable inventory, even without direct value extraction, matching an incorrect-accounting/availability griefing pattern."
+  ],
+  "metadata": {
+    "solodit_id": "5938",
+    "source_link": "https://code4rena.com/reports/2022-11-stakehouse",
+    "quality_score": 5,
+    "tags": [
+      "Admin",
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T18:20:57.222461+00:00",
+    "title": "[M-30] Giant pools are prone to user griefing, preventing their holdings from being staked",
+    "impact": "MEDIUM"
+  }
+}

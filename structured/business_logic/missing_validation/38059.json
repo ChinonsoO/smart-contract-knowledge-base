@@ -1,0 +1,58 @@
+{
+  "entry_id": "business_logic/missing_validation#38059",
+  "category": "business_logic",
+  "subcategory": "missing_validation",
+  "vulnerability_pattern": "Missing validation and access control in a configuration update that lets any caller write arbitrary referral configuration for arbitrary accounts (wrong key/value association), enabling unauthorized state changes that later drive fee/bonus distribution",
+  "exploit_instance": {
+    "protocol": "Codehawks",
+    "loss": "Incorrect referral bonus/platform-fee allocation (attacker can self-assign referrer/authority rates, obtain excessive discounts, or sabotage others' referral settings; also enables front-run modification before referral-dependent actions)",
+    "date": "unknown",
+    "severity": "HIGH",
+    "entry_function": "SystemConfig::updateReferrerInfo",
+    "steps": [
+      "Attacker calls `updateReferrerInfo` and supplies an arbitrary `referrer` address plus chosen `referrerRate` and `authorityRate` values.",
+      "Due to missing validation, the contract writes `referralInfoMap[referrer] = ReferralInfo(referrer, referrerRate, authorityRate)` (i.e., uses `referrer` as the mapping key and also stores it as the `referrer` field), regardless of who is calling and regardless of the intended referred/authority address.",
+      "When a victim later calls `createTaker`, `_updateReferralBonus` reads `referralInfoMap[msg.sender]`; the victim\u2019s referral parameters can be absent/incorrect, or the attacker can front-run by rewriting rates to change the resulting bonus/fee split at execution time."
+    ],
+    "code_snippet": "function updateReferrerInfo(address referrer, uint256 referrerRate, uint256 authorityRate) external {\n    // missing: require(msg.sender == referrer) and missing: authority parameter / correct mapping key\n    referralInfoMap[referrer] = ReferralInfo({\n        referrer: referrer,\n        referrerRate: referrerRate,\n        authorityRate: authorityRate\n    });\n}\n\n// later during createTaker:\n// ReferralInfo memory info = referralInfoMap[msg.sender];"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "`updateReferrerInfo` is callable by any address and does not enforce `msg.sender` as the referrer or otherwise authorize who can write a given mapping entry",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "`createTaker` / `_updateReferralBonus` uses `referralInfoMap[msg.sender]` (taker address) to compute referral allocation, so incorrect or attacker-controlled entries affect outcomes",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "An attacker can front-run a user's `createTaker` by submitting a competing `updateReferrerInfo` transaction to change referral rates before the victim transaction executes",
+      "required": false,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The referral configuration is stored in a mapping that is later consumed to determine fee/bonus allocation.",
+    "The update function allows arbitrary inputs for `referrer`, `referrerRate`, and `authorityRate` and does not validate caller intent or relationship between caller and the data being written.",
+    "The mapping is populated using the `referrer` as both the key and the stored `referrer` field, which mismatches the stated expectation that entries should be keyed by the referred user (taker) and contain the actual referrer plus rates.",
+    "Because `_updateReferralBonus` reads `referralInfoMap[msg.sender]`, any mismatch in how keys are written vs. read leads to missing/incorrect referral data and can be exploited by attackers to self-benefit or to sabotage others, including via transaction ordering (front-running)."
+  ],
+  "metadata": {
+    "solodit_id": "38059",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 4,
+    "tags": [
+      "Access Control",
+      "Validation",
+      "msgSender"
+    ],
+    "ingested_at": "2026-02-18T18:42:34.609864+00:00",
+    "title": "Incorrect set up and logic of `referralInfoMap` in `SystemConfig::updateReferrerInfo` function",
+    "impact": "HIGH"
+  }
+}

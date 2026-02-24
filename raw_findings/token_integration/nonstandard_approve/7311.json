@@ -1,0 +1,119 @@
+{
+  "assignment": {
+    "category": "token_integration",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "token_integration.nonstandard_approve"
+    ],
+    "subcategory": "nonstandard_approve"
+  },
+  "finding": {
+    "auditfirm_id": "6",
+    "auditfirms_auditfirm": {
+      "logo_square": "spearbit_square.png",
+      "name": "Spearbit"
+    },
+    "bookmarked": false,
+    "content": "## Severity: Medium Risk\n\n## Context\n- `ERC4626Router.sol#L49-58`\n- `ERC4626RouterBase.sol#L47`\n- `ERC4626RouterBase.sol#L60`\n\n## Description\nThe intention of the `ERC4626Router.sol` functions is that they are approval-less ways to deposit and redeem:\n\n> For the below, no approval needed, assumes vault is already max approved.\n\nAs long as the user has approved the `TRANSFER_PROXY` for WETH, this works for the `depositToVault` function:\n- WETH is transferred from the user to the router with `pullTokens`.\n- The router approves the vault for the correct amount of WETH.\n- `vault.deposit()` is called, which uses `safeTransferFrom` to transfer WETH from the router into the vault.\n\nHowever, for the `redeemMax` function, it doesn't work:\n- Approves the vault to spend the router's WETH.\n- `vault.redeem()` is called, which tries to transfer vault tokens from the router to the vault, and then mints withdraw proxy tokens to the receiver.\n\nThis error occurs assuming that the vault tokens would be burned, in which case the logic would work. But since they are transferred into the vault until the end of the epoch, we require approvals.\n\nThe same issue also exists in these two functions in `ERC4626RouterBase.sol`:\n- `redeem()`: this is where the incorrect approval lives, so the same issue occurs when it is called directly.\n- `withdraw()`: the same faulty approval exists in this function.\n\n## Recommendation\n`redeemMax` should follow the same flow as `deposit` to make this work:\n- `redeemMax` should `pullTokens` to pull the vault tokens from the user.\n- The router should approve the vault to spend its own tokens, not WETH.\n- Then we can call `vault.redeem()` and it will work as intended.\n\nBoth the `ERC4626RouterBase` functions should change the approval to be vault tokens rather than WETH:\n```diff\n- ERC20(vault.asset()).safeApprove(address(vault), amount);\n+ vault.safeApprove(address(vault), amount);\n```",
+    "contest_id": "",
+    "contest_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Astaria-Spearbit-Security-Review.pdf",
+    "contest_prize_txt": "",
+    "finders_count": 4,
+    "firm_logo_square": "spearbit_square.png",
+    "firm_name": "Spearbit",
+    "general_score": 5,
+    "github_link": "",
+    "id": "7311",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Zach Obront"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Sawmon and Natalie"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Blockdev"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Noah Marconi"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "WETH"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "ERC4626"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Approve"
+        }
+      }
+    ],
+    "kind": "PDF",
+    "pdf_link": "https://solodit-bucket.s3.amazonaws.com/storage/reports/spearbit/Astaria-Spearbit-Security-Review.pdf",
+    "pdf_page_from": 34,
+    "protocol_id": "41",
+    "protocol_name": "Astaria",
+    "protocols_protocol": {
+      "name": "Astaria",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "RWA"
+          },
+          "score": 1
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Staking Pool"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "NFT Lending"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "multiple-erc4626router-and-erc4626routerbase-functions-will-always-revert-spearbit-astaria-pdf",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Astaria-Spearbit-Security-Review.pdf",
+    "sponsor_link": "",
+    "sponsor_name": "",
+    "summary": "\nThis bug report is about the ERC4626Router.sol and ERC4626RouterBase.sol functions not working as intended. The intention of the functions is to allow deposit and redemption of funds without needing an approval, but this is not working as expected.\n\nThe depositToVault function works as intended, with WETH being transferred from the user to the router, then the router approving the vault for the correct amount of WETH, and finally vault.deposit() being called to transfer the WETH from the router into the vault.\n\nHowever, the redeemMax function does not work as expected. The router approves the vault to spend its WETH, then vault.redeem() is called, which tries to transfer vault tokens from the router to the vault, and then mints the withdraw proxy tokens to the receiver. This does not work because the vault tokens need to be approved for transfer.\n\nThe same issue exists in the redeem() and withdraw() functions in ERC4626RouterBase.sol.\n\nThe recommendation is that the redeemMax function should follow the same flow as depositToVault, and that the ERC4626RouterBase functions should change the approval to be vault tokens rather than WETH.",
+    "title": "Multiple ERC4626Router and ERC4626RouterBase functions will always revert"
+  }
+}

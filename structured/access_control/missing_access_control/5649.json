@@ -1,0 +1,63 @@
+{
+  "entry_id": "access_control/missing_access_control#5649",
+  "category": "access_control",
+  "subcategory": "missing_access_control",
+  "vulnerability_pattern": "Publicly callable order-validation endpoint performs stateful nonce consumption without authorization, enabling third parties to invalidate other users' signed orders (missing access control on order invalidation).",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Griefing/DoS: attacker can invalidate market makers' presigned orders, causing auction transactions to fail and disrupting execution.",
+    "date": "2022-11",
+    "severity": "HIGH",
+    "entry_function": "checkOrder()",
+    "steps": [
+      "Monitor the mempool for transactions calling the auction functions that rely on a presigned order (e.g., withdrawAuction() or depositAuction()).",
+      "Extract the order data (including trader address and nonce) from the pending transaction calldata.",
+      "Front-run by calling checkOrder() with the same order so that _useNonce() marks the nonce as used.",
+      "Let the victim's auction transaction execute; it now fails because the nonce has already been consumed/invalidated."
+    ],
+    "code_snippet": "https://github.com/sherlock-audit/2022-11-opyn/blob/main/crab-netting/src/CrabNetting.sol#L447-L476\nhttps://github.com/sherlock-audit/2022-11-opyn/blob/main/crab-netting/src/CrabNetting.sol#L756-L759"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "The order-checking function is externally callable by any address and lacks authorization checks before consuming the order nonce.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attacker must observe the victim's pending transaction and front-run it so the nonce is consumed first.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Orders use a single-use nonce scheme where a consumed nonce permanently invalidates further use of the associated order.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker can afford the gas/premium to front-run; no direct fund theft is required for impact.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Order validation calls a nonce-consumption routine that writes to contract state to mark the nonce as used.",
+    "The same nonce is required by auction entrypoints, so consuming it elsewhere makes the auction call revert/fail.",
+    "Because the nonce-consuming validation is callable by anyone, an attacker can trigger the state change for someone else's order.",
+    "Mempool monitoring plus front-running lets the attacker invalidate the exact order the victim is about to use, creating a reliable griefing/DoS vector."
+  ],
+  "metadata": {
+    "solodit_id": "5649",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 4,
+    "tags": [
+      "Access Control"
+    ],
+    "ingested_at": "2026-02-18T17:47:16.267808+00:00",
+    "title": "H-4: Orders from other market makers can be invalidated",
+    "impact": "HIGH"
+  }
+}

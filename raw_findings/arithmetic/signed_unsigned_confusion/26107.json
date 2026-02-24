@@ -1,0 +1,93 @@
+{
+  "assignment": {
+    "category": "arithmetic",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "arithmetic.signed_unsigned_confusion"
+    ],
+    "subcategory": "signed_unsigned_confusion"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\n### Lines of code\n\n<https://github.com/code-423n4/2023-05-maia/blob/main/src/ulysses-omnichain/RootBridgeAgent.sol#L684><br><https://github.com/code-423n4/2023-05-maia/blob/main/src/ulysses-omnichain/RootBridgeAgent.sol#L728>\n\n### Vulnerability details\n\nBoth `RootBridgeAgent._gasSwapIn()` and `RootBridgeAgent._gasSwapOut()` do not negate the negative returned value of `UniswapV3Pool.swap()` before casting to `uint256`. That will cause the parent functions `anyExecute()` and `_manageGasOut()` to revert on overflow when casting return values of `_gasSwapIn()` and `_gasSwapOut()` with `SafeCastLib.toUint128()`.\n\n### Impact\n\nSeveral external functions in `RootBridgeAgent` (such as `anyExecute()`,  `callOut()`, `callOutAndBridge()`, `callOutAndBridgeMultiple()`, etc) are affected by this issue. That means `RootBridgeAgent` will not function properly at all, causing a DoS of the Ulysses Omnichain.\n\n### Detailed Explanation\n\n`UniSwapV3Pool.swap()` returns a negative value for exact input swap (see [documentation](<https://docs.uniswap.org/contracts/v3/reference/core/UniswapV3Pool#swap>)).\n\nThis is evident in UniswapV3's `SwapRouter.sol`, which shows that the returned value is negated before casting to `uint256`.\n\n<https://github.com/Uniswap/v3-periphery/blob/main/contracts/SwapRouter.sol#L111>\n\n```Solidity\n    function exactInputInternal(\n        uint256 amountIn,\n        address recipient,\n        uint160 sqrtPriceLimitX96,\n        SwapCallbackData memory data\n    ) private returns (uint256 amountOut) { \n        ...\n\n        (int256 amount0, int256 amount1) =\n            getPool(tokenIn, tokenOut, fee).swap(\n                recipient,\n                zeroForOne,\n                amountIn.toInt256(),\n                sqrtPriceLimitX96 == 0\n                    ? (zeroForOne ? TickMath.MIN_SQRT_RATIO + 1 : TickMath.MAX_SQRT_RATIO - 1)\n                    : sqrtPriceLimitX96,\n                abi.encode(data)\n            );\n\n        //@audit return values amount0 and amount1 are negated before casting to uint256\n        return uint256(-(zeroForOne ? amount1 : amount0));\n    }\n```\n\nHowever, both `RootBridgeAgent._gasSwapIn()` and `RootBridgeAgent._gasSwapOut()` do not negate the returned value before casting to `uint256`.\n\n```Solidity\n    function _gasSwapIn(uint256 _amount, uint24 _fromChain) internal returns (uint256) {\n        ...\n\n        try IUniswapV3Pool(poolAddress).swap(\n            address(this),\n            zeroForOneOnInflow,\n            int256(_amount),\n            sqrtPriceLimitX96,\n            abi.encode(SwapCallbackData({tokenIn: gasTokenGlobalAddress}))\n        ) returns (int256 amount0, int256 amount1) {\n            //@audit missing negation of amount0/amount1 before casting to uint256\n            return uint256(zeroForOneOnInflow ? amount1 : amount0);\n        } catch (bytes memory) {\n            _forceRevert();\n            return 0;\n        }\n    }\n\n     function _gasSwapOut(uint256 _amount, uint24 _toChain) internal returns (uint256, address) {\n        ...\n\n        //Swap imbalanced token as long as we haven't used the entire amountSpecified and haven't reached the price limit\n        (int256 amount0, int256 amount1) = IUniswapV3Pool(poolAddress).swap(\n            address(this),\n            !zeroForOneOnInflow,\n            int256(_amount),\n            sqrtPriceLimitX96,\n            abi.encode(SwapCallbackData({tokenIn: address(wrappedNativeToken)}))\n        );\n\n        //@audit missing negation of amount0/amount1 before casting to uint256\n        return (uint256(!zeroForOneOnInflow ? amount1 : amount0), gasTokenGlobalAddress);\n    }\n```\n\nIn `anyExecute()` and `_manageGasOut()` , both return value of `_gasSwapIn()` and `_gasSwapOut()` are converted using `SafeCastLib.toUint128()`. That means, these calls will revert due to overflow, as casting a negative `uint256` value to `uint256` will result in a large value exceeding `uint128`.\n\n<https://github.com/code-423n4/2023-05-maia/blob/main/src/ulysses-omnichain/RootBridgeAgent.sol#L884-L886>\n\n```Solidity\n    function anyExecute(bytes calldata data)\n        external\n        virtual\n        requiresExecutor\n        returns (bool success, bytes memory result)\n    {\n        ...\n            //@audit SafeCastLib.toUint128() will revert due to large return value from _gasSwapIn()\n            //Swap in all deposited Gas\n            _userFeeInfo.depositedGas = _gasSwapIn(\n                uint256(uint128(bytes16(data[data.length - PARAMS_GAS_IN:data.length - PARAMS_GAS_OUT]))), fromChainId\n            ).toUint128();\n    }\n```\n\n<https://github.com/code-423n4/2023-05-maia/blob/main/src/ulysses-omnichain/RootBridgeAgent.sol#L757-L767>\n\n```Solidity\n    function _manageGasOut(uint24 _toChain) internal returns (uint128) {\n        ...\n\n        if (_initialGas > 0) {\n            if (userFeeInfo.gasToBridgeOut <= MIN_FALLBACK_RESERVE * tx.gasprice) revert InsufficientGasForFees();\n            (amountOut, gasToken) = _gasSwapOut(userFeeInfo.gasToBridgeOut, _toChain);\n        } else {\n            if (msg.value <= MIN_FALLBACK_RESERVE * tx.gasprice) revert InsufficientGasForFees();\n            wrappedNativeToken.deposit{value: msg.value}();\n            (amountOut, gasToken) = _gasSwapOut(msg.value, _toChain);\n        }\n\n        IPort(localPortAddress).burn(address(this), gasToken, amountOut, _toChain);\n\n        //@audit SafeCastLib.toUint128() will revert due to large return value from _gasSwapOut()\n        return amountOut.toUint128();\n    }\n```\n\n### Proof of Concept\n\nFirst, simulate a negative return value by adding the following line to `MockPool.swap()` in [RootTest.t.sol#L1916](https://github.com/code-423n4/2023-05-maia/blob/main/test/ulysses-omnichain/RootTest.t.sol#L1916):\n\n```Solidity\n        //@audit simulate UniSwapV3Pool negative return value\n        return (-amount0, -amount1);\n```\n\nThen, run `RootTest.testCallOutWithDeposit()`, which will demonstrate that `swap()` will cause an overflow to revert `CoreRootRouter.addBranchToBridgeAgent()`, preventing `RootTest.setUp()` from completing.\n\n### Recommended Mitigation Steps\n\nNegate the return values of `UniswapV3Pool.swap()` in `RootBridgeAgent._gasSwapIn()` and `RootBridgeAgent._gasSwapOut()` before casting to `uint256`.\n\n### Assessed type\n\nDoS\n\n**[0xBugsy (Maia) confirmed and commented](https://github.com/code-423n4/2023-05-maia-findings/issues/262#issuecomment-1655931922):**\n > We recognize the audit's findings on Anycall Gas Management. These will not be rectified due to the upcoming migration of this section to LayerZero.\n> \n\n***\n\n",
+    "contest_id": "242",
+    "contest_link": "https://code4rena.com/reports/2023-05-maia",
+    "contest_prize_txt": "$300,500 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 5,
+    "github_link": "https://github.com/code-423n4/2023-05-maia-findings/issues/262",
+    "id": "26107",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "peakbolt"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Signed/Unsigned"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "DOS"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "922",
+    "protocol_name": "Maia DAO Ecosystem",
+    "protocols_protocol": {
+      "name": "Maia DAO Ecosystem",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 202630.75
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 202630.75
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquidity manager"
+          },
+          "score": 202630.75
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Staking Pool"
+          },
+          "score": 202630.75
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-38-dos-of-rootbridgeagent-due-to-missing-negation-of-return-values-for-uniswapv3poolswap-code4rena-maia-dao-ecosystem-maia-dao-ecosystem-git",
+    "source_link": "https://code4rena.com/reports/2023-05-maia",
+    "sponsor_link": "",
+    "sponsor_name": "Maia DAO Ecosystem",
+    "summary": "\nA bug has been identified in the Ulysses Omnichain's RootBridgeAgent.sol code, which can cause a Denial of Service (DoS) of the Ulysses Omnichain. This bug occurs when the return value of the UniswapV3Pool.swap() function is not negated before casting to uint256 in the RootBridgeAgent._gasSwapIn() and RootBridgeAgent._gasSwapOut() functions. This causes the parent functions anyExecute() and _manageGasOut() to revert on overflow when casting return values of _gasSwapIn() and _gasSwapOut() with SafeCastLib.toUint128(). \n\nSeveral external functions in RootBridgeAgent are affected by this issue, including anyExecute(), callOut(), callOutAndBridge(), callOutAndBridgeMultiple(), etc. This means RootBridgeAgent will not function properly at all, resulting in a DoS of the Ulysses Omnichain.\n\nThe issue can be simulated by adding a line of code to MockPool.swap() in RootTest.t.sol#L1916. Running RootTest.testCallOutWithDeposit() will demonstrate that swap() will cause an overflow to revert CoreRootRouter.addBranchToBridgeAgent(), preventing RootTest.setUp() from completing.\n\nThe recommended mitigation steps for this issue are to negate the return values of UniswapV3Pool.swap() in RootBridgeAgent._gasSwapIn() and RootBridgeAgent._gasSwapOut() before casting to uint256. However, this bug will not be rectified due to the upcoming migration of this section to LayerZero.",
+    "title": "[M-38] DoS of `RootBridgeAgent` due to missing negation of return values for `UniswapV3Pool.swap()`"
+  }
+}

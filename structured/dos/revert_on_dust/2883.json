@@ -1,0 +1,66 @@
+{
+  "entry_id": "dos/revert_on_dust#2883",
+  "category": "dos",
+  "subcategory": "revert_on_dust",
+  "vulnerability_pattern": "Front-running Rebase Distribution with Immediate Unstake",
+  "exploit_instance": {
+    "protocol": "Yieldy",
+    "loss": "Rebase reward extraction without lock-up exposure",
+    "date": "2022-06",
+    "severity": "MEDIUM",
+    "entry_function": "stake",
+    "steps": [
+      "Call stake() one block before epoch end time to deposit without triggering rebase",
+      "Receive warm-up position storing deposit value as credits",
+      "Call instantUnstakeCurve() in next block after epoch end to trigger rebase distribution",
+      "Unstake using warm-up credits which now reflect post-rebase value including rewards",
+      "Exit with original principal plus rebase yield after minimal holding period"
+    ],
+    "code_snippet": "warmUpBalance = userWarmInfo.credits // L537-L539: Credits appreciate with rebase even during warm-up"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "warmUpPeriod is greater than 0 (warm-up mechanism active)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Stake transaction occurs within one block of epoch end time",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "instantUnstakeCurve function is callable without withdrawal delay",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Pending rebase rewards are available for distribution",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The stake function only triggers rebase when epoch.endTime <= block.timestamp, allowing deposits immediately before epoch end to bypass rebase",
+    "Deposits enter warm-up state where credits represent the stake and will appreciate with future rebase distributions",
+    "Calling instantUnstake after epoch end forces the pending rebase to execute, distributing rewards to all credit holders",
+    "The unstake logic retrieves funds using userWarmInfo.credits rather than userWarmInfo.amount, capturing the post-rebase value",
+    "This enables users to receive rebase rewards despite holding the position for less than one block, bypassing the intended warm-up lock period"
+  ],
+  "metadata": {
+    "solodit_id": "2883",
+    "source_link": "https://code4rena.com/reports/2022-06-yieldy",
+    "quality_score": 4,
+    "tags": [
+      "Dust",
+      "Front-Running"
+    ],
+    "ingested_at": "2026-02-18T23:48:04.367550+00:00",
+    "title": "[M-08] Rebases can be frontrun with very little token downtime even when warmUpPeriod > 0",
+    "impact": "MEDIUM"
+  }
+}

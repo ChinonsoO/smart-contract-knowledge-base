@@ -1,0 +1,58 @@
+{
+  "entry_id": "reentrancy/cross_contract_reentrancy#7230",
+  "category": "reentrancy",
+  "subcategory": "cross_contract_reentrancy",
+  "vulnerability_pattern": "Arbitrary Cross-Contract Call with Prior Allowance Granting",
+  "exploit_instance": {
+    "protocol": "Connext",
+    "loss": "Theft of all unclaimed/residual token balances held in Executor contract",
+    "date": "N/A",
+    "severity": "HIGH",
+    "entry_function": "execute",
+    "steps": [
+      "Attacker initiates cross-chain transfer with _args.to set to a token contract address and _args.callData encoding ERC20.approve(attacker, type(uint256).max)",
+      "Executor grants allowance to the specified _args.to address (token contract) and executes the external call with the malicious calldata",
+      "The external call invokes token.approve(), setting infinite allowance for the attacker to spend Executor's tokens",
+      "Attacker calls transferFrom() to drain all residual tokens from the Executor contract"
+    ],
+    "code_snippet": "calldata = abi.encodeWithSelector(ERC20.approve.selector, exploiter, type(uint256).max);\nargs.to = tokenAddress;"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Executor contract holds unclaimed token balances (residual funds from previous transfers)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "No validation on _args.to destination address allowing arbitrary external contract calls",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "User-controlled _args.callData permits arbitrary function selector execution",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The Executor contract accumulates residual tokens from cross-chain transfers that remain unclaimed by recipients",
+    "The execute function grants ERC20 allowance to an arbitrary _args.to address specified by the transaction initiator",
+    "The function subsequently performs an external call to _args.to with user-supplied _args.callData without validation of the target or calldata content",
+    "An attacker can specify a token contract as _args.to and encode an approve() call granting infinite allowance to the attacker's address",
+    "This allows the attacker to subsequently transfer all residual tokens from the Executor using standard ERC20 transferFrom() operations"
+  ],
+  "metadata": {
+    "solodit_id": "7230",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Connext-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "External Call"
+    ],
+    "ingested_at": "2026-02-19T02:39:24.777780+00:00",
+    "title": "Malicious call data can steal unclaimed tokens in the Executor contract",
+    "impact": "HIGH"
+  }
+}

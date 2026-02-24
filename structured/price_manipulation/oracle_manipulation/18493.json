@@ -1,0 +1,60 @@
+{
+  "entry_id": "price_manipulation/oracle_manipulation#18493",
+  "category": "price_manipulation",
+  "subcategory": "oracle_manipulation",
+  "vulnerability_pattern": "Read-only reentrancy causing state desynchronization in composite oracle queries",
+  "exploit_instance": {
+    "protocol": "Blueberry",
+    "loss": "Premature liquidation of user collateral positions due to manipulated price data",
+    "date": "2023-04",
+    "severity": "HIGH",
+    "entry_function": "getPrice",
+    "steps": [
+      "Attacker obtains flash loan and deposits large capital into vault pool triggering callback mechanism",
+      "Vault returns excess ETH to attacker contract before updating internal token balance state",
+      "Reentrant callback queries oracle which reads stale token balances but updated total supply",
+      "Oracle returns artificially deflated price enabling liquidation of positions at false valuations"
+    ],
+    "code_snippet": "function getPrice(address pair) external view override returns (uint256) { ... (address[] memory tokens, uint256[] memory balances, ) = vault.getPoolTokens(poolId); ... uint256 totalSupply = pool.totalSupply(); ... return fairLpPrice; }"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Vault must be in intermediate state where total supply is incremented but token balances are not yet synchronized",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker contract must be able to receive ETH callbacks or equivalent reentrancy triggers from the vault",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Flash loan capital must be sufficient to significantly alter pool supply metrics relative to total liquidity",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Oracle price calculation derives value from ratio of token balances to total supply",
+    "Vault state updates occur non-atomically with external calls between supply and balance updates",
+    "Reentrancy during this window permits reading inconsistent state across dependent data sources",
+    "Desynchronized inputs produce artificially deflated price valuations",
+    "Downstream protocol logic executes irreversible liquidation actions based on corrupted oracle data"
+  ],
+  "metadata": {
+    "solodit_id": "18493",
+    "source_link": "https://github.com/sherlock-audit/2023-04-blueberry-judging/issues/141",
+    "quality_score": 5,
+    "tags": [
+      "Flash Loan",
+      "Oracle",
+      "Read-only Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T01:42:24.909106+00:00",
+    "title": "H-13: `BalancerPairOracle` can be manipulated using read-only reentrancy",
+    "impact": "HIGH"
+  }
+}

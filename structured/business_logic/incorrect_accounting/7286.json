@@ -1,0 +1,65 @@
+{
+  "entry_id": "business_logic/incorrect_accounting#7286",
+  "category": "business_logic",
+  "subcategory": "incorrect_accounting",
+  "vulnerability_pattern": "Incorrect accounting and state attribution due to an unprotected refinancing/buyout entrypoint that mints a deterministic position identifier to an attacker-controlled recipient, enabling preemption (front-run) that blocks the intended actor and redirects future cashflows",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Denial of service of the vault-initiated buyout and mis-accounting of ownership: attacker mints the intended new position to themselves, causing the vault call to revert (already minted) and redirecting future interest/settlement proceeds to the attacker-controlled owner",
+    "date": "",
+    "severity": "HIGH",
+    "entry_function": "LienToken.buyoutLien",
+    "steps": [
+      "A vault prepares a buyout/refinance and (off-chain) signs/constructs parameters that will be sent via VaultImplementation.buyoutLien, expecting a new position to be minted to the vault\u2019s recipient.",
+      "An attacker calls the public buyout endpoint first (optionally front-running) with the same effective encumber/lien fields but sets the receiver to themselves; the function does not validate the provided 'incoming' authorization/signature and thus accepts attacker-supplied parameters.",
+      "The contract mints the deterministic new lien/position identifier to the attacker, replaces/burns the old lien as usual, and records ownership such that future payments/settlements are owed to attacker as ownerOf(newLienId).",
+      "When the vault later calls VaultImplementation.buyoutLien, it fails because the same new identifier is already minted, DoSing the intended buyout and breaking expected accounting of who should receive interest/proceeds."
+    ],
+    "code_snippet": "LienActionBuyout({\n  incoming: incomingTerms, // not used for validation\n  position: position,\n  encumber: ILienToken.LienActionEncumber({\n    collateralId: collateralId,\n    amount: incomingTerms.lienRequest.amount,\n    receiver: msg.sender, // attacker-controlled\n    lien: ILienToken.Lien({\n      token: address(s.WETH),\n      vault: incomingTerms.lienRequest.strategy.vault,\n      strategyRoot: incomingTerms.lienRequest.merkle.root,\n      collateralId: collateralId,\n      details: details\n    }),\n    stack: stack\n  })\n})"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "The buyout/refinance entrypoint is callable by any address (not restricted to authorized/registered actors), and does not require a vault-approved signature/authorization to bind parameters to the vault.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attacker must execute before (or independently of) the vault\u2019s intended buyout so the deterministic new identifier is minted first, causing the later vault transaction to revert as already-minted.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must pay the buyout amount to complete the buyout call (transfer of assets occurs), making the attack capital-requiring but still profitable if redirected future proceeds exceed cost.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The new position identifier is derived deterministically from lien terms/collateral so that attacker and vault using equivalent terms produce the same id, enabling pre-minting to block the vault.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The buyout function accepts a parameter bundle where the authorization-bearing 'incoming' field is not used, allowing an untrusted caller to supply lien terms and recipient without vault validation.",
+    "Minting uses a deterministic identifier derived from lien fields; therefore an attacker can replicate the vault\u2019s intended terms and produce the same id.",
+    "By calling first and setting receiver to themselves, the attacker becomes owner of the newly minted position, which is the basis for accounting of who receives interest/settlement flows.",
+    "The vault\u2019s subsequent buyout reuses the same id and fails because it is already minted, creating a DoS while simultaneously attributing future proceeds to the attacker rather than the vault\u2019s intended recipient."
+  ],
+  "metadata": {
+    "solodit_id": "7286",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Astaria-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Access Control",
+      "Business Logic",
+      "DOS"
+    ],
+    "ingested_at": "2026-02-18T18:26:19.062949+00:00",
+    "title": "VaultImplementation.buyoutLien can be DoSed by calls to LienToken.buyoutLien",
+    "impact": "HIGH"
+  }
+}

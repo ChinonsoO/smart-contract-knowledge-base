@@ -1,0 +1,58 @@
+{
+  "entry_id": "access_control/admin_privilege_abuse#7235",
+  "category": "access_control",
+  "subcategory": "admin_privilege_abuse",
+  "vulnerability_pattern": "Admin-controlled upgrade path allows replay of previously authorized configuration changes due to missing one-time execution tracking / nonce or expiry on signed approvals",
+  "exploit_instance": {
+    "protocol": "Connext (audit by Spearbit)",
+    "loss": "Potential re-introduction of previously removed vulnerable logic by reapplying an old, still-valid signed upgrade; governance/upgrade integrity compromised (no direct quantified loss stated)",
+    "date": "Unknown",
+    "severity": "MEDIUM",
+    "entry_function": "LibDiamond.diamondCut()",
+    "steps": [
+      "An upgrade (facet/function change) is signed/accepted and becomes executable after the required delay.",
+      "The owner executes the upgrade to move from version_1 to version_2.",
+      "A bug is discovered in version_2 and the owner rolls back to version_1 via another diamondCut execution.",
+      "Because the original signed acceptance for the version_2 upgrade is still valid and not marked as consumed/expired, the owner re-executes the old version_2 upgrade immediately after rollback."
+    ],
+    "code_snippet": "uint256 time = ds.acceptanceTimes[keccak256(abi.encode(_diamondCut, _init, _calldata))];\nrequire(time != 0 && time < block.timestamp, \"LibDiamond: delay not elapsed\");"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Caller must have the privileged role that can execute upgrades (contract owner/admin).",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "The stored acceptance time for the exact upgrade payload hash must be non-zero and the delay must have elapsed (acceptanceTimes[hash] < block.timestamp).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The same upgrade payload hash remains valid indefinitely because it is not invalidated/consumed after execution and has no expiry window.",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The mechanism keys authorization to a hash of (_diamondCut, _init, _calldata) and checks only that an acceptance time exists and is in the past.",
+    "There is no one-time-use flag, nonce consumption, or deletion of the acceptance record upon successful execution.",
+    "As a result, a previously authorized upgrade payload can be replayed at any later time, including after intervening upgrades or rollbacks.",
+    "This enables admin privilege abuse: a malicious or compromised owner can reintroduce an older (possibly known-buggy) implementation by re-executing an old, still-valid update authorization."
+  ],
+  "metadata": {
+    "solodit_id": "7235",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Connext-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Admin",
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T17:43:58.024912+00:00",
+    "title": "diamondCut() allows re-execution of old updates",
+    "impact": "MEDIUM"
+  }
+}

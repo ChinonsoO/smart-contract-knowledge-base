@@ -1,0 +1,57 @@
+{
+  "entry_id": "business_logic/state_update_ordering#7144",
+  "category": "business_logic",
+  "subcategory": "state_update_ordering",
+  "vulnerability_pattern": "Cached EIP-712 domain separator not invalidated after mutable token metadata changes, causing signature verification to use stale domain data while an external domain separator view returns updated data",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Unexpected permit/EIP-712 signature validation behavior due to mismatch between cached internal domain separator and updated token name/symbol; potential acceptance/rejection inconsistencies rather than direct fund loss",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "setDetails(string,string)",
+    "steps": [
+      "Owner updates token name/symbol via setDetails, changing the intended EIP-712 signing domain parameters.",
+      "External callers observe DOMAIN_SEPARATOR() reflecting the updated name, and may produce or validate signatures using this updated domain value.",
+      "permit() computes the digest via _hashTypedDataV4(), which calls _domainSeparatorV4() and returns the cached _CACHED_DOMAIN_SEPARATOR when chainId/contract match, not reflecting the name/symbol update.",
+      "Resulting permit digest uses the old domain separator, creating inconsistent behavior (e.g., signatures created with the new domain fail; signatures tied to the old domain may still be considered valid under permit semantics), surprising integrators and users."
+    ],
+    "code_snippet": "function setDetails(string calldata _newName, string calldata _newSymbol) external override onlyOwner {\n    token.name = _newName;\n    token.symbol = _newSymbol;\n    emit UpdateDetails(_newName, _newSymbol);\n}\n\nfunction _domainSeparatorV4() internal view returns (bytes32) {\n    if (address(this) == _CACHED_THIS && block.chainid == _CACHED_CHAIN_ID) {\n        return _CACHED_DOMAIN_SEPARATOR;\n    } else {\n        return _buildDomainSeparator(_TYPE_HASH, _HASHED_NAME, _HASHED_VERSION);\n    }\n}\n\nfunction DOMAIN_SEPARATOR() external view override returns (bytes32) {\n    return keccak256(\n        abi.encode(_TYPE_HASH, keccak256(abi.encode(token.name)), _HASHED_VERSION, block.chainid, address(this))\n    );\n}\n\nfunction permit(...) ... {\n    bytes32 _hash = _hashTypedDataV4(_structHash);\n    ...\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "An authorized party can change domain-relevant metadata (e.g., token name/symbol) after deployment (onlyOwner can call setDetails).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The EIP-712 implementation caches the domain separator and continues returning _CACHED_DOMAIN_SEPARATOR when chainId and contract address match, without recomputing on name/symbol changes.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "There exist two domain separator sources with different behavior: an external DOMAIN_SEPARATOR() that recomputes using current state and an internal _domainSeparatorV4() that may return cached state.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "EIP-712 signature digests bind to a domain separator that includes domain fields such as name/version/chainId/verifyingContract.",
+    "If any domain field is mutable (e.g., name/symbol used to derive the domain name) then cached domain separator values must be invalidated or recomputed to preserve consistent signing/verification.",
+    "Here, setDetails mutates token name/symbol but the cached _CACHED_DOMAIN_SEPARATOR used by _domainSeparatorV4() is not updated, so permit() continues hashing with the old domain separator.",
+    "Meanwhile, DOMAIN_SEPARATOR() recomputes using the updated name, producing a different value; the mismatch can cause unexpected permit acceptance/rejection and integration errors due to inconsistent domain assumptions."
+  ],
+  "metadata": {
+    "solodit_id": "7144",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/ConnextNxtp-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Don't update state"
+    ],
+    "ingested_at": "2026-02-18T18:51:17.803833+00:00",
+    "title": "_domainSeparatorV4() not updated after name /symbol change",
+    "impact": "MEDIUM"
+  }
+}

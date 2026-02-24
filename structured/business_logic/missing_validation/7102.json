@@ -1,0 +1,57 @@
+{
+  "entry_id": "business_logic/missing_validation#7102",
+  "category": "business_logic",
+  "subcategory": "missing_validation",
+  "vulnerability_pattern": "Missing validation of array length invariants between coupled components leading to out-of-bounds access and denial of service",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Denial of service for normal withdrawals (reverts), forcing use of delayed emergency/finalization path to withdraw",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "withdraw()",
+    "steps": [
+      "Deploy a validator configured with a count/tokenCount smaller than the vault's managed assets length.",
+      "Call the vault's withdraw() path that fetches validator.allowance() and iterates over vault tokens.",
+      "During iteration, access allowances[i] where i >= allowances.length, triggering an out-of-bounds revert.",
+      "Withdrawals remain blocked until an alternative delayed finalize() mechanism is used."
+    ],
+    "code_snippet": "uint256[] memory allowances = validator.allowance();\nuint256[] memory weights = getNormalizedWeights();\nuint256[] memory newWeights = new uint256[](tokens.length);\nfor (uint256 i = 0; i < tokens.length; i++) {\n    if (amounts[i] > holdings[i] || amounts[i] > allowances[i]) {\n        revert Aera__AmountExceedAvailable(\n            address(tokens[i]),\n            amounts[i],\n            holdings[i].min(allowances[i])\n        );\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "validator.allowance().length (or validator.count) is less than vault.getTokens().length at the time withdraw() executes",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "A trusted deployer/treasury can misconfigure deployment parameters such that validator and vault asset counts diverge",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "If withdraw() is blocked, funds can only be recovered via a delayed finalize() pathway",
+      "required": false,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The withdraw() implementation assumes per-token arrays (amounts, holdings, allowances) share the same length as the vault token list.",
+    "If the validator is deployed with a smaller count, validator.allowance() returns a shorter array than tokens.length.",
+    "The for-loop indexes allowances[i] for all i < tokens.length, which will revert with an out-of-bounds error once i reaches allowances.length.",
+    "Because this revert happens before completing withdrawal checks, normal withdrawals become impossible, creating a DoS condition unless an alternate delayed finalize() flow is used."
+  ],
+  "metadata": {
+    "solodit_id": "7102",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Gauntlet-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Validation"
+    ],
+    "ingested_at": "2026-02-18T18:46:42.168210+00:00",
+    "title": "Possible mismatch between Validator.count and AeraVault assets count",
+    "impact": "MEDIUM"
+  }
+}

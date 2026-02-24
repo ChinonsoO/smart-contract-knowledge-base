@@ -1,0 +1,66 @@
+{
+  "entry_id": "vault_yield/share_inflation#30578",
+  "category": "vault_yield",
+  "subcategory": "share_inflation",
+  "vulnerability_pattern": "ERC4626 First Depositor Share Inflation Attack",
+  "exploit_instance": {
+    "protocol": "Napier",
+    "loss": "2.5 ETH (25% of victim's 10 ETH deposit)",
+    "date": "2024-01",
+    "severity": "HIGH",
+    "entry_function": "prefundedDeposit",
+    "steps": [
+      "Attacker deposits 1 wei of ETH to mint 1 wei of shares when the vault is empty",
+      "Attacker directly transfers 5 ETH worth of underlying tokens to the vault contract to inflate totalAssets without minting new shares",
+      "Victim deposits 10 ETH, but due to the inflated exchange rate, receives only 1 wei of shares due to rounding down",
+      "Attacker redeems their 1 wei of shares (50% of total supply) to claim half of the total assets including the victim's deposit"
+    ],
+    "code_snippet": "function prefundedDeposit() external nonReentrant returns (uint256, uint256) {\n    uint256 assets = IWETH9(WETH).balanceOf(address(this)) - bufferEthCache;\n    uint256 shares = previewDeposit(assets);\n    if (assets == 0) return (0, 0);\n    if (shares == 0) revert ZeroShares();\n    ..."
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Vault total supply of shares must be near zero (empty or first deposit state)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker can directly transfer underlying tokens to the vault contract address",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attacker must front-run or execute before the victim's deposit transaction",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Victim's deposit amount must be small enough relative to inflated assets to cause significant rounding loss",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The vault calculates totalAssets using balanceOf(address(this)), allowing direct token transfers to artificially inflate the asset count without corresponding share minting",
+    "Attacker establishes a minimal share position (1 wei) to set a non-zero totalSupply baseline",
+    "Direct transfer of assets into the vault increases the exchange rate (assets per share) to an extremely high value",
+    "When victim deposits, the share calculation assets * totalSupply / totalAssets suffers severe rounding down due to the inflated denominator",
+    "Attacker's minimal share holding represents a large percentage of total supply, allowing redemption for a disproportionate share of all vault assets including the victim's deposit"
+  ],
+  "metadata": {
+    "solodit_id": "30578",
+    "source_link": "https://github.com/sherlock-audit/2024-01-napier-judging/issues/94",
+    "quality_score": 5,
+    "tags": [
+      "ERC4626",
+      "First Depositor Issue",
+      "Vault"
+    ],
+    "ingested_at": "2026-02-19T05:10:06.405192+00:00",
+    "title": "H-4: Victim's fund can be stolen due to rounding error and exchange rate manipulation",
+    "impact": "HIGH"
+  }
+}

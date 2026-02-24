@@ -1,0 +1,59 @@
+{
+  "entry_id": "token_integration/nonstandard_approve#7097",
+  "category": "token_integration",
+  "subcategory": "nonstandard_approve",
+  "vulnerability_pattern": "nonstandard_token_approve_nonzero_allowance_revert",
+  "exploit_instance": {
+    "protocol": "Gauntlet",
+    "loss": "Denial of service (deposit blocking)",
+    "date": "",
+    "severity": "MEDIUM",
+    "entry_function": "depositToken",
+    "steps": [
+      "Contract approves spender (e.g., Balancer vault) to transfer tokens using safeApprove",
+      "Spender partially consumes allowance leaving residual non-zero amount due to rounding",
+      "Subsequent deposit attempts to approve new amount while existing allowance is non-zero",
+      "Non-standard token (e.g., USDT) reverts on approve with non-zero allowance, blocking deposits"
+    ],
+    "code_snippet": "token.safeApprove(address(bVault), amount);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Token allowance for the spender is greater than zero",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Token implements non-standard approve that reverts when current allowance is non-zero (e.g., USDT)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Previous interaction did not fully consume the approved allowance to exactly zero",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Non-standard ERC20 tokens like USDT implement approve() to revert if the current allowance is non-zero to prevent front-running",
+    "The depositToken function uses safeApprove which internally calls the token's approve method with the new amount",
+    "If the spender fails to reduce the allowance to exactly zero (e.g., due to rounding errors), the allowance remains positive",
+    "The next call to safeApprove attempts to change a non-zero allowance to another value, triggering the revert in USDT-like tokens",
+    "This results in a permanent denial of service for the deposit functionality until the allowance is manually zeroed"
+  ],
+  "metadata": {
+    "solodit_id": "7097",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Gauntlet-Spearbit-Security-Review.pdf",
+    "quality_score": 4,
+    "tags": [
+      "SafeApprove",
+      "USDT"
+    ],
+    "ingested_at": "2026-02-19T03:44:28.485745+00:00",
+    "title": "safeApprove indepositToken could revert for non-standard token like USDT",
+    "impact": "MEDIUM"
+  }
+}

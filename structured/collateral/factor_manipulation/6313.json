@@ -1,0 +1,60 @@
+{
+  "entry_id": "collateral/factor_manipulation#6313",
+  "category": "collateral",
+  "subcategory": "factor_manipulation",
+  "vulnerability_pattern": "Auction price decay can be manipulated to undercut the system's minimum viable price, enabling third parties to buy collateral below the level needed to repay outstanding debt and leaving the pool undercollateralized/insolvent",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Lenders absorb losses because auctioned collateral can be purchased below the pool's effective floor price, so sale proceeds fail to cover borrower debt plus interest, leading to insolvency and reduced withdrawals",
+    "date": "2023-01-24",
+    "severity": "MEDIUM",
+    "entry_function": "kick()",
+    "steps": [
+      "Liquidity providers deposit quote token into a pool at a given price index (forming an implicit floor/valuation for loans).",
+      "A borrower draws debt against collateral and later becomes unable/unwilling to repay, making the position eligible for liquidation.",
+      "A liquidator starts the auction via kick(), after which the auction price decays over time via the auction pricing function.",
+      "An opportunistic taker waits until the decayed auction price falls below the pool's floor/loan price level, then calls take() repeatedly to buy collateral very cheaply.",
+      "The borrower is settled, but because the collateral was sold too cheaply, the pool cannot cover the outstanding debt; lenders later withdraw and receive less than deposited."
+    ],
+    "code_snippet": "https://github.com/sherlock-audit/2023-01-ajna/blob/main/contracts/src/libraries/external/Auctions.sol#L1391-L1410"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "A borrower position is undercollateralized or otherwise eligible for liquidation so an auction can be initiated",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Sufficient time must pass after kick() for the auction price to decay below the pool's effective floor/loan price",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "There is an incentive/ability for a taker to purchase collateral when price is below fair value (e.g., via large temporary liquidity such as a flashloan) and profit from the discount",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The auction pricing mechanism decreases price over time and does not enforce a minimum bound tied to the pool's pricing/floor level.",
+    "If the auction price drops below the level at which the debt was extended, collateral can be sold for proceeds insufficient to repay the debt plus accrued interest.",
+    "A rational taker will wait for the cheapest price and can amplify extraction by purchasing repeatedly while the price is below the floor.",
+    "When settlement occurs, the shortfall is realized as pool insolvency, which manifests as lenders being unable to withdraw their full deposits."
+  ],
+  "metadata": {
+    "solodit_id": "6313",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 4,
+    "tags": [
+      "Auction",
+      "Business Logic",
+      "Lending Pool"
+    ],
+    "ingested_at": "2026-02-18T18:54:44.457863+00:00",
+    "title": "M-16: Auction timers following liquidity can fall through the floor price causing pool insolvency",
+    "impact": "MEDIUM"
+  }
+}

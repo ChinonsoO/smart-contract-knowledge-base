@@ -1,0 +1,114 @@
+{
+  "assignment": {
+    "category": "governance",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "governance.quorum_manipulation"
+    ],
+    "subcategory": "quorum_manipulation"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "_Submitted by &#95;&#95;141345&#95;&#95;, also found by 0x1f8b, Trust, V&#95;B, and zzzitron_\n\n<https://github.com/code-423n4/2022-08-olympus/blob/b5e139d732eb4c07102f149fb9426d356af617aa/src/policies/Governance.sol#L205-L262><br>\n\nThere is no time lock or delay when activating a proposal, the previous one could be replaced immediately. In `vote()` call, a user might want to vote for the previous proposal, but if the `vote()` call and the `activateProposal()` is very close or even in the same block, it is quite possible that the user actually voted for another proposal without much knowledge of. A worse case is some malicious user watching the mempool, and front run a big vote favor/against the `activeProposal`, effectively influence the voting result.\n\nThese situations are not what the governance intends to deliver, and might also affect the results of 2 proposals.\n\n### Proof of Concept\n\n`activateProposal()` can take effect right away, replacing the `activeProposal`. And `vote()` does not specify which `proposalId` to vote for, but the `activeProposal` could be different from last second.\n\nsrc/policies/Governance.sol\n\n```solidity\n    function activateProposal(uint256 proposalId_) external {\n        ProposalMetadata memory proposal = getProposalMetadata[proposalId_];\n\n        if (msg.sender != proposal.submitter) {\n            revert NotAuthorizedToActivateProposal();\n        }\n\n        if (block.timestamp > proposal.submissionTimestamp + ACTIVATION_DEADLINE) {\n            revert SubmittedProposalHasExpired();\n        }\n\n        if (\n            (totalEndorsementsForProposal[proposalId_] * 100) <\n            VOTES.totalSupply() * ENDORSEMENT_THRESHOLD\n        ) {\n            revert NotEnoughEndorsementsToActivateProposal();\n        }\n\n        if (proposalHasBeenActivated[proposalId_] == true) {\n            revert ProposalAlreadyActivated();\n        }\n\n        if (block.timestamp < activeProposal.activationTimestamp + GRACE_PERIOD) {\n            revert ActiveProposalNotExpired();\n        }\n\n        activeProposal = ActivatedProposal(proposalId_, block.timestamp);\n\n        proposalHasBeenActivated[proposalId_] = true;\n\n        emit ProposalActivated(proposalId_, block.timestamp);\n    }\n\n    function vote(bool for_) external {\n        uint256 userVotes = VOTES.balanceOf(msg.sender);\n\n        if (activeProposal.proposalId == 0) {\n            revert NoActiveProposalDetected();\n        }\n\n        if (userVotesForProposal[activeProposal.proposalId][msg.sender] > 0) {\n            revert UserAlreadyVoted();\n        }\n\n        if (for_) {\n            yesVotesForProposal[activeProposal.proposalId] += userVotes;\n        } else {\n            noVotesForProposal[activeProposal.proposalId] += userVotes;\n        }\n\n        userVotesForProposal[activeProposal.proposalId][msg.sender] = userVotes;\n\n        VOTES.transferFrom(msg.sender, address(this), userVotes);\n\n        emit WalletVoted(activeProposal.proposalId, msg.sender, for_, userVotes);\n    }\n\n```\n\n### Recommended Mitigation Steps\n\nAdd time delay when activating a proposal, so that users can be aware of that and vote for the current one within the time window.\n\n**[fullyallocated (Olympus) disputed and commented](https://github.com/code-423n4/2022-08-olympus-findings/issues/273#issuecomment-1234872386):**\n > This is a pretty unique edge case, I can acknowledge as QA.\n\n**[0xean (judge) commented](https://github.com/code-423n4/2022-08-olympus-findings/issues/273#issuecomment-1249571276):**\n > I actually don't think its that unique in the case of on chain voting. Imagine a scenario where a user submits a vote with low gas amounts and it is not mined for days later and then the active proposal has changed.  I am not sure why the `vote` function wouldn't take in the intended proposal ID. \n> \n> I am going to leave as medium severity as I do think this impacts the intended functionality of the protocol, but am willing to hear more from the sponsor on why they disagree.\n\n\n\n***\n\n",
+    "contest_id": "156",
+    "contest_link": "https://code4rena.com/contests/2022-08-olympus-dao-contest",
+    "contest_prize_txt": "$75,000 USDC",
+    "finders_count": 5,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 4,
+    "github_link": "https://github.com/code-423n4/2022-08-olympus-findings/issues/273",
+    "id": "3213",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Trust"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "__141345__"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "zzzitron"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0x1f8b"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "V_B"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Vote"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "160",
+    "protocol_name": "Olympus DAO",
+    "protocols_protocol": {
+      "name": "Olympus DAO",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Leveraged Farming"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "RWA Lending"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "m-09-activateproposal-need-time-delay-code4rena-olympus-dao-olympus-dao-contest-git",
+    "source_link": "https://code4rena.com/reports/2022-08-olympus",
+    "sponsor_link": "https://twitter.com/olympusdao",
+    "sponsor_name": "Olympus DAO",
+    "summary": "\nThis bug report is about a vulnerability in the 'Governance.sol' code of the '2022-08-olympus' project on Github. The vulnerability is that there is no time delay when activating a proposal, meaning the previous one could be replaced immediately. This could lead to a situation where a user might want to vote for the previous proposal, but if the vote call and the activateProposal call are very close or even in the same block, it is quite possible that the user actually voted for another proposal without much knowledge of. A malicious user could even front run a big vote, influencing the voting result. Manual analysis was used to detect this vulnerability. The recommended mitigation step is to add a time delay when activating a proposal, so that users can be aware of that and vote for the current one within the time window.",
+    "title": "[M-09] `activateProposal()` need time delay"
+  }
+}

@@ -1,0 +1,54 @@
+{
+  "entry_id": "dos/griefing#26107",
+  "category": "dos",
+  "subcategory": "griefing",
+  "vulnerability_pattern": "Missing Negation of Negative DEX Return Values Before Unsigned Casting",
+  "exploit_instance": {
+    "protocol": "Maia DAO",
+    "loss": "Denial of Service of cross-chain bridge operations",
+    "date": "2023-05",
+    "severity": "MEDIUM",
+    "entry_function": "anyExecute",
+    "steps": [
+      "User initiates cross-chain message via anyExecute or related bridge functions triggering gas swap",
+      "Contract calls _gasSwapIn() or _gasSwapOut() which invokes UniswapV3Pool.swap()",
+      "UniswapV3Pool.swap() returns negative int256 values for exact-input swap outputs",
+      "Contract casts negative value directly to uint256 without negation, causing underflow to max uint256",
+      "SafeCastLib.toUint128() reverts on overflow check, permanently bricking bridge functionality"
+    ],
+    "code_snippet": "return uint256(zeroForOneOnInflow ? amount1 : amount0);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "DEX swap must be exact-input type producing negative output values in UniswapV3",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Caller must invoke external functions triggering gas swaps (anyExecute, callOut, callOutAndBridge)",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "UniswapV3Pool.swap() returns signed integers where output amounts are negative for exact-input swaps per protocol specification",
+    "The vulnerable code casts these negative int256 values directly to uint256 without arithmetic negation",
+    "Direct casting of negative signed integers to unsigned type produces values near 2^256-1 (solidity underflow behavior)",
+    "Subsequent SafeCastLib.toUint128() conversion detects values exceeding uint128 maximum and reverts",
+    "Revert in gas swapping logic prevents execution of critical bridge functions causing complete DoS of the omnichain messaging system"
+  ],
+  "metadata": {
+    "solodit_id": "26107",
+    "source_link": "https://code4rena.com/reports/2023-05-maia",
+    "quality_score": 5,
+    "tags": [
+      "DOS",
+      "Signed/Unsigned"
+    ],
+    "ingested_at": "2026-02-18T23:34:32.492885+00:00",
+    "title": "[M-38] DoS of `RootBridgeAgent` due to missing negation of return values for `UniswapV3Pool.swap()`",
+    "impact": "MEDIUM"
+  }
+}

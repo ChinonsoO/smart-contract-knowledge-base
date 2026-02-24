@@ -1,0 +1,919 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="price_manipulation" subcategory="oracle_manipulation">
+  <vulnerability category="price_manipulation" subcategory="oracle_manipulation">
+    <pattern>insufficient_oracle_round_validation</pattern>
+    <exploit>
+      <protocol>Yield</protocol>
+      <loss>Potential mispricing / No direct loss reported</loss>
+      <date>2022-01</date>
+      <severity>MEDIUM</severity>
+      <entry_function>_peek(bytes6,bytes6,uint256)</entry_function>
+      <steps>
+        <step index="1">Attacker identifies condition where Chainlink oracle returns stale data (answeredInRound &lt; roundID)</step>
+        <step index="2">Protocol invokes _peek() to calculate quote amounts for asset exchange</step>
+        <step index="3">Function calls latestRoundData() but only validates price &gt; 0, ignoring round completeness metadata</step>
+        <step index="4">Contract uses stale price to calculate quoteAmount, resulting in incorrect asset valuation</step>
+        <step index="5">Attacker exploits price discrepancy to extract value or obtain unfair exchange rates</step>
+      </steps>
+      <code_snippet>(, int256 daiPrice, , , ) = DAI.latestRoundData();
+(, int256 usdcPrice, , , ) = USDC.latestRoundData();
+(, int256 usdtPrice, , , ) = USDT.latestRoundData();
+
+require(
+    daiPrice &gt; 0 &amp;&amp; usdcPrice &gt; 0 &amp;&amp; usdtPrice &gt; 0,
+    &quot;Chainlink pricefeed reporting 0&quot;
+);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Oracle returns stale data where answeredInRound &lt; roundID or timestamp equals 0</precondition>
+      <precondition type="access" level="REQUIRED">Contract relies on oracle price for financial calculations determining quoteAmount</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Stale price deviates from current market price creating arbitrage opportunity</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Chainlink latestRoundData() returns metadata including roundID, price, timestamp, and answeredInRound</step>
+      <step index="2">If answeredInRound is less than roundID, the price data is stale and originates from a previous round</step>
+      <step index="3">If timestamp is zero, the round is incomplete or the data is uninitialized</step>
+      <step index="4">The vulnerable code discards these validation fields and only checks that price is greater than zero</step>
+      <step index="5">Accepting unvalidated oracle data leads to use of outdated prices in financial calculations, enabling price manipulation exploits</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>1351</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-01-yield</source_link>
+      <quality_score>4</quality_score>
+      <tags>Chainlink, Oracle, Stale Price</tags>
+      <ingested_at>2026-02-19T01:41:16.829699+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="oracle_manipulation">
+    <pattern>spot_price_oracle_manipulation</pattern>
+    <exploit>
+      <protocol>Behodler</protocol>
+      <loss>Potential (no direct loss reported)</loss>
+      <date>2022-01</date>
+      <severity>HIGH</severity>
+      <entry_function>purchasePyroFlan()</entry_function>
+      <steps>
+        <step index="1">Attacker obtains flash loan of tokens sufficient to temporarily distort DEX pool reserve balances</step>
+        <step index="2">Manipulated spot price causes inflated calculation of the growth variable used in premium determination</step>
+        <step index="3">Attacker calls purchasePyroFlan() to trigger reward minting based on the artificial price delta</step>
+        <step index="4">Attacker receives excess pyroflan tokens due to premium formula using the skewed price ratio</step>
+        <step index="5">Flash loan is repaid atomically within the same transaction, completing the profit extraction</step>
+      </steps>
+      <code_snippet>uint256 priceBefore = (balanceOfFlanBefore * getMagnitude(stablecoin)) / balanceOfStableBefore;
+uint256 growth = ((priceBefore - tiltedPrice) * 100) / priceBefore;
+uint256 premium = (flanToMint * (growth / 2)) / 100;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">Flash loan liquidity available exceeds the depth of the target liquidity pool</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">Pool has low total value locked (TVL) making price manipulation capital-efficient</precondition>
+      <precondition type="timing" level="REQUIRED">Attack must execute atomically within a single block before prices rebalance</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The contract uses instantaneous DEX pool balances (spot price) to calculate asset ratios instead of time-weighted averages</step>
+      <step index="2">Flash loans provide sufficient temporary capital to significantly alter pool reserve ratios without permanent exposure</step>
+      <step index="3">The growth variable and subsequent premium calculation directly depend on the manipulated price difference</step>
+      <step index="4">Safety limits on maximum price deviation can be circumvented by splitting the attack across multiple flash loan iterations</step>
+      <step index="5">Single-transaction execution ensures the manipulated state is captured before arbitrageurs restore market equilibrium</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>1363</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-01-behodler</source_link>
+      <quality_score>4</quality_score>
+      <tags>Flash Loan, Oracle, TWAP</tags>
+      <ingested_at>2026-02-19T01:41:44.247182+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="oracle_manipulation">
+    <pattern>Read-only reentrancy causing state desynchronization in composite oracle queries</pattern>
+    <exploit>
+      <protocol>Blueberry</protocol>
+      <loss>Premature liquidation of user collateral positions due to manipulated price data</loss>
+      <date>2023-04</date>
+      <severity>HIGH</severity>
+      <entry_function>getPrice</entry_function>
+      <steps>
+        <step index="1">Attacker obtains flash loan and deposits large capital into vault pool triggering callback mechanism</step>
+        <step index="2">Vault returns excess ETH to attacker contract before updating internal token balance state</step>
+        <step index="3">Reentrant callback queries oracle which reads stale token balances but updated total supply</step>
+        <step index="4">Oracle returns artificially deflated price enabling liquidation of positions at false valuations</step>
+      </steps>
+      <code_snippet>function getPrice(address pair) external view override returns (uint256) { ... (address[] memory tokens, uint256[] memory balances, ) = vault.getPoolTokens(poolId); ... uint256 totalSupply = pool.totalSupply(); ... return fairLpPrice; }</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault must be in intermediate state where total supply is incremented but token balances are not yet synchronized</precondition>
+      <precondition type="access" level="REQUIRED">Attacker contract must be able to receive ETH callbacks or equivalent reentrancy triggers from the vault</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Flash loan capital must be sufficient to significantly alter pool supply metrics relative to total liquidity</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Oracle price calculation derives value from ratio of token balances to total supply</step>
+      <step index="2">Vault state updates occur non-atomically with external calls between supply and balance updates</step>
+      <step index="3">Reentrancy during this window permits reading inconsistent state across dependent data sources</step>
+      <step index="4">Desynchronized inputs produce artificially deflated price valuations</step>
+      <step index="5">Downstream protocol logic executes irreversible liquidation actions based on corrupted oracle data</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>18493</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-04-blueberry-judging/issues/141</source_link>
+      <quality_score>5</quality_score>
+      <tags>Flash Loan, Oracle, Read-only Reentrancy</tags>
+      <ingested_at>2026-02-19T01:42:24.909106+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="oracle_manipulation">
+    <pattern>oracle_price_consumption_without_staleness_validation</pattern>
+    <exploit>
+      <protocol>Meta</protocol>
+      <loss>Potential incorrect income distribution</loss>
+      <date>N/A</date>
+      <severity>MEDIUM</severity>
+      <entry_function>getPriceOfRewardToken</entry_function>
+      <steps>
+        <step index="1">Chainlink oracle enters stale state due to consensus failure, node abandonment, or network congestion</step>
+        <step index="2">Protocol contract invokes latestRoundData() without checking answeredInRound &gt;= roundId or updateTime</step>
+        <step index="3">Function returns stale or zero price data for reward token valuation</step>
+        <step index="4">Protocol calculates incorrect distribution amounts to token holders using outdated price</step>
+      </steps>
+      <code_snippet>function getPriceOfRewardToken() external view returns (uint256) {
+(,int256 price,,,) = priceFeed.latestRoundData();
+return (uint256(price) * Constants.PINT) / PRICE_FEED_PRECISION;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Oracle returns stale data where answeredInRound &lt; roundId</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">Arbitrum sequencer is offline or within grace period window</precondition>
+      <precondition type="state" level="AMPLIFYING">Price feed returns zero or negative value</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Chainlink price feeds require validation of round completion by comparing answeredInRound against roundId</step>
+      <step index="2">Without staleness checks, contracts may consume prices from abandoned or stuck oracle rounds</step>
+      <step index="3">L2 networks require additional sequencer uptime validation to ensure oracle data freshness</step>
+      <step index="4">Unvalidated oracle data leads to incorrect financial calculations affecting token holder distributions</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>19115</solodit_id>
+      <source_link>https://github.com/solodit/solodit_content/blob/main/reports/Hans/2023-07-13-Meta.md</source_link>
+      <quality_score>4</quality_score>
+      <tags>Chainlink, Oracle, Stale Price</tags>
+      <ingested_at>2026-02-19T01:43:12.986591+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="oracle_manipulation">
+    <pattern>Missing Stale Price Validation in Chainlink Oracle Integration</pattern>
+    <exploit>
+      <protocol>USSD - Autonomous Secure Dollar</protocol>
+      <loss>0 (Potential incorrect collateral valuation and rebalancing)</loss>
+      <date>2023-05</date>
+      <severity>MEDIUM</severity>
+      <entry_function>StableOracleDAI.getPriceUSD()</entry_function>
+      <steps>
+        <step index="1">Attacker monitors for oracle feed staleness due to network congestion, aggregator downtime, or market closure conditions</step>
+        <step index="2">Protocol queries latestRoundData() and receives a price tuple with an outdated updatedAt timestamp</step>
+        <step index="3">Contract uses the stale price for critical calculations such as collateral valuation or rebalancing operations</step>
+        <step index="4">Discrepancy between stale oracle price and true market price enables arbitrage or protocol insolvency</step>
+      </steps>
+      <code_snippet>(, int256 price, , , ) = priceFeedDAIETH.latestRoundData();
+
+return
+    (wethPriceUSD * 1e18) /
+    ((DAIWethPrice + uint256(price) * 1e10) / 2);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Chainlink aggregator returns stale price data where updatedAt timestamp is significantly older than block.timestamp</precondition>
+      <precondition type="timing" level="REQUIRED">Contract fails to validate the age of the oracle response before consuming the price value</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Price deviation between stale oracle data and actual market price creates arbitrage opportunity or collateral mispricing</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Chainlink price feeds return multiple values including price, roundId, and updatedAt timestamp indicating data freshness</step>
+      <step index="2">The vulnerable implementation uses tuple destructuring with empty commas to discard the updatedAt parameter</step>
+      <step index="3">Without explicit timestamp validation against block.timestamp or a heartbeat threshold, hours-old or days-old prices may be consumed as current</step>
+      <step index="4">Usage of stale prices in collateral calculations leads to incorrect asset valuations, enabling economic attacks on the stablecoin peg</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>19141</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-05-USSD-judging/issues/31</source_link>
+      <quality_score>4</quality_score>
+      <tags>Oracle, Stale Price</tags>
+      <ingested_at>2026-02-19T01:43:45.874082+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="oracle_manipulation">
+    <pattern>Incorrect stable liquidity pool token pricing via minimum underlying asset price multiplied by pool rate</pattern>
+    <exploit>
+      <protocol>Blueberry Update #3</protocol>
+      <loss>Protocol insolvency (bad debt)</loss>
+      <date>2023-07</date>
+      <severity>HIGH</severity>
+      <entry_function>getPrice</entry_function>
+      <steps>
+        <step index="1">Attacker identifies a stable pool containing underlying assets with divergent market prices (e.g., liquid staking derivatives with different values)</step>
+        <step index="2">Attacker mints or acquires Stable BPT LP tokens from the identified pool</step>
+        <step index="3">Attacker deposits the LP tokens as collateral into the lending protocol</step>
+        <step index="4">Oracle overvalues the collateral by calculating min(underlying_prices) * pool.getRate(), yielding a price significantly higher than actual LP value</step>
+        <step index="5">Attacker borrows assets against the overvalued collateral, extracting value exceeding the true collateral worth</step>
+        <step index="6">Protocol incurs bad debt and potential insolvency when the collateral is liquidated at its actual lower market value</step>
+      </steps>
+      <code_snippet>uint256 minPrice = base.getPrice(tokens[0]);
+for(uint256 i = 1; i != length; ++i) {
+    uint256 price = base.getPrice(tokens[i]);
+    minPrice = (price &lt; minPrice) ? price : minPrice;
+}
+return minPrice.mulWadDown(pool.getRate());</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Underlying assets in the stable pool must have divergent market prices (not perfectly pegged to each other)</precondition>
+      <precondition type="economic" level="REQUIRED">Protocol must allow borrowing against the LP token collateral using the oracle price</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Attacker must be able to acquire and deposit the Stable BPT tokens into the protocol</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The oracle calculates the Stable BPT price by taking the minimum price of underlying tokens and multiplying by the pool rate, similar to Curve stable LP pricing</step>
+      <step index="2">This methodology is incorrect for Balancer stable pools because it assumes the LP value tracks the cheapest underlying asset times the rate, ignoring actual pool composition and weights</step>
+      <step index="3">When underlying assets have divergent prices (e.g., wstETH vs aETHc), the formula significantly overvalues the LP token compared to its actual redeemable value</step>
+      <step index="4">Overvaluation allows borrowers to obtain loans with a collateral value exceeding the actual market value of the deposited LP tokens</step>
+      <step index="5">When positions are liquidated or the pricing error is realized, the protocol holds insufficient collateral to cover the borrowed debt, resulting in insolvency</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>24316</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-07-blueberry-judging/issues/97</source_link>
+      <quality_score>5</quality_score>
+      <tags>Oracle, Wrong Math</tags>
+      <ingested_at>2026-02-19T01:44:19.502077+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="oracle_manipulation">
+    <pattern>erroneous_denomination_conversion_in_oracle_pricing</pattern>
+    <exploit>
+      <protocol>Blueberry</protocol>
+      <loss>False liquidation of healthy collateralized positions</loss>
+      <date>2023-07</date>
+      <severity>HIGH</severity>
+      <entry_function>CurveTricryptoOracle.getPrice</entry_function>
+      <steps>
+        <step index="1">Oracle calculates LP token price using virtual price and underlying asset prices denominated in USD</step>
+        <step index="2">Erroneous division by ETH price converts the valuation from USD to ETH denomination</step>
+        <step index="3">Lending protocol retrieves severely undervalued LP price for collateral ratio calculations</step>
+        <step index="4">Liquidation mechanism triggers on healthy positions falsely flagged as undercollateralized</step>
+      </steps>
+      <code_snippet>(lpPrice(virtualPrice, base.getPrice(tokens[1]), ethPrice, base.getPrice(tokens[0])) * 1e18) / ethPrice;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Oracle is expected to return prices in USD denomination for collateral valuation</precondition>
+      <precondition type="economic" level="REQUIRED">ETH price feed returns a non-zero value enabling the erroneous division</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">LP tokens are used as collateral in lending positions</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The lpPrice internal function calculates value using virtualPrice and token prices which are denominated in USD</step>
+      <step index="2">The redundant division by ethPrice converts the final output from USD to ETH (approximately 1/1800th of intended value)</step>
+      <step index="3">This unit confusion causes the oracle to return the LP price in terms of ETH rather than the expected USD</step>
+      <step index="4">Collateral health checks using this undervalued price incorrectly determine solvent positions as undercollateralized, enabling unjust liquidations</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>24318</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-07-blueberry-judging/issues/100</source_link>
+      <quality_score>5</quality_score>
+      <tags>Decimals, Oracle, Wrong Math</tags>
+      <ingested_at>2026-02-19T01:45:08.377389+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="oracle_manipulation">
+    <pattern>oracle_stale_price_acceptance</pattern>
+    <exploit>
+      <protocol>Juicebox</protocol>
+      <loss>Incorrect token minting amounts and fund distribution calculations affecting all protocol projects and token holders</loss>
+      <date>2022-07</date>
+      <severity>HIGH</severity>
+      <entry_function>JBChainlinkV3PriceFeed.currentPrice()</entry_function>
+      <steps>
+        <step index="1">Oracle feed returns stale price data due to expired heartbeat or infrastructure degradation</step>
+        <step index="2">Protocol queries latestRoundData() but extracts and validates only the answer field</step>
+        <step index="3">Missing updatedAt timestamp check allows stale price to pass validation as current market data</step>
+        <step index="4">Stale price propagates through JBPrices to payment terminal store calculations</step>
+        <step index="5">Token minting and distribution operations execute with incorrect price data leading to value mismatches</step>
+      </steps>
+      <code_snippet>(, int256 price, , , ) = feed.latestRoundData();
+return uint256(price);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Oracle feed contains price data with updatedAt timestamp older than configured staleness threshold</precondition>
+      <precondition type="timing" level="REQUIRED">Sufficient time elapsed since last oracle update to exceed heartbeat tolerance window</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Functions consuming oracle prices for financial calculations are publicly accessible</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Chainlink price feeds provide temporal metadata via updatedAt to indicate data freshness and prevent stale usage</step>
+      <step index="2">The protocol implementation extracts only the price value while discarding freshness indicators and round completeness checks</step>
+      <step index="3">Without timestamp validation, prices from disrupted feeds or expired heartbeats are accepted as current market rates</step>
+      <step index="4">Compromised price data flows into weight ratio calculations and distribution limit computations</step>
+      <step index="5">Resulting financial discrepancies propagate to token minting quantities and fund allocations across all protocol projects</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>2957</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-07-juicebox</source_link>
+      <quality_score>5</quality_score>
+      <tags>Chainlink, Oracle, Stale Price</tags>
+      <ingested_at>2026-02-19T01:45:35.767717+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="oracle_manipulation">
+    <pattern>oracle_expired_version_validity_mismatch</pattern>
+    <exploit>
+      <protocol>Perennial V2</protocol>
+      <loss>Orders remain active instead of being invalidated, causing broken market functionality and execution of trades against stale oracle prices</loss>
+      <date>2024-02</date>
+      <severity>HIGH</severity>
+      <entry_function>_commitRequested</entry_function>
+      <steps>
+        <step index="1">User initiates market action requesting a new oracle version timestamp</step>
+        <step index="2">Keepers fail to commit price within the timeout window, causing the version to expire</step>
+        <step index="3">Keeper commits the expired version, which sets the price to the previous valid version's price instead of zero or invalid flag</step>
+        <step index="4">Market queries oracle.at(timestamp) which returns valid=true because the inherited price is non-zero</step>
+        <step index="5">Market processes order without invalidation, executing trade against stale price data</step>
+      </steps>
+      <code_snippet>function _commitRequested(OracleVersion memory version) private returns (bool) {
+    if (block.timestamp &lt;= (next() + timeout)) {
+        if (!version.valid) revert KeeperOracleInvalidPriceError();
+        _prices[version.timestamp] = version.price;
+    } else {
+        _prices[version.timestamp] = _prices[_global.latestVersion];
+    }
+    _global.latestIndex++;
+    return true;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">Commit transaction must be executed after timeout period expires (block.timestamp &gt; next() + timeout)</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Previous valid oracle version must have a non-zero price stored</precondition>
+      <precondition type="state" level="REQUIRED">Oracle version must be requested but not committed before timeout elapses</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Oracle contract handles expired versions by copying the previous valid price instead of marking the version as invalid</step>
+      <step index="2">Validity flag is determined solely by checking if the stored price is non-zero (valid = !price.isZero())</step>
+      <step index="3">Expired versions therefore inherit valid=true status from the previous price despite representing stale or missing data</step>
+      <step index="4">Market contract relies on the validity flag to invalidate orders when oracle versions are unavailable</step>
+      <step index="5">Consequently, orders execute using stale prices rather than being invalidated, violating protocol price freshness guarantees</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>31171</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2024-02-perennial-v2-3-judging/issues/6</source_link>
+      <quality_score>5</quality_score>
+      <tags>Oracle</tags>
+      <ingested_at>2026-02-19T01:46:18.276360+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="oracle_manipulation">
+    <pattern>stale_twap_oracle_exploitation</pattern>
+    <exploit>
+      <protocol>Notional</protocol>
+      <loss>Potential loss through premature liquidation or over-borrowing due to valuation discrepancies between stale oracle and market price</loss>
+      <date>2022-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>_getOraclePairPrice</entry_function>
+      <steps>
+        <step index="1">Monitor low-activity liquidity pool to identify periods where TWAP oracle data is stale relative to true market price</step>
+        <step index="2">Wait for or induce significant market price movement of the underlying asset pair during the stale oracle window</step>
+        <step index="3">Execute vault interaction such as liquidation or borrowing that relies on the stale oracle price</step>
+        <step index="4">Extract value from the discrepancy between the composite oracle price and actual market valuation</step>
+      </steps>
+      <code_snippet>uint256 balancerPrice = BalancerUtils._getTimeWeightedOraclePrice(
+    address(poolContext.basePool.pool),
+    IPriceOracle.Variable.PAIR_PRICE,
+    oracleContext.oracleWindowInSeconds
+);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Liquidity pool must exhibit low transaction frequency causing oracle staleness exceeding intended update intervals</precondition>
+      <precondition type="economic" level="REQUIRED">Price divergence between stale oracle and true market price must exceed transaction costs, fees, and slippage thresholds</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">Attack must be executed within the validity window of stale oracle data before next pool transaction updates the TWAP</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">TWAP oracles derive prices from on-chain pool state which only updates when transactions (swaps) modify pool reserves</step>
+      <step index="2">Low-activity pools with infrequent transactions produce stale price data lagging true market prices by hours or days</step>
+      <step index="3">Weighted aggregation combining majority stale TWAP data with minority fresh oracle creates composite price diverging from spot market</step>
+      <step index="4">This valuation error propagates to critical collateral and debt calculations in vault operations</step>
+      <step index="5">Resulting price discrepancy enables extraction of value through unfair liquidations or over-leveraging against mispriced collateral</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3338</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-09-notional-judging/issues/67</source_link>
+      <quality_score>5</quality_score>
+      <tags>Chainlink, Oracle</tags>
+      <ingested_at>2026-02-19T01:46:46.173031+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="oracle_manipulation">
+    <pattern>erc4626_share_price_manipulation_via_liquidity_operations</pattern>
+    <exploit>
+      <protocol>Sentiment</protocol>
+      <loss>N/A (potential bad debt from over-borrowing or unfair liquidation)</loss>
+      <date>2022-08</date>
+      <severity>Medium</severity>
+      <entry_function>getPrice(address)</entry_function>
+      <steps>
+        <step index="1">Attacker obtains flash loan or large position of the underlying vault asset</step>
+        <step index="2">Attacker deposits assets into ERC4626 vault to artificially inflate totalAssets while supply increases proportionally less</step>
+        <step index="3">Oracle queries previewRedeem which calculates convertToAssets using manipulated spot totalAssets/totalSupply ratio</step>
+        <step index="4">Attacker exploits inflated collateral valuation to borrow excess assets or triggers premature liquidations of other users</step>
+        <step index="5">Attacker withdraws deposit to restore vault state and repays flash loan, extracting profit from the price distortion</step>
+      </steps>
+      <code_snippet>function getPrice(address token) external view returns (uint) {
+    uint decimals = IERC4626(token).decimals();
+    return IERC4626(token).previewRedeem(
+        10 ** decimals
+    ).mulDivDown(
+        oracleFacade.getPrice(IERC4626(token).asset()),
+        10 ** decimals
+    );
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault totalAssets or totalSupply must be manipulatable by single transaction deposits/withdrawals without significant slippage protection</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must have access to sufficient capital (flash loans) to significantly alter the asset-to-share conversion ratio</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Cost of deposit/withdraw fees and flash loan interest must be less than profit gained from price manipulation</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">ERC4626Oracle.getPrice calculates LP token value using previewRedeem which internally calls convertToAssets</step>
+      <step index="2">convertToAssets determines share value by dividing current totalAssets by totalSupply (spot values)</step>
+      <step index="3">These state variables update immediately upon deposit/mint/withdraw/redeem operations within the same block</step>
+      <step index="4">Attacker can temporarily inflate totalAssets relative to supply by direct donation or strategic deposits, artificially increasing the apparent share price</step>
+      <step index="5">Oracle returns manipulated price allowing attacker to either over-borrow against inflated collateral or force liquidations by deflating collateral value of other users</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3366</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-08-sentiment-judging/tree/main/133-M</source_link>
+      <quality_score>5</quality_score>
+      <tags>ERC4626, Flash Loan, Oracle</tags>
+      <ingested_at>2026-02-19T01:47:28.292977+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="oracle_manipulation">
+    <pattern>Strict Oracle Timestamp Window Validation Causing Denial of Service</pattern>
+    <exploit>
+      <protocol>Float Capital</protocol>
+      <loss>System freeze and denial of service (inability to deposit/withdraw/execute epochs)</loss>
+      <date>2022-11</date>
+      <severity>HIGH</severity>
+      <entry_function>executeOutstandingEpoch (epoch settlement loop)</entry_function>
+      <steps>
+        <step index="1">Chainlink oracle update is delayed beyond the protocol's EPOCH_LENGTH due to network congestion or gas price spikes</step>
+        <step index="2">Protocol attempts to settle price changes but cannot locate a roundId with timestamp falling within the strict epoch window [relevantEpochStartTimestampWithMEWT, relevantEpochStartTimestampWithMEWT + EPOCH_LENGTH)</step>
+        <step index="3">System reverts or pauses indefinitely, preventing epoch progression and locking all user funds in the market</step>
+      </steps>
+      <code_snippet>if (previousOracleUpdateTimestamp &gt;= relevantEpochStartTimestampWithMEWT || currentOracleUpdateTimestamp &lt; relevantEpochStartTimestampWithMEWT || currentOracleUpdateTimestamp &gt;= relevantEpochStartTimestampWithMEWT + EPOCH_LENGTH) revert InvalidOracleExecutionRoundId({oracleRoundId: oracleRoundIdsToExecute[i]});</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">Oracle heartbeat interval exceeds the protocol's EPOCH_LENGTH parameter</precondition>
+      <precondition type="state" level="REQUIRED">System requires a valid oracle roundId timestamp strictly within the current epoch bounds to progress</precondition>
+      <precondition type="economic" level="REQUIRED">External gas price spikes or network congestion delay Chainlink feed updates</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The protocol enforces strict temporal bounds on oracle roundIds, requiring the update timestamp to fall within a precise epoch window to validate execution</step>
+      <step index="2">Chainlink oracle updates can experience delays exceeding the expected heartbeat due to external network conditions such as gas price spikes or congestion</step>
+      <step index="3">When the delay exceeds the epoch length, no valid roundId exists that satisfies the timestamp constraints for that specific epoch</step>
+      <step index="4">The inability to find a valid roundId prevents epoch finalization, causing the system to malfunction and lock all user funds indefinitely</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3508</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-11-float-capital-judging/issues/42</source_link>
+      <quality_score>5</quality_score>
+      <tags>Chainlink, Oracle</tags>
+      <ingested_at>2026-02-19T01:47:57.001782+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="oracle_manipulation">
+    <pattern>Missing L2 sequencer uptime validation in Chainlink oracle price feeds</pattern>
+    <exploit>
+      <protocol>Sentiment</protocol>
+      <loss>Potential bad debt from overcollateralized borrowing (not exploited)</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>getPrice</entry_function>
+      <steps>
+        <step index="1">Arbitrum sequencer goes down, halting Chainlink oracle price updates</step>
+        <step index="2">Real-world asset prices drop significantly while oracle retains stale higher values</step>
+        <step index="3">Users continue interacting with protocol through L1 rollup contract during downtime</step>
+        <step index="4">Protocol calculates collateral value using stale prices, overstating user equity</step>
+        <step index="5">Users borrow against inflated collateral values, creating undercollateralized positions</step>
+      </steps>
+      <code_snippet>function getPrice(address token) external view override returns (uint) {
+    if (token != address(wstEth)) revert Errors.PriceOracle_InvalidToken();
+    uint stEthPrice = stEthSource.getPrice(address(stEth));
+    return stEthPrice * wstEth.stEthPerToken() / 1e18;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Arbitrum sequencer status is down (answer == 1) or within grace period time window</precondition>
+      <precondition type="access" level="REQUIRED">Protocol permits user interactions via L1 optimistic rollup contract during L2 sequencer downtime</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Collateral asset price decreases significantly during the sequencer downtime window</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Chainlink oracles on L2 networks depend on the sequencer to update price data in a timely manner</step>
+      <step index="2">During sequencer downtime, oracle prices become stale and do not reflect current market conditions</step>
+      <step index="3">Chainlink provides a Sequencer Uptime Feed to detect when the sequencer is inactive or recently recovered</step>
+      <step index="4">Failing to validate sequencer status before consuming oracle data results in use of stale prices for collateral valuation</step>
+      <step index="5">Stale price data enables users to exploit valuation discrepancies by borrowing against inflated collateral values</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3545</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-11-sentiment-judging/issues/3</source_link>
+      <quality_score>5</quality_score>
+      <tags>Arbitrum, Chainlink, L2 Sequencer</tags>
+      <ingested_at>2026-02-19T01:48:35.593260+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="oracle_manipulation">
+    <pattern>strict_oracle_round_window_validation</pattern>
+    <exploit>
+      <protocol>Float Capital</protocol>
+      <loss>Denial of service, user funds locked, protocol halt</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>executeEpoch (epoch settlement loop)</entry_function>
+      <steps>
+        <step index="1">Chainlink oracle fails to post price update within the protocol's epoch window due to network congestion or gas spikes</step>
+        <step index="2">Protocol attempts to settle price change using a roundId that must fall within strict temporal bounds [epochStart, epochStart + EPOCH_LENGTH)</step>
+        <step index="3">Validation check fails because no roundId exists with timestamp satisfying the window constraint</step>
+        <step index="4">Transaction reverts with InvalidOracleExecutionRoundId, preventing epoch progression and freezing the market</step>
+      </steps>
+      <code_snippet>if (
+  previousOracleUpdateTimestamp &gt;= relevantEpochStartTimestampWithMEWT ||
+  currentOracleUpdateTimestamp &lt; relevantEpochStartTimestampWithMEWT ||
+  currentOracleUpdateTimestamp &gt;= relevantEpochStartTimestampWithMEWT + EPOCH_LENGTH
+) revert InvalidOracleExecutionRoundId({oracleRoundId: oracleRoundIdsToExecute[i]});</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">Chainlink heartbeat exceeds EPOCH_LENGTH or update is delayed beyond epoch window</precondition>
+      <precondition type="state" level="REQUIRED">No oracle roundId exists with timestamp within the required epoch boundaries</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Network congestion or gas price spikes prevent Chainlink nodes from updating</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The protocol enforces strict temporal alignment requiring oracle round timestamps to fall within specific epoch windows</step>
+      <step index="2">Chainlink oracle updates are not guaranteed at fixed intervals and can be delayed by external network conditions</step>
+      <step index="3">When no roundId exists within the required time window, the validation logic cannot find a valid input to progress the epoch</step>
+      <step index="4">This results in a liveness failure where the protocol cannot execute epochs, effectively freezing all user deposits and withdrawals</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5671</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-11-float-capital-judging/issues/42</source_link>
+      <quality_score>4</quality_score>
+      <tags>Chainlink</tags>
+      <ingested_at>2026-02-19T01:49:13.969494+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="oracle_manipulation">
+    <pattern>Timestamp boundary exploitation in day-interval oracle validation</pattern>
+    <exploit>
+      <protocol>Inverse Finance</protocol>
+      <loss>Bypass of two-day price manipulation safeguard enabling potential incorrect liquidations or borrowing</loss>
+      <date>2022-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>Oracle price recording mechanism</entry_function>
+      <steps>
+        <step index="1">Calculate day boundaries using integer division: block.timestamp / 1 days (86400 seconds)</step>
+        <step index="2">Manipulate oracle price in the final block of day X (timestamp ending in 999... modulo 86400)</step>
+        <step index="3">Manipulate oracle price again in the first block of day X+1 (timestamp divisible by 86400)</step>
+        <step index="4">Exploit the validation logic that treats these as two distinct days despite minimal elapsed time between blocks</step>
+      </steps>
+      <code_snippet>uint day = block.timestamp / 1 days;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">Block timestamps must straddle a day boundary (t1 % 86400 &gt; t2 % 86400 with t2 = t1 + 1)</precondition>
+      <precondition type="state" level="REQUIRED">Oracle logic must rely on integer division of timestamps for day-based validation</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Attacker must be able to influence oracle price reports in two consecutive blocks</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The oracle uses integer division to compute day numbers from block timestamps, causing truncation at 86400-second boundaries</step>
+      <step index="2">Timestamps 172799 and 172800 evaluate to day 1 and day 2 respectively despite being only 1 second apart</step>
+      <step index="3">A two-day validation feature intended to require 24+ hours of price consistency checks day numbers, not actual elapsed time</step>
+      <step index="4">By manipulating prices only at the boundary blocks, the attacker satisfies the two-day check while maintaining the manipulated price for effectively two blocks</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5736</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-10-inverse</source_link>
+      <quality_score>5</quality_score>
+      <tags>Bypass limit, Oracle, Rounding</tags>
+      <ingested_at>2026-02-19T01:49:54.779322+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="oracle_manipulation">
+    <pattern>Incorrect decimal scaling assumption in oracle price ratio calculation</pattern>
+    <exploit>
+      <protocol>Y2k Finance</protocol>
+      <loss>Potential for incorrect depeg detection leading to wrongful insurance payouts or missed hedging opportunities</loss>
+      <date>2022-09</date>
+      <severity>HIGH</severity>
+      <entry_function>PegOracle.latestRoundData()</entry_function>
+      <steps>
+        <step index="1">Protocol configures oracle with price feed having decimals != 8 (e.g., 6 for USDC or 18 for ETH-denominated feeds)</step>
+        <step index="2">Contract calculates price ratio using hardcoded decimal adjustments assuming 8 decimals: (price1 * 10000 / price2) * 10^(18-d) / 10^6</step>
+        <step index="3">Mathematical error produces price values off by orders of magnitude (10^4 inflation for 6 decimals, or zero for 18 decimals)</step>
+        <step index="4">Corrupted price data triggers false depeg events or fails to detect real depegs, manipulating insurance settlements or liquidations</step>
+      </steps>
+      <code_snippet>nowPrice = (price1 * 10000) / price2;
+nowPrice = nowPrice * int256(10**(18 - priceFeed1.decimals()));
+return nowPrice / 1000000;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Price feed decimals() returns value other than 8</precondition>
+      <precondition type="economic" level="REQUIRED">Protocol logic depends on precise price ratios for critical state transitions such as depeg detection or liquidation thresholds</precondition>
+      <precondition type="access" level="REQUIRED">Markets or vaults rely on the affected oracle for price discovery and settlement</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The vulnerability stems from fixed decimal assumptions in the calculation: (price1 * 10000 / price2) * 10^(18-d) / 10^6</step>
+      <step index="2">Net decimal adjustment equals (4 + 18 - d - 6) = 16 - d, which only yields 8 decimals when d=8</step>
+      <step index="3">For d=6, result has 10 decimals (10^4 inflation); for d=18, result has -2 decimals (effectively zero due to integer division)</step>
+      <step index="4">This breaks price comparability across different feed types, specifically affecting ETH-denominated feeds (18 decimals) and certain stablecoin feeds (6 decimals)</step>
+      <step index="5">The incorrect pricing propagates to downstream depeg checks, causing systemic failure of mechanisms relying on accurate price ratios</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5773</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-09-y2k-finance</source_link>
+      <quality_score>5</quality_score>
+      <tags>Decimals, Oracle, Wrong Math</tags>
+      <ingested_at>2026-02-19T01:50:26.996168+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="oracle_manipulation">
+    <pattern>Zero-price oracle reliance for collateral existence validation</pattern>
+    <exploit>
+      <protocol>Backed Protocol</protocol>
+      <loss>Debt forgiveness allowing free withdrawal of remaining collateral NFTs</loss>
+      <date>2022-12</date>
+      <severity>MEDIUM</severity>
+      <entry_function>purchaseLiquidationAuctionNFT</entry_function>
+      <steps>
+        <step index="1">Vault owner collateralizes multiple NFTs and accrues debt against them</step>
+        <step index="2">External oracle (Reservoir) returns zero price for the collateral asset</step>
+        <step index="3">purchaseLiquidationAuctionNFT is called to liquidate one of the vault's NFTs</step>
+        <step index="4">Protocol calculates collateralValueCached as zero due to zero oracle price multiplied by count</step>
+        <step index="5">isLastCollateral incorrectly evaluates to true despite remaining NFTs in vault</step>
+        <step index="6">Protocol forgives remaining debt via _reduceDebtWithoutBurn believing no collateral remains</step>
+        <step index="7">Vault owner withdraws remaining NFTs without obligation to repay forgiven debt</step>
+      </steps>
+      <code_snippet>uint256 collateralValueCached = underwritePriceForCollateral(
+    auction.auctionAssetContract, ReservoirOracleUnderwriter.PriceKind.TWAP, oracleInfo
+) * _vaultInfo[auction.nftOwner][auction.auctionAssetContract].count;
+bool isLastCollateral = collateralValueCached == 0;//@audit not safe</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Oracle returns zero price for the collateral asset</precondition>
+      <precondition type="state" level="REQUIRED">Vault contains multiple collateralized NFTs (count &gt; 0)</precondition>
+      <precondition type="state" level="REQUIRED">Active liquidation auction exists for one of the vault's NFTs</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The protocol uses collateralValueCached == 0 as the condition to determine if a vault has no remaining collateral</step>
+      <step index="2">collateralValueCached is calculated as oraclePrice multiplied by the collateral count</step>
+      <step index="3">If the oracle returns zero price, the product becomes zero regardless of the actual collateral count</step>
+      <step index="4">This causes isLastCollateral to be incorrectly set to true when multiple NFTs still exist in the vault</step>
+      <step index="5">Consequently, the protocol executes debt forgiveness logic while valuable collateral remains, allowing extraction of remaining NFTs without debt repayment</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6212</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-12-backed</source_link>
+      <quality_score>5</quality_score>
+      <tags>Oracle</tags>
+      <ingested_at>2026-02-19T01:51:12.675489+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="oracle_manipulation">
+    <pattern>Stale Oracle Price Consumption Without Freshness Validation</pattern>
+    <exploit>
+      <protocol>Tigris Trade</protocol>
+      <loss>N/A (Medium severity - potential value extraction from bypassed price deviation checks)</loss>
+      <date>2022-12</date>
+      <severity>MEDIUM</severity>
+      <entry_function>Trading.initiateMarketOrder</entry_function>
+      <steps>
+        <step index="1">User initiates a market order triggering the price verification flow</step>
+        <step index="2">TradingLibrary.verifyPrice retrieves oracle price using deprecated latestAnswer() function</step>
+        <step index="3">Contract accepts potentially stale price data passing only the non-zero check without validating roundId or answeredInRound</step>
+        <step index="4">Off-chain price appears within 2% deviation of stale oracle price while exceeding deviation from actual current price</step>
+        <step index="5">Trade executes successfully despite violating the intended price safety threshold</step>
+      </steps>
+      <code_snippet>if (_chainlinkEnabled &amp;&amp; _chainlinkFeed != address(0)) {
+    int256 assetChainlinkPriceInt = IPrice(_chainlinkFeed).latestAnswer();
+    if (assetChainlinkPriceInt != 0) {
+        uint256 assetChainlinkPrice = uint256(assetChainlinkPriceInt) * 10**(18 - IPrice(_chainlinkFeed).decimals());
+        require(
+            _priceData.price &lt; assetChainlinkPrice+assetChainlinkPrice*2/100 &amp;&amp;
+            _priceData.price &gt; assetChainlinkPrice-assetChainlinkPrice*2/100, &quot;!chainlinkPrice&quot;
+        );
+    }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Oracle returns stale price where answeredInRound &lt; roundId or updatedAt indicates old data</precondition>
+      <precondition type="access" level="REQUIRED">Price verification function is externally callable during trade execution</precondition>
+      <precondition type="economic" level="AMPLIFYING">Actual market price deviation exceeds protocol's defined safety threshold (2%)</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The protocol relies on Chainlink price feeds to validate off-chain prices against a 2% deviation threshold</step>
+      <step index="2">Using latestAnswer() instead of latestRoundData() provides no metadata to verify price freshness (roundId, answeredInRound, updatedAt)</step>
+      <step index="3">A stale price may satisfy the non-zero check while significantly diverging from the current market price</step>
+      <step index="4">Comparing fresh off-chain prices against stale on-chain references invalidates the deviation check security property</step>
+      <step index="5">This allows trades with excessive price manipulation to execute when they should revert, compromising the oracle validation mechanism</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6354</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-12-tigris</source_link>
+      <quality_score>5</quality_score>
+      <tags>Chainlink, Oracle, Stale Price</tags>
+      <ingested_at>2026-02-19T01:51:52.807397+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="oracle_manipulation">
+    <pattern>unchecked_oracle_round_data</pattern>
+    <exploit>
+      <protocol>Blueberry</protocol>
+      <loss>None reported</loss>
+      <date>2023-02</date>
+      <severity>MEDIUM</severity>
+      <entry_function>getPrice</entry_function>
+      <steps>
+        <step index="1">Attacker identifies Chainlink oracle feed returning incomplete round data (timestamp=0) or zero answer due to network congestion or oracle downtime</step>
+        <step index="2">Protocol queries latestRoundData() without validating round completeness (answeredInRound &gt;= roundId) or positive answer value</step>
+        <step index="3">Missing validation allows stale or zero prices to pass the time-based staleness check if the timestamp appears recent</step>
+        <step index="4">Protocol uses invalid price for collateral valuation, enabling undercollateralized borrowing or unfair liquidation avoidance</step>
+      </steps>
+      <code_snippet>(, int256 answer, , uint256 updatedAt, ) = registry.latestRoundData(token, USD);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Chainlink oracle returns zero answer or incomplete round data</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">Oracle heartbeat threshold not exceeded despite data being logically stale</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The getPrice function retrieves token prices from Chainlink using latestRoundData()</step>
+      <step index="2">The implementation destructures the return tuple but only validates the updatedAt timestamp against maxDelayTime</step>
+      <step index="3">Missing validation on answer &gt; 0 and round completeness allows consumption of invalid oracle data during network instability</step>
+      <step index="4">Zero prices or incomplete rounds could result from oracle downtime, feed deprecation, or sequencer issues</step>
+      <step index="5">Downstream lending logic uses these unvalidated prices for collateral factor calculations, creating economic exploit vectors</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6659</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/94</source_link>
+      <quality_score>5</quality_score>
+      <tags>Data Validation, Missing-Logic, Oracle, Stale Price</tags>
+      <ingested_at>2026-02-19T01:52:27.276476+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="oracle_manipulation">
+    <pattern>oracle_circuit_breaker_price_manipulation</pattern>
+    <exploit>
+      <protocol>Blueberry</protocol>
+      <loss>Protocol insolvency from undercollateralized borrowing</loss>
+      <date>2023-02</date>
+      <severity>MEDIUM</severity>
+      <entry_function>ChainlinkAdapterOracle.latestRoundData</entry_function>
+      <steps>
+        <step index="1">Asset market price drops below Chainlink aggregator's configured minPrice threshold due to crash or depeg</step>
+        <step index="2">Aggregator returns minPrice constant instead of actual lower market price</step>
+        <step index="3">Protocol uses inflated price for collateral valuation without bounds validation</step>
+        <step index="4">User borrows funds against overvalued collateral, creating bad debt at protocol expense</step>
+      </steps>
+      <code_snippet>(, int256 answer, , uint256 updatedAt, ) = registry.latestRoundData(token, USD);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">Asset market price must fall below oracle's minPrice threshold</precondition>
+      <precondition type="state" level="REQUIRED">Oracle aggregator must not be paused and must return fresh round data</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">Other price sources in aggregation must be stale, compromised, or reporting similar bound values</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Chainlink price feeds implement minPrice/maxPrice circuit breakers to cap reported prices during extreme market volatility</step>
+      <step index="2">When an asset's actual market price crashes below the minPrice threshold, the aggregator continues to return the minPrice constant instead of the real lower value</step>
+      <step index="3">The protocol queries this price for collateral valuation without validating the returned answer against the aggregator's configured bounds</step>
+      <step index="4">This creates a valuation mismatch where collateral is recorded at the minPrice while being worth significantly less on the market</step>
+      <step index="5">Attackers exploit this by depositing the depegged asset and borrowing maximum funds against the artificially inflated collateral value</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6663</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/18</source_link>
+      <quality_score>5</quality_score>
+      <tags>Chainlink, Oracle</tags>
+      <ingested_at>2026-02-19T01:53:18.497234+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="oracle_manipulation">
+    <pattern>missing_sequencer_uptime_validation_in_l2_oracle</pattern>
+    <exploit>
+      <protocol>Bond Protocol</protocol>
+      <loss>Unfair value extraction via stale price arbitrage during sequencer downtime</loss>
+      <date>2023-02</date>
+      <severity>MEDIUM</severity>
+      <entry_function>_validateAndGetPrice</entry_function>
+      <steps>
+        <step index="1">Attacker monitors L2 sequencer status and detects sequencer downtime</step>
+        <step index="2">Chainlink feed returns stale price (last known before downtime) with timestamp that appears recent on L2</step>
+        <step index="3">Protocol accepts stale price as fresh because block.timestamp - updatedAt &lt; updateThreshold despite sequencer being down</step>
+        <step index="4">Attacker executes protocol operations (e.g., bonding) using stale price to gain unfair advantage</step>
+      </steps>
+      <code_snippet>function _validateAndGetPrice(AggregatorV2V3Interface feed_, uint48 updateThreshold_)
+    internal
+    view
+    returns (uint256)
+{
+    (uint80 roundId, int256 priceInt, , uint256 updatedAt, uint80 answeredInRound) = feed_
+        .latestRoundData();
+    if (
+        priceInt &lt;= 0 ||
+        updatedAt &lt; block.timestamp - uint256(updateThreshold_) ||
+        answeredInRound != roundId
+    ) revert BondOracle_BadFeed(address(feed_));
+    return uint256(priceInt);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">L2 sequencer (Arbitrum) is down</precondition>
+      <precondition type="timing" level="REQUIRED" inferred="true">Sequencer downtime duration is shorter than updateThreshold</precondition>
+      <precondition type="state" level="REQUIRED">Protocol deployed on L2 using Chainlink price feeds</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Chainlink price feeds on L2 chains depend on the sequencer to relay updated price data from L1 to the L2 feed contract</step>
+      <step index="2">When the sequencer is down, the L2 feed contract stops receiving updates and continues returning the last known price</step>
+      <step index="3">The staleness check based on updatedAt timestamp can pass during short sequencer downtimes if downtime is less than updateThreshold</step>
+      <step index="4">Without explicit validation of the sequencer uptime feed, the protocol mistakenly accepts stale prices as current, enabling manipulation</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6689</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-02-bond-judging/issues/1</source_link>
+      <quality_score>4</quality_score>
+      <tags>Chainlink, L2 Sequencer, Oracle</tags>
+      <ingested_at>2026-02-19T01:53:53.739888+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="oracle_manipulation">
+    <pattern>Stale Oracle Price Acceptance</pattern>
+    <exploit>
+      <protocol>Connext</protocol>
+      <loss>0</loss>
+      <date>N/A</date>
+      <severity>Medium</severity>
+      <entry_function>getPriceFromChainlink()</entry_function>
+      <steps>
+        <step index="1">Chainlink aggregator ceases updating due to network congestion or maintenance while retaining valid round data</step>
+        <step index="2">Protocol queries getTokenPrice() which validates answer != 0 and round completion but ignores updateAt timestamp age</step>
+        <step index="3">Function returns stale price because recency check against block.timestamp is absent</step>
+        <step index="4">Protocol uses outdated price for collateral valuation or swaps, creating arbitrage opportunities against external markets</step>
+      </steps>
+      <code_snippet>if (answer == 0 || answeredInRound &lt; roundId || updateAt == 0) {
+    // answeredInRound &gt; roundId ===&gt; ChainLink Error: Stale price
+    // updatedAt = 0 ===&gt; ChainLink Error: Round not complete
+    return 0;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">Oracle last update timestamp exceeds acceptable staleness threshold (block.timestamp - updateAt &gt; tolerance)</precondition>
+      <precondition type="state" level="REQUIRED">Oracle returns non-zero answer from completed round (answeredInRound &gt;= roundId &amp;&amp; answer != 0)</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Market price diverges significantly from stale oracle price to create profit opportunity</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Chainlink price feeds include updateAt timestamp indicating when the price was last refreshed</step>
+      <step index="2">The validation logic only checks for zero values and round completion but omits recency validation against current block timestamp</step>
+      <step index="3">During network congestion or market volatility, oracle updates may lag significantly behind actual market movements</step>
+      <step index="4">Acceptance of stale prices enables value extraction through arbitrage between the protocol's internal valuation and external market prices</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7239</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Connext-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Chainlink, Oracle, Stale Price</tags>
+      <ingested_at>2026-02-19T01:54:31.259179+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="oracle_manipulation">
+    <pattern>Oracle Sandwich Exploitation via Stale Price Front-running</pattern>
+    <exploit>
+      <protocol>Olympus BLVaultLido</protocol>
+      <loss>Recurring drainage of vault assets via arbitrage extraction</loss>
+      <date>2023-03</date>
+      <severity>HIGH</severity>
+      <entry_function>withdrawal logic utilizing getTknOhmPrice</entry_function>
+      <steps>
+        <step index="1">Attacker monitors mempool for pending Chainlink oracle update crossing deviation threshold (0.5%)</step>
+        <step index="2">Attacker front-runs oracle update by manipulating DEX pool price to match the soon-to-be-stale oracle rate</step>
+        <step index="3">Attacker deposits liquidity or initiates vault interaction at the manipulated price alignment</step>
+        <step index="4">Oracle update executes, updating the protocol's internal price reference to the new market rate</step>
+        <step index="5">Attacker back-runs oracle update to withdraw assets, exploiting the discrepancy between the updated oracle price and the manipulated pool price to extract excess value</step>
+      </steps>
+      <code_snippet>uint256 wstethOhmPrice = manager.getTknOhmPrice();
+uint256 expectedWstethAmountOut = (ohmAmountOut * wstethOhmPrice) / _OHM_DECIMALS;
+uint256 wstethToReturn = wstethAmountOut &gt; expectedWstethAmountOut ? expectedWstethAmountOut : wstethAmountOut;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">Attacker must sandwich the oracle update transaction between entry and exit operations</precondition>
+      <precondition type="state" level="REQUIRED">Oracle must employ a deviation threshold mechanism allowing predictable pending updates before on-chain execution</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker requires sufficient liquidity to move DEX pool price to match pre-update oracle price within slippage tolerances</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The protocol implements arbitrage protection by comparing actual swap output against an oracle-derived expected amount</step>
+      <step index="2">Oracle price feeds update only when price deviations exceed specific thresholds, creating predictable update windows</step>
+      <step index="3">An attacker can observe the pending oracle update in the mempool and manipulate the DEX pool to match the current (soon-to-be-stale) oracle price</step>
+      <step index="4">When the oracle update executes, the protocol's price reference updates but the pool remains at the manipulated ratio</step>
+      <step index="5">The arbitrage protection mechanism now uses the updated oracle price while the pool operates at the inverse ratio, allowing the attacker to withdraw excess value that appears legitimate under the new price but reflects the old manipulated state</step>
+      <step index="6">This temporal price mismatch enables repeated extraction of value from the vault each time the oracle updates</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>8715</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-03-olympus-judging/issues/1</source_link>
+      <quality_score>5</quality_score>
+      <tags>Oracle, Sandwich Attack</tags>
+      <ingested_at>2026-02-19T01:55:12.501158+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

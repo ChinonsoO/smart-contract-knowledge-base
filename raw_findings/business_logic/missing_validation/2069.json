@@ -1,0 +1,104 @@
+{
+  "assignment": {
+    "category": "business_logic",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "business_logic.missing_validation"
+    ],
+    "subcategory": "missing_validation"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "_Submitted by cccz, also found by 0x52_\n\nThe \\_incrementGaugeWeight function is used to increase the user's weight on the gauge. However, in the \\_incrementGaugeWeight function, it is only checked that the gauge parameter is not in \\_deprecatedGauges, but not checked that the gauge parameter is in \\_gauges. If the user accidentally uses the wrong gauge parameter, the function will be executed smoothly without any warning, which will cause user loss reward.\n\n        function _incrementGaugeWeight(\n            address user,\n            address gauge,\n            uint112 weight,\n            uint32 cycle\n        ) internal {\n            if (_deprecatedGauges.contains(gauge)) revert InvalidGaugeError();\n            unchecked {\n                if (cycle - block.timestamp <= incrementFreezeWindow) revert IncrementFreezeError();\n            }\n\n            bool added = _userGauges[user].add(gauge); // idempotent add\n            if (added && _userGauges[user].length() > maxGauges && !canContractExceedMaxGauges[user])\n                revert MaxGaugeError();\n\n            getUserGaugeWeight[user][gauge] += weight;\n\n            _writeGaugeWeight(_getGaugeWeight[gauge], _add, weight, cycle);\n\n            emit IncrementGaugeWeight(user, gauge, weight, cycle);\n        }\n        ...\n        function _writeGaugeWeight(\n            Weight storage weight,\n            function(uint112, uint112) view returns (uint112) op,\n            uint112 delta,\n            uint32 cycle\n        ) private {\n            uint112 currentWeight = weight.currentWeight; // @audit  currentWeight = 0\n            // If the last cycle of the weight is before the current cycle, use the current weight as the stored.\n            uint112 stored = weight.currentCycle < cycle ? currentWeight : weight.storedWeight; // @audit  stored = 0 < cycle ? 0 : 0\n            uint112 newWeight = op(currentWeight, delta); // @audit newWeight = 0 + delta\n\n            weight.storedWeight = stored;\n            weight.currentWeight = newWeight;\n            weight.currentCycle = cycle;\n        }\n\n### Proof of Concept\n\n[ERC20Gauges.sol#L257](https://github.com/fei-protocol/flywheel-v2/blob/77bfadf388db25cf5917d39cd9c0ad920f404aad/src/token/ERC20Gauges.sol#L257)<br>\n\n### Recommended Mitigation Steps\n\n        function _incrementGaugeWeight(\n            address user,\n            address gauge,\n            uint112 weight,\n            uint32 cycle\n        ) internal {\n    -       if (_deprecatedGauges.contains(gauge)) revert InvalidGaugeError();\n    +       if (_deprecatedGauges.contains(gauge) || !_gauges.contains(gauge)) revert InvalidGaugeError();\n            unchecked {\n                if (cycle - block.timestamp <= incrementFreezeWindow) revert IncrementFreezeError();\n            }\n\n            bool added = _userGauges[user].add(gauge); // idempotent add\n            if (added && _userGauges[user].length() > maxGauges && !canContractExceedMaxGauges[user])\n                revert MaxGaugeError();\n\n            getUserGaugeWeight[user][gauge] += weight;\n\n            _writeGaugeWeight(_getGaugeWeight[gauge], _add, weight, cycle);\n\n     }\n\n**[Joeysantoro (xTRIBE) disagreed with High severity and commented](https://github.com/code-423n4/2022-04-xtribe-findings/issues/5#issuecomment-1109219762):**\n > This is absolutely a valid logic bug. I disagree with the severity, as it would be user error to increment a gauge which was incapable of receiving any weight. Should be medium.\n\n**[0xean (judge) decreased severity to Medium and commented](https://github.com/code-423n4/2022-04-xtribe-findings/issues/5#issuecomment-1130311075):**\n > This is a tough one to call between medium and high severity. Assets can directly be lost, but putting the wrong address into ANY function call in general is an easy way for a user to lose funds and isn't unique to this protocol.  I am going to side with the sponsor and downgrade to medium severity. \n\n\n\n***\n\n",
+    "contest_id": "111",
+    "contest_link": "https://code4rena.com/contests/2022-04-xtribe-contest",
+    "contest_prize_txt": "$75,000 USDC",
+    "finders_count": 2,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 3,
+    "github_link": "https://github.com/code-423n4/2022-04-xtribe-findings/issues/5",
+    "id": "2069",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "cccz"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0x52"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Validation"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Business Logic"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "239",
+    "protocol_name": "Tribe",
+    "protocols_protocol": {
+      "name": "Tribe",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Bridge"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "m-03-erc20gauges-the-_incrementgaugeweight-function-does-not-check-the-gauge-parameter-enough-so-the-user-may-lose-rewards-code4rena-tribe-xtribe-contest-git",
+    "source_link": "https://code4rena.com/reports/2022-04-xtribe",
+    "sponsor_link": "https://twitter.com/feiprotocol",
+    "sponsor_name": "Tribe",
+    "summary": "\nA bug was found in the _incrementGaugeWeight function of the ERC20Gauges.sol smart contract. This function is used to increase the user's weight on the gauge, but it only checks that the gauge parameter is not in _deprecatedGauges, not that it is in _gauges. If the wrong gauge parameter is used, the function will be executed without any warning, which can lead to user loss. A proof of concept can be found in the given link. To mitigate this bug, the code should be changed to check that the gauge parameter is not in _deprecatedGauges and is in _gauges.",
+    "title": "[M-03] `ERC20Gauges`: The `_incrementGaugeWeight` function does not check the gauge parameter enough, so the user may lose rewards"
+  }
+}

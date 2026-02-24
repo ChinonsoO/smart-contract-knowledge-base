@@ -1,0 +1,94 @@
+{
+  "assignment": {
+    "category": "access_control",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "access_control.missing_access_control"
+    ],
+    "subcategory": "missing_access_control"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2022-09-notional-judging/issues/17 \n\n## Found by \nArbitrary-Execution\n\n## Summary\n`deleverageAccount` can still be called when a vault is paused\n\n## Vulnerability Detail\nEvery vault has an `ENABLED` flag that can be toggled on an off, and is used to prevent certain vault account functions from being called in `VaultAccountAction.sol` when a vault is 'Paused'; these functions include: `enterVault` and `rollVaultPosition`. However, `deleverageAccount` is still able to be called even when a vault is paused.\n\n## Impact\nWhen the `ENABLED` flag is not set, meaning a vault is paused, liquidators will still be able to liquidate vault account positions. However, users are still able to call `exitVault` to either fully exit their position or lower their collateral ratio if necessary to avoid liquidation.\n\n## Code Snippet\nhttps://github.com/notional-finance/contracts-v2/blob/cf05d8e3e4e4feb0b0cef2c3f188c91cdaac38e0/contracts/external/actions/VaultAccountAction.sol#L261\n\nFailing test (add to `tests/stateful/vaults/test_vault_deleverage.py`):\n```python3\ndef test_deleverage_paused(environment, accounts, vault):\n    environment.notional.updateVault(\n        vault.address,\n        get_vault_config(currencyId=2, flags=set_flags(0, ENABLED=False)),\n        100_000_000e8,\n    )\n    maturity = environment.notional.getActiveMarkets(1)[0][1]\n\n    environment.notional.enterVault(\n        accounts[1], vault.address, 25_000e18, maturity, 100_000e8, 0, \"\", {\"from\": accounts[1]}\n    )\n    vault.setExchangeRate(0.85e18)\n    (cr, _, _) = environment.notional.getVaultAccountCollateralRatio(accounts[1], vault)\n    assert cr < 0.2e9\n\n    # would expect this call to revert when a vault is paused\n    with brownie.reverts(\"Cannot Enter\"):\n        environment.notional.deleverageAccount(\n            accounts[1], vault.address, accounts[2], 25_000e18, False, \"\", {\"from\": accounts[2]}\n        )\n```\n\n## Tool used\nManual Review\n\n## Recommendation\nConsider adding the following require statement to `deleverageAccount`:\n\n```solidity\nrequire(vaultConfig.getFlag(VaultConfiguration.ENABLED), \"Cannot Enter\");\n```\n\n## Discussion\n\n**jeffywu**\n\n@T-Woodward we can consider adding this, in general we like to allow liquidations to occur regardless but it's possible that we may need to disable deleverage due to some potential vulnerability.\n\n**T-Woodward**\n\nYes I still think it's riskier to disable deleveraging in a pause scenario. I suppose we could add a third state \"pause with no liquidations\" or something if you want to @jeffywu .\n\n**jeffywu**\n\nYes, I think adding a separate pause state will be worthwhile.",
+    "contest_id": "2",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/2",
+    "contest_prize_txt": "100000 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 3,
+    "github_link": "https://github.com/sherlock-audit/2022-09-notional-judging/issues/17",
+    "id": "3348",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Arbitrary-Execution"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Access Control"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "137",
+    "protocol_name": "Notional",
+    "protocols_protocol": {
+      "name": "Notional",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Bridge"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield Aggregator"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-23-deleverageaccount-can-still-be-called-when-a-vault-is-paused-sherlock-notional-notional-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Notional",
+    "summary": "\nThis bug report is about an issue found in the Notional Finance project, which is a decentralized finance protocol. The issue is that the `deleverageAccount` function can still be called when a vault is paused. This means that liquidators are still able to liquidate vault account positions when the `ENABLED` flag is not set, meaning a vault is paused. This can have an impact on users who are unable to call `exitVault` to either fully exit their position or lower their collateral ratio if necessary to avoid liquidation.\n\nThe bug was found by Arbitrary-Execution and a code snippet is provided in the report. A failing test was also added to the `tests/stateful/vaults/test_vault_deleverage.py` file. The recommendation is to consider adding a require statement to `deleverageAccount` to prevent this issue.\n\nThe discussion between Jeffywu and T-Woodward is that it is riskier to disable deleveraging in a pause scenario. Jeffywu suggests adding a separate pause state to prevent this issue.",
+    "title": "M-23: `deleverageAccount` can still be called when a vault is paused"
+  }
+}

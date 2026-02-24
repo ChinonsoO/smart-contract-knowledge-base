@@ -1,0 +1,66 @@
+{
+  "entry_id": "business_logic/incorrect_accounting#21994",
+  "category": "business_logic",
+  "subcategory": "incorrect_accounting",
+  "vulnerability_pattern": "Unauthorized parameter manipulation of reward emission with missing bounds causes incorrect reward accounting and lets an attacker accelerate distribution to drain nearly all reward reserves",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Up to ~99% of a staking contract's balance for an arbitrary reward token (per attack; dust may remain due to rounding)",
+    "date": "2023-01",
+    "severity": "HIGH",
+    "entry_function": "VaultController.changeStakingRewardsSpeeds (reaching MultiRewardStaking.changeRewardSpeed)",
+    "steps": [
+      "Identify an existing staking contract that holds a large balance of a target reward token.",
+      "Deploy a new vault that points to the victim staking contract so the attacker becomes an authorized caller for reward-speed changes via vault-creator permissions.",
+      "Call the reward-speed update function to set the target reward token's rewardsPerSecond to an extremely large value (no upper bound).",
+      "Wait a short period for rewards to accrue under the inflated emission rate, then claim rewards to transfer out most of the staking contract's reward token balance."
+    ],
+    "code_snippet": "address attackerVault = controller.deployVault(..., staking, ..., VaultMetadata({ creator: alice, ... }), 0);\n...\nuint160[] memory rewardsSpeeds = new uint160[](1);\nrewardsSpeeds[0] = 990_099_990 ether;\ncontroller.changeStakingRewardsSpeeds(targets, rewardTokens, rewardsSpeeds);\n...\nvm.warp(block.timestamp + 12);\nMultiRewardStaking(staking).claimRewards(alice, rewardTokens);"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must be able to become an authorized caller for changing reward speeds by deploying/owning a vault that references the target staking contract (vault creator privilege grants access).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Target staking contract must already hold a non-trivial balance of the reward token intended to be drained.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Reward-speed update lacks an effective upper bound on rewardsPerSecond, allowing the attacker to set an emission rate high enough to consume most reserves quickly.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attacker must wait at least one accrual interval (seconds) after increasing reward speed before claiming to realize the inflated rewards.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Vault deployment permits arbitrary selection of an existing staking contract, so an attacker can bind their new vault to a victim staking instance.",
+    "The controller allows a vault creator tied to that staking contract to invoke the reward speed change pathway for reward tokens in the staking contract.",
+    "The staking reward-speed setter has no limiting checks on rewardsPerSecond, enabling extreme emission rates that rapidly accrue outsized rewards.",
+    "The rewards end-time recalculation is also faulty, extending distribution beyond the intended schedule and compounding overpayment risk.",
+    "By staking a minimal amount, setting an absurd rewardsPerSecond, waiting briefly, and then claiming, the attacker can drain ~99% of the reward token balance from the staking contract."
+  ],
+  "metadata": {
+    "solodit_id": "21994",
+    "source_link": "https://code4rena.com/reports/2023-01-popcorn",
+    "quality_score": 5,
+    "tags": [
+      "Access Control",
+      "Business Logic",
+      "Deposit/Reward tokens"
+    ],
+    "ingested_at": "2026-02-18T18:16:57.747136+00:00",
+    "title": "[H-09] Attacker can steal 99% of total balance from any reward token in any Staking contract",
+    "impact": "HIGH"
+  }
+}

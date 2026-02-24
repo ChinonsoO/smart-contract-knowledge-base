@@ -1,0 +1,60 @@
+{
+  "entry_id": "token_integration/erc777_callback#2939",
+  "category": "token_integration",
+  "subcategory": "erc777_callback",
+  "vulnerability_pattern": "erc777_tokensReceived_hook_revert",
+  "exploit_instance": {
+    "protocol": "Putty",
+    "loss": "Denial of Service (user funds locked in contract)",
+    "date": "2022-06",
+    "severity": "Medium",
+    "entry_function": "withdraw",
+    "steps": [
+      "Fee rate is set to non-zero, enabling fee transfer mechanism to owner during withdrawals",
+      "Owner address is configured to point to a contract implementing a malicious tokensReceived hook that always reverts",
+      "User attempts to withdraw strike amount, triggering an ERC777 token transfer of the fee to the owner",
+      "ERC777 token contract calls tokensReceived on the owner contract, causing revert and blocking the entire withdrawal transaction"
+    ],
+    "code_snippet": "function withdraw(Order memory order) public {\n    // transfer strike to owner if put is expired or call is exercised\n    if ((order.isCall && isExercised) || (!order.isCall && !isExercised)) {\n        uint256 feeAmount = 0;\n        if (fee > 0) {\n            feeAmount = (order.strike * fee) / 1000;\n            ERC20(order.baseAsset).safeTransfer(owner(), feeAmount);\n        }\n        ERC20(order.baseAsset).safeTransfer(msg.sender, order.strike - feeAmount);\n        return;\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "baseAsset token implements ERC777 standard with functional tokensReceived hook",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "fee rate is greater than 0 (non-zero)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "owner address is a contract implementing ERC777Recipient interface with reverting tokensReceived logic",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The withdraw function transfers a fee to the owner address before sending the remaining strike amount to the user",
+    "ERC777 standard requires calling the tokensReceived hook on the recipient when the recipient is a contract",
+    "A malicious owner can implement the tokensReceived hook to unconditionally revert on any token reception",
+    "The revert in the fee transfer propagates up the call stack and causes the entire withdraw function to fail, blocking all users from retrieving their funds"
+  ],
+  "metadata": {
+    "solodit_id": "2939",
+    "source_link": "https://code4rena.com/reports/2022-06-putty",
+    "quality_score": 4,
+    "tags": [
+      "DOS",
+      "ERC20",
+      "ERC777",
+      "Withdraw Pattern"
+    ],
+    "ingested_at": "2026-02-19T03:30:53.169684+00:00",
+    "title": "[M-06] [Denial-of-Service] Contract Owner Could Block Users From Withdrawing Their Strike",
+    "impact": "MEDIUM"
+  }
+}

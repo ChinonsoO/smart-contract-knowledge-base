@@ -1,0 +1,96 @@
+{
+  "assignment": {
+    "category": "access_control",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "access_control.admin_privilege_abuse"
+    ],
+    "subcategory": "admin_privilege_abuse"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2024-01-napier-judging/issues/99 \n\nThe protocol has acknowledged this issue.\n\n## Found by \nArabadzhiev, ZanyBonzy, cawfree, thisvishalsingh, xiaoming90\n## Summary\n\nPermissioned rebalancing functions that could only be accessed by admin could lead to a loss of assets.\n\n## Vulnerability Detail\n\nPer the contest's README page, it stated that the admin/owner is \"RESTRICTED\". Thus, any finding showing that the owner/admin can steal a user's funds, cause loss of funds or harm to the users, or cause the user's fund to be struck is valid in this audit contest.\n\n> Q: Is the admin/owner of the protocol/contracts TRUSTED or RESTRICTED?\n>\n> RESTRICTED\n\nThe following describes a way where the admin can block users from withdrawing their assets from the protocol\n\n1. The admin calls the `setRebalancer` function to set the rebalance to a wallet address owned by them.\n\nhttps://github.com/sherlock-audit/2024-01-napier/blob/main/napier-v1/src/adapters/BaseLSTAdapter.sol#L245\n\n```solidity\nFile: BaseLSTAdapter.sol\n245:     function setRebalancer(address _rebalancer) external onlyOwner {\n246:         rebalancer = _rebalancer;\n247:     }\n```\n\n2. The admin calls the `setTargetBufferPercentage` the set the `targetBufferPercentage` to the smallest possible value of 1%. This will cause only 1% of the total ETH deposited by all the users to reside on the adaptor contract. This will cause the ETH buffer to deplete quickly and cause all the redemption and withdrawal to revert.\n\nhttps://github.com/sherlock-audit/2024-01-napier/blob/main/napier-v1/src/adapters/BaseLSTAdapter.sol#L251\n\n```solidity\nFile: BaseLSTAdapter.sol\n251:     function setTargetBufferPercentage(uint256 _targetBufferPercentage) external onlyRebalancer {\n252:         if (_targetBufferPercentage < MIN_BUFFER_PERCENTAGE || _targetBufferPercentage > BUFFER_PERCENTAGE_PRECISION) {\n253:             revert InvalidBufferPercentage();\n254:         }\n255:         targetBufferPercentage = _targetBufferPercentage;\n256:     }\n```\n\n3. The owner calls the `setRebalancer` function again and sets the rebalancer address to `address(0)`. As such, no one has the ability to call functions that are only accessible by rebalancer. The `requestWithdrawal` and `requestWithdrawalAll` functions are only accessible by rebalancer. Thus, no one can call these two functions to replenish the ETH buffer in the adaptor contract.\n4. When this state is reached, users can no longer withdraw their assets from the protocol, and their assets are stuck in the contract. This effectively causes them to lose their assets.\n\n## Impact\n\nLoss of assets for the victim.\n\n## Code Snippet\n\nhttps://github.com/sherlock-audit/2024-01-napier/blob/main/napier-v1/src/adapters/BaseLSTAdapter.sol#L245\n\nhttps://github.com/sherlock-audit/2024-01-napier/blob/main/napier-v1/src/adapters/BaseLSTAdapter.sol#L251\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nTo prevent the above scenario, the minimum `targetBufferPercentage` should be set to a higher percentage such as 5 or 10%, and the `requestWithdrawal` function should be made permissionless, so that even if the rebalancer does not do its job, anyone else can still initiate the rebalancing process to replenish the adaptor's ETH buffer for user's withdrawal.\n\n\n\n## Discussion\n\n**sherlock-admin**\n\n1 comment(s) were left on this issue during the judging contest.\n\n**takarez** commented:\n>  invalid\n\n\n\n**massun-onibakuchi**\n\nWe are aware of such issues. The owner account is set to governance or multisig. To prevent the target buffer from becoming too low, it is set to 10% by default. This value can be changed even after deployment. Additionally, executing rebalancing functions may reduce the scale of the adapter. Making such functions callable by anyone would, conversely, become a vulnerability. Considering this trade-off, we chose to make it a permissioned function.\n\n**nevillehuang**\n\nEscalate\n\nUnsure why this issue was excluded. The issue is highlighting how a potentially malicious protocol admin can cause a permanent DoS on users for core functionalities such as redemptions and withdrawals. Given protocol admins are explicitly mentioned as restricted in the contest details, I believe this issue should be valid medium severity.\n\n**sherlock-admin2**\n\n> Escalate\n> \n> Unsure why this issue was excluded. The issue is highlighting how a potentially malicious protocol admin can cause a permanent DoS on users for core functionalities such as redemptions and withdrawals. Given protocol admins are explicitly mentioned as restricted in the contest details, I believe this issue should be valid medium severity.\n\nYou've created a valid escalation!\n\nTo remove the escalation from consideration: Delete your comment.\n\nYou may delete or edit your escalation comment anytime before the 48-hour escalation window closes. After that, the escalation becomes final.\n\n**xiaoming9090**\n\nAgree with Nevi. This report and its duplicates highlighted that it is possible for a malicious admin to negatively impact the users. Thus, it should be valid as per Sherlock's contest rules as admin is \"restricted\" in the contest's README.\n\n**ABDuullahi**\n\nThis should stay invalid i believe, the README says `Rebalancer: An account can manage adapter and request withdrawal for liquid staking tokens. It can't steal funds.` and this issue does not describe a situation where the role can steal funds.\n\n**xiaoming9090**\n\n> 4\\. users can no longer withdraw their assets from the protocol, and their assets are stuck in the contract\n\nThe ability for the malicious admin (with rebalancer role) to cause users to be unable to withdraw their assets from the protocol, and in turn lead to their assets being stuck, is sufficient for this issue to be valid.\n\n**cvetanovv**\n\nI disagree with the escalation. \nThe reason the report is not valid is the first comment from the sponsor. As we can see this is a design decision. \nOther than that, one of the recommendations is that `targetBufferPercentage` should be higher. But this is a configuration value that can be changed. So I think the report should remain Low/Invalid.\n\n**xiaoming9090**\n\n> I disagree with the escalation. The reason the report is not valid is the first comment from the sponsor. As we can see this is a design decision. Other than that, one of the recommendations is that `targetBufferPercentage` should be higher. But this is a configuration value that can be changed. So I think the report should remain Low/Invalid.\n\nA malicious admin can set the `targetBufferPercentage` is configured to the lowest possible value, and then calls the `setRebalancer` function again and sets the rebalancer address to address(0). As such, no one has the ability to call functions that are only accessible by rebalancer. The `requestWithdrawal` and `requestWithdrawalAll` functions are only accessible by rebalancer. Thus, no one can call these two functions to replenish the ETH buffer in the adaptor contract.\n\nWhen the ETH buffer is not replenished, no one can withdraw from the protocol. This is sufficient to show that it is possible for malicious admins to harm users by preventing them from withdrawing. Note that the admin is restricted in this contest.\n\n**ABDuullahi**\n\nI think sherlock rules stated that the restriction must be explicitly mentioned, and for this role, its that `it cant steal funds`, not to disrupt the claiming/withdrawal process\n\n**nevillehuang**\n\n@ABDuullahi This issue is initiated by the admin (owner of contracts), not the rebalancer.\n\n**Czar102**\n\n> This issue is initiated by the admin (owner of contracts), not the rebalancer.\n\n@nevillehuang is the rebalancer relevant to this issue at all?\n\nIf not, I am planning to consider this a Medium severity issue and accept the escalation, with similar reasons to the ones listed here: https://github.com/sherlock-audit/2024-01-napier-judging/issues/97#issuecomment-1997410230.\n\n**nevillehuang**\n\n@Czar102 Not relevant, the admin can set the rebalancer to an address they control and/or themselves and execute the DoS\n\n**Czar102**\n\n@nevillehuang @cvetanovv is this a correct and full list of duplicates?\n#11, #21, #26, #119\n\n**Czar102**\n\nResult:\nMedium\nHas duplicates\n\n**sherlock-admin3**\n\nEscalations have been resolved successfully!\n\nEscalation status:\n- [nevillehuang](https://github.com/sherlock-audit/2024-01-napier-judging/issues/99/#issuecomment-1984813068): accepted",
+    "contest_id": "171",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/171",
+    "contest_prize_txt": "29500 USDC",
+    "finders_count": 5,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 4,
+    "github_link": "https://github.com/sherlock-audit/2024-01-napier-judging/issues/99",
+    "id": "30586",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "ZanyBonzy"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "thisvishalsingh"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "xiaoming90"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Arabadzhiev"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "cawfree"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Admin"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "1263",
+    "protocol_name": "Napier",
+    "protocols_protocol": {
+      "name": "Napier",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 1954.351532908873
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Staking Pool"
+          },
+          "score": 1
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-8-permissioned-rebalancing-functions-leading-to-loss-of-assets-sherlock-napier-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "",
+    "summary": "\nThe report discusses a bug in the protocol that allows the admin to block users from withdrawing their assets, resulting in a loss of assets for the victim. The bug is caused by permissioned rebalancing functions that can only be accessed by the admin. The issue was found by multiple individuals and has been acknowledged by the protocol. The bug can be exploited by the admin setting the rebalancer address to zero and depleting the ETH buffer, preventing users from withdrawing their assets. The impact is a loss of assets for the victim. The bug was discovered through manual review and the recommendation is to make the `targetBufferPercentage` higher and to make the `requestWithdrawal` function permissionless. There was some discussion about the severity of the bug, but it was ultimately determined to be a medium severity issue with multiple duplicates. ",
+    "title": "M-8: Permissioned rebalancing functions leading to loss of assets"
+  }
+}

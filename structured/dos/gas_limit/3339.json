@@ -1,0 +1,65 @@
+{
+  "entry_id": "dos/gas_limit#3339",
+  "category": "dos",
+  "subcategory": "gas_limit",
+  "vulnerability_pattern": "Denial-of-service by manipulating a pool-share threshold via temporary supply changes (e.g., flash liquidity) to pass an on-entry check, then reverting supply to fall below the threshold and triggering a permissionless emergency action that locks further entry.",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Denial-of-service: vault becomes locked after emergency settlement (no new entries), forcing premature exits; indirect economic loss via halted strategy profit and potential settlement slippage socialized across shareholders.",
+    "date": "2022-09",
+    "severity": "MEDIUM",
+    "entry_function": "TwoTokenPoolUtils._joinPoolAndStake",
+    "steps": [
+      "Flash-loan large liquidity and join the underlying pool to temporarily inflate total pool token (LP/BPT) supply, increasing the vault's computed max-share threshold.",
+      "Enter the vault and mint a small amount of LP tokens so the vault's holdings exceed the original threshold, but remain under the temporarily inflated threshold so the join does not revert.",
+      "Exit the pool liquidity position to deflate total LP supply back near the original level, reducing the computed threshold so the vault's current LP holdings now exceed it.",
+      "Call the permissionless emergency settlement to sell down the small excess LP amount; the settlement leaves residual cash state that prevents further vault entry, effectively locking the vault (DOS).",
+      "Redeem attacker vault shares and repay flash loan; attacker cost is mainly flash-loan fee plus minimal slippage from selling a small LP excess."
+    ],
+    "code_snippet": "bptMinted = BalancerUtils._joinPoolExactTokensIn({\n    context: poolContext.basePool,\n    params: poolParams,\n    minBPT: minBPT\n});\n\nuint256 bptThreshold = strategyContext.vaultSettings._bptThreshold(\n    poolContext.basePool.pool.totalSupply()\n);\nuint256 bptHeldAfterJoin = strategyContext.totalBPTHeld + bptMinted;\nif (bptHeldAfterJoin > bptThreshold)\n    revert Errors.BalancerPoolShareTooHigh(bptHeldAfterJoin, bptThreshold);\n\n// ... later, post-emergency-settlement state blocks entry\nrequire(vaultState.totalAssetCash == 0);"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Emergency settlement can be triggered permissionlessly by any caller once the vault exceeds the pool-share threshold.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Vault entry is blocked when `totalAssetCash != 0` (post emergency de-risking/settlement), causing a lockout after emergency settlement.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker can cheaply and temporarily inflate/deflate pool LP supply (e.g., via flash liquidity) with negligible fees/slippage when done atomically, enabling threshold manipulation at low cost.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attack is most effective when executed atomically (single transaction/block) so the pool supply manipulation does not incur impermanent loss from intervening swaps and the attacker can enter/exit immediately.",
+      "required": false,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The vault enforces a max pool-share by comparing post-join LP holdings against a threshold computed from current pool totalSupply, so the threshold is supply-dependent.",
+    "An attacker can first inflate totalSupply to raise the threshold, allowing the vault to accept an otherwise-disallowed join that pushes holdings above the original limit.",
+    "After deflating totalSupply back down, the same vault holdings become greater than the newly lowered threshold, satisfying the precondition to trigger emergency settlement.",
+    "Because emergency settlement is permissionless and leads to a state where `totalAssetCash` is nonzero, subsequent vault entries revert, creating a durable denial-of-service with minimal attacker cost."
+  ],
+  "metadata": {
+    "solodit_id": "3339",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "DOS",
+      "Denial-Of-Service"
+    ],
+    "ingested_at": "2026-02-18T19:05:35.100227+00:00",
+    "title": "M-14: Attackers Can DOS Balancer Vaults By Bypassing The BPT Threshold",
+    "impact": "MEDIUM"
+  }
+}

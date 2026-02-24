@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="signature" subcategory="missing_signature_validation">
+  <vulnerability category="signature" subcategory="missing_signature_validation">
+    <pattern>EIP-712 Non-Compliant Digest Construction with Missing Type Hash and Unhashed Dynamic Parameters</pattern>
+    <exploit>
+      <protocol>Sparkn</protocol>
+      <loss>Integration failure with EIP-712 compliant wallets; signature verification incompatibility</loss>
+      <date>2023-08</date>
+      <severity>MEDIUM</severity>
+      <entry_function>deployProxyAndDistributeBySignature</entry_function>
+      <steps>
+        <step index="1">User constructs signature payload using standard EIP-712 library (ethers.js, viem) which includes typeHash and hashes dynamic bytes parameters</step>
+        <step index="2">User submits transaction to entry function with signature, contestId, and data parameters</step>
+        <step index="3">Contract calculates digest by directly encoding contestId and raw data bytes without typeHash prefix, violating EIP-712 specification</step>
+        <step index="4">ecrecover returns incorrect signer address or verification fails due to digest mismatch between standard tooling and contract implementation</step>
+      </steps>
+      <code_snippet>bytes32 digest = _hashTypedDataV4(
+    keccak256(
+        abi.encode(contestId, data)
+    )
+);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Contract implements EIP-712 structured data signature verification</precondition>
+      <precondition type="state" level="REQUIRED">Signature payload contains dynamic types (bytes, string arrays) that require keccak256 hashing per EIP-712</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Signers use standard EIP-712 compliant wallets or libraries for signature generation</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">EIP-712 specification defines hashStruct(message) as keccak256(typeHash || encodedData) where typeHash is keccak256 of the type signature string</step>
+      <step index="2">Dynamic types in EIP-712 encoding must be hashed (keccak256) before inclusion in the final digest, not encoded directly</step>
+      <step index="3">Current implementation omits the typeHash entirely and includes the raw bytes data parameter without hashing, violating both encoding rules</step>
+      <step index="4">Standard EIP-712 tooling calculates a different digest than the contract, causing signature verification failures or unexpected integration behavior with compliant wallets</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>27422</solodit_id>
+      <source_link>https://github.com/Cyfrin/2023-08-sparkn</source_link>
+      <quality_score>5</quality_score>
+      <tags>EIP-712</tags>
+      <ingested_at>2026-02-19T03:09:35.928570+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="signature" subcategory="missing_signature_validation">
+    <pattern>untyped_data_signature_replay</pattern>
+    <exploit>
+      <protocol>Rigor Protocol</protocol>
+      <loss>unauthorized state modification</loss>
+      <date>2022-08</date>
+      <severity>HIGH</severity>
+      <entry_function>updateProjectHash</entry_function>
+      <steps>
+        <step index="1">Obtain a valid signature for a legitimate operation (e.g., project hash update) from the target user</step>
+        <step index="2">Identify a secondary context (different project, chain, or function) where the signature parameters are structurally valid and state conditions (e.g., nonce) align</step>
+        <step index="3">Submit the reused signature to the entry function in the secondary context to execute unauthorized state changes without private key access</step>
+      </steps>
+      <code_snippet>bytes32 message = keccak256(abi.encode(_hash, _nonce));
+address signer = message.toEthSignedMessageHash().recover(_signature);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Target contract instance must have matching state parameters (e.g., nonce) to accept the replayed signature as valid</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must have access to the original signed message (publicly available on-chain or obtained via phishing)</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">For cross-project replay, both project instances must share the same owner address</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The implementation hashes raw parameters using generic encoding without EIP-712 type hashing or domain separators</step>
+      <step index="2">Without domain separation, signatures lack cryptographic binding to specific contract addresses, chain IDs, or function selectors</step>
+      <step index="3">This enables replay attacks where signatures valid in one context (Project A) can be reused in another context (Project B, different chain, or different function) when parameter structures overlap</step>
+      <step index="4">Consequently, an attacker can capture legitimate signatures and replay them in unintended contexts to execute unauthorized operations without possessing the signer's private key</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3099</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-08-rigor</source_link>
+      <quality_score>5</quality_score>
+      <tags>EIP-712</tags>
+      <ingested_at>2026-02-19T03:10:06.506559+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="signature" subcategory="missing_signature_validation">
+    <pattern>ecdsa_signature_malleability</pattern>
+    <exploit>
+      <protocol>Harpie</protocol>
+      <loss>Theft of user funds via unauthorized reversion of recipient address to attacker-controlled address</loss>
+      <date>2022-09</date>
+      <severity>MEDIUM</severity>
+      <entry_function>changeRecipientAddress()</entry_function>
+      <steps>
+        <step index="1">User submits a signed transaction to changeRecipientAddress() to set recipient to Address A (potentially compromised)</step>
+        <step index="2">User detects the error and submits a second signed transaction to changeRecipientAddress() to correct recipient to Address B</step>
+        <step index="3">Attacker malleates the signature from the first transaction by computing the complementary s-value (mod n), creating a distinct but cryptographically valid signature bytes array</step>
+        <step index="4">Attacker submits the malleated signature before the first request's expiry, bypassing replay protection that tracks used signature hashes</step>
+        <step index="5">Contract accepts the malleated signature and reverts the recipient to Address A, allowing attacker to withdraw funds to the compromised address</step>
+      </steps>
+      <code_snippet>ECDSA.recover() using OpenZeppelin contracts version &lt; 4.7.3 without s-value normalization, allowing signature replay via malleability</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">The original signature request is still within its validity expiration window and has not been marked as consumed by the malleated variant</precondition>
+      <precondition type="access" level="REQUIRED">Attacker can observe and access the original signature bytes submitted on-chain or in mempool</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Contract employs signature uniqueness (hash-based replay protection) rather than nonce-based replay protection</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">ECDSA signatures have mathematical malleability where both (r, s) and (r, -s mod n) are valid signatures for the identical message and signer public key</step>
+      <step index="2">The vulnerable contract uses signature byte uniqueness as replay protection, storing hashes of consumed signatures to prevent reuse</step>
+      <step index="3">Malleated signatures produce different keccak256 hashes while remaining cryptographically valid, allowing them to bypass the used-signature mapping</step>
+      <step index="4">When a user attempts to correct a recipient address change, the attacker can replay the malleated variant of the original signature to revert the state</step>
+      <step index="5">This forces the contract to accept the outdated malicious recipient configuration, resulting in unauthorized fund transfers to attacker-controlled addresses</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3378</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-09-harpie-judging/tree/main/010-M</source_link>
+      <quality_score>5</quality_score>
+      <tags>ECDSA, Signature Malleability</tags>
+      <ingested_at>2026-02-19T03:10:53.185668+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

@@ -1,0 +1,439 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="governance" subcategory="quorum_manipulation">
+  <vulnerability category="governance" subcategory="quorum_manipulation">
+    <pattern>Unprotected initialization function permitting repeated minting of voting power tokens</pattern>
+    <exploit>
+      <protocol>Tokensoft</protocol>
+      <loss>Governance manipulation through infinite voting power inflation</loss>
+      <date>2023-06</date>
+      <severity>HIGH</severity>
+      <entry_function>initializeDistributionRecord()</entry_function>
+      <steps>
+        <step index="1">Attacker obtains valid merkle proof for beneficiary address and token amount</step>
+        <step index="2">Attacker calls initializeDistributionRecord() which mints voting tokens via _mint() without checking prior initialization</step>
+        <step index="3">Attacker repeats the call multiple times without restriction, accumulating additional voting tokens each iteration</step>
+        <step index="4">Attacker delegates votes to self, recording inflated voting power for governance quorum manipulation</step>
+      </steps>
+      <code_snippet>function initializeDistributionRecord(
+  uint32 _domain,
+  address _beneficiary,
+  uint256 _amount,
+  bytes32[] calldata merkleProof
+) external validMerkleProof(_getLeaf(_beneficiary, _amount, _domain), merkleProof) {
+  _initializeDistributionRecord(_beneficiary, _amount);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Function is externally callable without authentication or authorization checks</precondition>
+      <precondition type="state" level="REQUIRED">No storage variable tracking initialization status per beneficiary</precondition>
+      <precondition type="state" level="REQUIRED">Valid merkle proof can be reused for the same beneficiary-amount pair</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The initializeDistributionRecord function lacks access controls and state checks, allowing it to be invoked multiple times by any external caller</step>
+      <step index="2">Each invocation triggers _initializeDistributionRecord which mints ERC20 voting tokens proportional to totalAmount through the ERC20Votes extension</step>
+      <step index="3">Since ERC20Votes uses token balances to determine voting power, repeated minting operations accumulate infinite voting power for the beneficiary</step>
+      <step index="4">This breaks the voting-while-vesting design by allowing attackers to arbitrarily inflate their voting power, enabling manipulation of governance quorum and proposal outcomes</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>21226</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-06-tokensoft-judging/issues/41</source_link>
+      <quality_score>5</quality_score>
+      <tags>Vote</tags>
+      <ingested_at>2026-02-19T00:47:20.986498+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="governance" subcategory="quorum_manipulation">
+    <pattern>Off-by-One Timestamp Boundary in Voting Power Recalculation</pattern>
+    <exploit>
+      <protocol>Dexe</protocol>
+      <loss>Complete destruction of voting power and permanent governance paralysis</loss>
+      <date>N/A</date>
+      <severity>HIGH</severity>
+      <entry_function>recalculateNftPower</entry_function>
+      <steps>
+        <step index="1">Monitor blockchain for block.timestamp to exactly equal powerCalcStartTimestamp</step>
+        <step index="2">Iterate through all existing NFT token IDs and call recalculateNftPower() for each</step>
+        <step index="3">Exploit boundary discrepancy where function subtracts maxPower from totalPower but adds 0</step>
+        <step index="4">Repeat until totalPower and all individual currentPower values are reduced to zero</step>
+      </steps>
+      <code_snippet>function recalculateNftPower(uint256 tokenId) public returns (uint256 newPower) {
+    // Allows execution when block.timestamp == powerCalcStartTimestamp
+    if (block.timestamp &lt; powerCalcStartTimestamp) { return 0; }
+    // Returns 0 at exact timestamp due to &lt;= in getNftPower
+    newPower = getNftPower(tokenId);
+    // Subtracts max power but adds 0
+    totalPower -= maxPower;
+    totalPower += newPower;
+}
+function getNftPower(uint256 tokenId) public view returns (uint256) {
+    // Boundary discrepancy: &lt;= vs &lt;
+    if (block.timestamp &lt;= powerCalcStartTimestamp) { return 0; }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">block.timestamp must exactly equal powerCalcStartTimestamp</precondition>
+      <precondition type="state" level="REQUIRED">At least one NFT must exist in the contract</precondition>
+      <precondition type="access" level="REQUIRED">recalculateNftPower function must be publicly accessible</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The getNftPower() function uses &lt;= comparison returning 0 when timestamp equals powerCalcStartTimestamp</step>
+      <step index="2">The recalculateNftPower() function uses &lt; comparison allowing execution to proceed at the exact boundary timestamp</step>
+      <step index="3">At the boundary condition, newPower is assigned 0 but the function still subtracts the NFT's maximum power from totalPower</step>
+      <step index="4">This arithmetic asymmetry enables iterative draining of aggregate voting power to zero across all tokens</step>
+      <step index="5">Once totalPower and all currentPower values are zero, the governance quorum mechanism is permanently bricked</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>27295</solodit_id>
+      <source_link>https://github.com/solodit/solodit_content/blob/main/reports/Cyfrin/2023-11-10-cyfrin-dexe.md</source_link>
+      <quality_score>4</quality_score>
+      <tags>ERC721, NFT, Vote</tags>
+      <ingested_at>2026-02-19T00:47:50.224171+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="governance" subcategory="quorum_manipulation">
+    <pattern>Implicit Vote Targeting with Immediate Proposal Activation</pattern>
+    <exploit>
+      <protocol>Olympus DAO</protocol>
+      <loss>Governance manipulation; voting power allocated to unintended proposals</loss>
+      <date>2022-08</date>
+      <severity>Medium</severity>
+      <entry_function>activateProposal</entry_function>
+      <steps>
+        <step index="1">Attacker monitors mempool for pending high-value vote transactions targeting the current active proposal</step>
+        <step index="2">Attacker calls activateProposal() for a different proposal they submitted, replacing the active proposal once GRACE_PERIOD has elapsed</step>
+        <step index="3">Victim's vote transaction executes after the activation, but vote() implicitly uses the new activeProposal.proposalId without explicit validation</step>
+        <step index="4">Votes are incorrectly tallied for the unintended proposal, manipulating governance outcomes and quorum without voter consent</step>
+      </steps>
+      <code_snippet>function vote(bool for_) external {
+    uint256 userVotes = VOTES.balanceOf(msg.sender);
+    if (activeProposal.proposalId == 0) {
+        revert NoActiveProposalDetected();
+    }
+    if (userVotesForProposal[activeProposal.proposalId][msg.sender] &gt; 0) {
+        revert UserAlreadyVoted();
+    }
+    if (for_) {
+        yesVotesForProposal[activeProposal.proposalId] += userVotes;
+    } else {
+        noVotesForProposal[activeProposal.proposalId] += userVotes;
+    }
+    // ...
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">activeProposal can be replaced immediately once GRACE_PERIOD has elapsed with no activation delay</precondition>
+      <precondition type="timing" level="AMPLIFYING">Victim's vote transaction is pending in mempool when activateProposal executes</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must be the submitter of the proposal being activated</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The vote() function lacks an explicit proposalId parameter, instead referencing the mutable activeProposal state variable</step>
+      <step index="2">activateProposal() can immediately overwrite activeProposal if the grace period has passed, with no cooldown between activation and voting</step>
+      <step index="3">This creates a race condition where pending votes intended for one proposal are applied to a different newly-activated proposal</step>
+      <step index="4">An attacker can exploit this by frontrunning or sandwiching votes with activateProposal() calls to redirect voting power and manipulate governance results</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3213</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-08-olympus</source_link>
+      <quality_score>4</quality_score>
+      <tags>Vote</tags>
+      <ingested_at>2026-02-19T00:48:29.522839+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="governance" subcategory="quorum_manipulation">
+    <pattern>multiple_checkpoints_same_timestamp_binary_search_manipulation</pattern>
+    <exploit>
+      <protocol>Nouns Builder</protocol>
+      <loss>Governance manipulation via incorrect vote accounting allowing quorum bypass or unauthorized voting power inflation</loss>
+      <date>2022-09</date>
+      <severity>HIGH</severity>
+      <entry_function>_writeCheckpoint</entry_function>
+      <steps>
+        <step index="1">Attacker performs multiple token transfers or delegation operations within a single block to generate multiple checkpoints with identical timestamps</step>
+        <step index="2">Binary search algorithm in getPastVotes locates an intermediate checkpoint index matching the target timestamp rather than the final state for that block</step>
+        <step index="3">Governance contract retrieves incorrect voting power from the intermediate checkpoint showing zero or inflated votes</step>
+        <step index="4">Attacker exploits the incorrect vote weight to manipulate proposal outcomes, break quorum thresholds, or execute flashloan-based governance attacks</step>
+      </steps>
+      <code_snippet>checkpoint.timestamp = uint64(block.timestamp);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Multiple checkpoints exist for the same account with identical timestamps</precondition>
+      <precondition type="timing" level="REQUIRED">Operations must occur within the same block to share block.timestamp</precondition>
+      <precondition type="access" level="REQUIRED">Attacker can trigger multiple state-changing operations that invoke checkpoint writes</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Checkpoint mechanism uses block.timestamp as the lookup key for historical voting balances</step>
+      <step index="2">Binary search algorithm assumes timestamps are strictly increasing to correctly identify the final state at a given time</step>
+      <step index="3">Multiple state changes in the same block create checkpoints with identical timestamps, violating the uniqueness assumption required by binary search</step>
+      <step index="4">Binary search returns an intermediate checkpoint (typically the middle matching index) rather than the final checkpoint for that timestamp</step>
+      <step index="5">Vote weight queries return the intermediate balance instead of the actual final balance, enabling governance manipulation</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3265</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-09-nouns-builder</source_link>
+      <quality_score>5</quality_score>
+      <tags>CheckPoint, Vote</tags>
+      <ingested_at>2026-02-19T00:49:23.800624+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="governance" subcategory="quorum_manipulation">
+    <pattern>Quorum Manipulation via Unclaimable Value Injection</pattern>
+    <exploit>
+      <protocol>PartyDAO</protocol>
+      <loss>Governance deadlock (DOS) and potential permanent loss of NFT</loss>
+      <date>2022-09</date>
+      <severity>HIGH</severity>
+      <entry_function>BuyCrowdfund.buy()</entry_function>
+      <steps>
+        <step index="1">Wait for crowdfund to reach contribution level just below quorum threshold</step>
+        <step index="2">Donate ETH directly to crowdfund contract to inflate final price without receiving voting power</step>
+        <step index="3">Call unpermissioned buy() function to finalize purchase, setting totalVotingPower to the inflated price</step>
+      </steps>
+      <code_snippet>totalVotingPower: _getFinalPrice().safeCastUint256ToUint96()</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Crowdfund contributions near quorum threshold such that additional unvoted value pushes total above claimable supply</precondition>
+      <precondition type="access" level="REQUIRED">Buy function callable by non-members without gatekeeper checks</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">emergencyExecuteDisabled is true for permanent lock</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Governance contract derives quorum threshold from totalVotingPower set at initialization</step>
+      <step index="2">totalVotingPower is set to final purchase price which includes all ETH in contract including donations</step>
+      <step index="3">Donated ETH does not mint claimable voting tokens, creating supply mismatch</step>
+      <step index="4">When claimable votes are less than required quorum threshold, no proposals can pass causing governance deadlock</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3308</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-09-party</source_link>
+      <quality_score>5</quality_score>
+      <tags>DOS, Vote</tags>
+      <ingested_at>2026-02-19T00:49:56.678263+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="governance" subcategory="quorum_manipulation">
+    <pattern>Incorrect Vote Deduction on Delegated Unstake</pattern>
+    <exploit>
+      <protocol>FrankenDAO</protocol>
+      <loss>Permanent token lockup and vote power misattribution</loss>
+      <date>2022-11</date>
+      <severity>HIGH</severity>
+      <entry_function>Staking#_unstake</entry_function>
+      <steps>
+        <step index="1">Victim stakes tokens and receives voting power in the governance system</step>
+        <step index="2">Victim approves attacker (or third party) to manage their staked tokens via ERC721 approval</step>
+        <step index="3">Attacker stakes their own tokens to establish a voting power balance</step>
+        <step index="4">Attacker calls unstake function passing victim's token IDs while being msg.sender</step>
+        <step index="5">Contract removes voting power from attacker (msg.sender) instead of victim (owner)</step>
+        <step index="6">Attacker's tokens become permanently locked as subsequent unstake attempts underflow their vote balance</step>
+      </steps>
+      <code_snippet>votesFromOwnedTokens[msg.sender] -= lostVotingPower;
+tokenVotingPower[getDelegate(msg.sender)] -= lostVotingPower;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">msg.sender must be authorized to unstake on behalf of owner (isApprovedForAll or getApproved)</precondition>
+      <precondition type="state" level="REQUIRED">Owner must have active staked tokens with associated voting power</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">Caller must possess their own staked tokens to suffer vote balance underflow</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The staking contract implements delegated unstaking allowing approved operators to unstake tokens on behalf of owners</step>
+      <step index="2">During vote accounting, the contract incorrectly references msg.sender instead of the token owner when deducting lostVotingPower</step>
+      <step index="3">This creates a state mismatch where the token owner retains voting power despite no longer holding the staked tokens</step>
+      <step index="4">The delegated caller loses voting power without transferring tokens, resulting in an underflow vulnerability that permanently locks their assets</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3592</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-11-frankendao-judging/issues/30</source_link>
+      <quality_score>5</quality_score>
+      <tags>Vote</tags>
+      <ingested_at>2026-02-19T00:50:28.628632+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="governance" subcategory="quorum_manipulation">
+    <pattern>Zero-weight vote casting with unvalidated economic incentives</pattern>
+    <exploit>
+      <protocol>FrankenDAO</protocol>
+      <loss>Drain of gas refund vault</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>_castVote</entry_function>
+      <steps>
+        <step index="1">Attacker identifies a proposal in Active state</step>
+        <step index="2">Attacker calls castVote with an address having zero voting power</step>
+        <step index="3">Contract processes the zero-weight vote and issues gas refund to the caller</step>
+        <step index="4">Attacker repeats the process across numerous distinct addresses to deplete the refund pool</step>
+      </steps>
+      <code_snippet>uint24 votes = (staking.getVotes(_voter)).toUint24();
+// Missing validation: if (votes == 0) revert NoVotes();
+if (_support == 0) {
+    proposal.againstVotes = proposal.againstVotes + votes;
+} else if (_support == 1) {
+    proposal.forVotes = proposal.forVotes + votes;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Proposal must be in Active state</precondition>
+      <precondition type="economic" level="REQUIRED">Gas refund mechanism must be funded and active</precondition>
+      <precondition type="access" level="REQUIRED">Voting function must be publicly callable without authentication</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The voting function retrieves voter weight but does not enforce a minimum threshold or validate non-zero voting power before proceeding</step>
+      <step index="2">The protocol implements a per-address gas refund mechanism to incentivize voting participation, issuing payouts regardless of vote weight</step>
+      <step index="3">An adversary can exploit the missing validation by submitting votes from addresses with zero delegated power, accumulating refunds without contributing to governance</step>
+      <step index="4">By distributing the attack across numerous addresses, the adversary can systematically drain the vault allocated for legitimate voter refunds</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3597</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-11-frankendao-judging/issues/25</source_link>
+      <quality_score>5</quality_score>
+      <tags>DAO, Vote</tags>
+      <ingested_at>2026-02-19T00:51:04.499833+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="governance" subcategory="quorum_manipulation">
+    <pattern>Transient Delegation Quorum Manipulation</pattern>
+    <exploit>
+      <protocol>FrankenDAO</protocol>
+      <loss>Governance manipulation allowing borderline proposals to pass with artificially lowered quorum thresholds</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>delegate</entry_function>
+      <steps>
+        <step index="1">Attacker delegates voting power to another address, forfeiting community voting power and reducing the global total voting power supply</step>
+        <step index="2">Attacker creates a proposal while total voting power is artificially lowered, causing the quorum threshold to be locked at a reduced value</step>
+        <step index="3">Attacker self-delegates to immediately regain all community voting power while the proposal retains the lower quorum requirement</step>
+        <step index="4">Attacker votes on the proposal with restored voting power, easily meeting the manipulated quorum threshold that would otherwise be unattainable</step>
+      </steps>
+      <code_snippet>// Delegation logic: delegating away reduces total power
+if (_delegator != _delegatee &amp;&amp; currentDelegate == _delegator) {
+  _updateTotalCommunityVotingPower(_delegator, false);
+}
+// Self-delegation restores total power
+if (_delegator == _delegatee) {
+  _updateTotalCommunityVotingPower(_delegator, true);
+}
+
+// Proposal creation locks quorum at current (potentially manipulated) total
+newProposal.quorumVotes = quorumVotes().toUint24();</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Total community voting power must be dynamically reduced when users delegate to others</precondition>
+      <precondition type="timing" level="REQUIRED">Quorum value must be calculated and locked at proposal creation time based on current total supply</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must possess sufficient voting power to create proposals and delegate votes</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">No cooldown period or cost must exist between delegation state changes</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Identify that quorum threshold is calculated as a percentage of total community voting power at the moment of proposal creation</step>
+      <step index="2">Recognize that the delegation mechanism immediately reduces global voting power when a user delegates away their votes</step>
+      <step index="3">Observe that self-delegation immediately restores full voting power without any time delay or checkpoint mechanism</step>
+      <step index="4">Combine these observations to determine that attackers can transiently lower total supply to reduce quorum, create a proposal, then restore voting power</step>
+      <step index="5">Conclude that this allows passing proposals that would otherwise fail to meet the legitimate quorum requirement</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3750</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-11-frankendao-judging/issues/24</source_link>
+      <quality_score>4</quality_score>
+      <tags>Delegate, Vote</tags>
+      <ingested_at>2026-02-19T00:51:30.226287+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="governance" subcategory="quorum_manipulation">
+    <pattern>Missing validation of voter eligibility in governance voting allowing zero-weight vote casting</pattern>
+    <exploit>
+      <protocol>FrankenDAO</protocol>
+      <loss>Economic drain of voting refund vault via gas refund exhaustion</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>castVote</entry_function>
+      <steps>
+        <step index="1">Attacker identifies that castVote accepts calls from addresses with zero voting power</step>
+        <step index="2">Attacker calls castVote from multiple addresses that have no staked tokens or delegated votes</step>
+        <step index="3">Each call succeeds and records a vote with zero weight, incrementing vote counters and user statistics</step>
+        <step index="4">Attacker claims voting refund for each address, draining the refund vault through sybil attack</step>
+      </steps>
+      <code_snippet>function _castVote(address _voter, uint256 _proposalId, uint8 _support) internal returns (uint) {
+    if (state(_proposalId) != ProposalState.Active) revert InvalidStatus();
+    if (_support &gt; 2) revert InvalidInput();
+    Proposal storage proposal = proposals[_proposalId];
+    Receipt storage receipt = proposal.receipts[_voter];
+    if (receipt.hasVoted) revert AlreadyVoted();
+    uint24 votes = (staking.getVotes(_voter)).toUint24();
+    // Missing check: if (votes == 0) revert NoVotes();
+    if (_support == 0) {
+        proposal.againstVotes = proposal.againstVotes + votes;
+    } else if (_support == 1) {
+        proposal.forVotes = proposal.forVotes + votes;
+    } else if (_support == 2) {
+        proposal.abstainVotes = proposal.abstainVotes + votes;
+    }
+    receipt.hasVoted = true;
+    receipt.support = _support;
+    receipt.votes = votes;
+    ++totalCommunityScoreData.votes;
+    ++userCommunityScoreData[_voter].votes;
+    return votes;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Proposal state must be Active</precondition>
+      <precondition type="state" level="REQUIRED">Voter has not already voted on this proposal</precondition>
+      <precondition type="economic" level="REQUIRED">Protocol implements per-address voting refunds or gas subsidies</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The governance voting function fails to validate that the voter possesses non-zero voting power before processing the vote</step>
+      <step index="2">When votes are calculated as zero, the function continues execution without reverting, recording the zero-weight vote and updating state variables</step>
+      <step index="3">Per-address economic incentives (gas refunds) are triggered regardless of vote weight, creating a positive payoff for zero-vote transactions</step>
+      <step index="4">An adversary can exploit this by distributing the attack across numerous addresses to drain the refund mechanism while possessing no governance stake</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5668</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-11-frankendao-judging/issues/25</source_link>
+      <quality_score>4</quality_score>
+      <tags>Business Logic, Vote</tags>
+      <ingested_at>2026-02-19T00:52:25.392461+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="governance" subcategory="quorum_manipulation">
+    <pattern>Array Index Desynchronization During Member Removal in Voting Systems</pattern>
+    <exploit>
+      <protocol>Liquid Collective</protocol>
+      <loss>Vote suppression for legitimate members and potential double-voting capability, resulting in quorum manipulation</loss>
+      <date>N/A</date>
+      <severity>HIGH</severity>
+      <entry_function>removeMember</entry_function>
+      <steps>
+        <step index="1">Member at array index 0 votes via reportBeacon(), which sets ReportsPositions[0] = true to record the vote</step>
+        <step index="2">Admin invokes removeMember() on the voting member, triggering swap-and-pop that moves member from index 1 to index 0 without updating ReportsPositions</step>
+        <step index="3">The displaced member at new index 0 attempts to vote but transaction reverts because ReportsPositions[0] indicates vote already cast</step>
+        <step index="4">If the removed member is subsequently re-added to the array, they receive a new index and can vote again while their previous vote may still be counted</step>
+      </steps>
+      <code_snippet>// Removal swaps indices but not state
+OracleMembers.deleteItem(m0); // m0 at idx 0 swapped with m1 at idx 1, m0 popped
+// State desynchronization:
+// members[0] = m1 (new)
+// ReportsPositions[0] = true (old vote from m0)
+
+// Vote check fails for m1
+if (ReportsPositions.get(uint256(memberIndex))) {
+    revert AlreadyReported(_epochId, msg.sender);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Target member must have already submitted a vote in the current epoch prior to removal</precondition>
+      <precondition type="access" level="REQUIRED">Caller must possess administrative privileges to execute removeMember function</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">Removed member must not be the final element in the array to trigger index swapping behavior</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The contract architecture uses array indices as identifiers to track voting participation in separate state mappings (ReportsPositions)</step>
+      <step index="2">When deleteItem executes a swap-and-pop operation to remove a member, it modifies array indices for remaining members without updating the corresponding vote tracking state</step>
+      <step index="3">This creates a desynchronization where the member moved to the vacated index inherits the voting history of the removed member</step>
+      <step index="4">The inherited state causes legitimate voting attempts to revert with AlreadyReported error, effectively silencing the displaced voter</step>
+      <step index="5">Conversely, re-adding removed members assigns them new indices with clean state, enabling multiple votes from the same address and degrading the quorum integrity</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7011</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/LiquidCollective-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Don't update state, Vote</tags>
+      <ingested_at>2026-02-19T00:52:57.507857+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

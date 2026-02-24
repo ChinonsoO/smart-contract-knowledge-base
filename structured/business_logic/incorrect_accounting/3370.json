@@ -1,0 +1,58 @@
+{
+  "entry_id": "business_logic/incorrect_accounting#3370",
+  "category": "business_logic",
+  "subcategory": "incorrect_accounting",
+  "vulnerability_pattern": "Interest-rate utilization is computed from total on-chain balance without excluding non-borrowable reserves, causing incorrect accounting of available liquidity and undercharging borrowers.",
+  "exploit_instance": {
+    "protocol": "Sherlock (Sentiment)",
+    "loss": "Systemic under-accrual of interest (borrow rates lower than intended), reducing lender yield and protocol revenue; can incentivize excess borrowing and distort risk parameters.",
+    "date": "2022-08",
+    "severity": "MEDIUM",
+    "entry_function": "LToken.getRateFactor() -> DefaultRateModel.getBorrowRatePerSecond(liquidity, borrows)",
+    "steps": [
+      "Protocol calculates the borrow rate using utilization derived from inputs (liquidity, borrows).",
+      "Caller passes full token balance as liquidity, implicitly including amounts reserved/not available for borrowing.",
+      "Utilization becomes understated (borrows / (liquidity + borrows) instead of borrows / (liquidity - reserves + borrows)), producing a lower borrowRatePerSecond than the documented model.",
+      "Over time, interest accrual uses this lower rate factor, leading to persistent undercharging of borrowers relative to intended economics."
+    ],
+    "code_snippet": "function getRateFactor() internal view returns (uint) {\n    return (block.timestamp == lastUpdated) ?\n        0 :\n        ((block.timestamp - lastUpdated)*1e18)\n        .mulWadUp(\n            rateModel.getBorrowRatePerSecond(\n                asset.balanceOf(address(this)),\n                borrows\n            )\n        );\n}\n\nfunction _utilization(uint liquidity, uint borrows)\n    internal\n    pure\n    returns (uint)\n{\n    uint totalAssets = liquidity + borrows;\n    return (totalAssets == 0) ? 0 : borrows.divWadDown(totalAssets);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "There exists a non-borrowable portion of assets (reserves) that should be excluded from available liquidity when computing utilization.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The borrow rate is computed from a utilization function that assumes the provided 'liquidity' equals available liquidity (and does not internally subtract reserves).",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "Interest accrual is triggered only when block.timestamp != lastUpdated, so the miscalculation affects periods where time advances between updates.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Documentation defines utilization using (liquidity - reserves + borrows) in the denominator, meaning reserves must not be treated as available liquidity.",
+    "Implementation passes the entire token balance as 'liquidity' and the rate model computes utilization as borrows/(liquidity+borrows), never subtracting reserves.",
+    "Including reserves inflates the denominator, lowering utilization and therefore lowering the borrow rate produced by the polynomial rate formula.",
+    "Lower borrow rates propagate into getRateFactor-based accrual, causing sustained under-accrual of interest versus the intended accounting model."
+  ],
+  "metadata": {
+    "solodit_id": "3370",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic",
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T18:18:49.385801+00:00",
+    "title": "M-14: `Reserves` should not be considered part of the available liquidity while calculating the interest rate",
+    "impact": "MEDIUM"
+  }
+}

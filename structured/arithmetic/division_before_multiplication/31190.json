@@ -1,0 +1,63 @@
+{
+  "entry_id": "arithmetic/division_before_multiplication#31190",
+  "category": "arithmetic",
+  "subcategory": "division_before_multiplication",
+  "vulnerability_pattern": "Tax/fee refund miscalculation caused by applying a percentage to the wrong base amount, effectively using an incomplete numerator before division (refund computed from only the leftover amount instead of leftover plus tax-free portion).",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Users receive an under-refund of paid tax because the refund calculation excludes the tax-free-eligible portion when the purchased share exceeds the tax-free allocation.",
+    "date": "2024-03",
+    "severity": "HIGH",
+    "entry_function": "claim()",
+    "steps": [
+      "User deposits funds during the private period and tax is charged/recorded (s.taxAmount > 0).",
+      "After the private period ends, the sale is oversubscribed so the user only gets a partial share (s.share) and has a leftover amount (left) to be returned.",
+      "User has a non-zero tax-free allocation that is less than the final share (taxFreeAllc < s.share).",
+      "User calls claim(); refundTaxAmount is computed as (left * tax) / POINT_BASE, omitting the tax-free-eligible base, resulting in a smaller tax refund than intended."
+    ],
+    "code_snippet": "uint256 refundTaxAmount;\nif (s.taxAmount > 0) {\n    uint256 tax = userTaxRate(s.amount, msg.sender);\n    uint256 taxFreeAllc = _maxTaxfreeAllocation(msg.sender) * PCT_BASE;\n    if (taxFreeAllc >= s.share) {\n        refundTaxAmount = s.taxAmount;\n    } else {\n        refundTaxAmount = (left * tax) / POINT_BASE;\n    }\n    usdc.safeTransferFrom(marketingWallet, msg.sender, refundTaxAmount);\n}"
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "Claim occurs only after the private period/epoch has finished and claiming is allowed (uint8(epoch) > 1 and not blocked).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Sale is oversubscribed or otherwise results in a non-zero leftover for the user such that left > 0 after _claim(s).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Tax was charged/recorded for the user (s.taxAmount > 0).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "User has a positive tax-free allocation that is smaller than the resulting share (0 < taxFreeAllc < s.share), so the code takes the else-branch refundTaxAmount = (left * tax) / POINT_BASE.",
+      "required": false,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The refund logic branches on whether the user\u2019s tax-free allocation covers the user\u2019s final share; if not, it computes the refund solely from the leftover amount.",
+    "When taxFreeAllc < s.share, the refund formula uses (left * tax) / POINT_BASE, which applies the tax rate to an incomplete base and excludes any intended tax-free portion that should also contribute to the refund amount.",
+    "In oversubscription scenarios, left can be large while taxFreeAllc is also non-zero; excluding taxFreeAllc from the numerator results in a deterministic under-refund relative to the intended policy described in the finding.",
+    "The impact is user loss (insufficient tax returned) rather than direct protocol fund loss, and it is triggered by normal user actions (deposit then claim) under common sale conditions (partial fill plus tax-free allocation)."
+  ],
+  "metadata": {
+    "solodit_id": "31190",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T17:54:11.473974+00:00",
+    "title": "H-1: Tax refund is calculated based on the wrong amount",
+    "impact": "HIGH"
+  }
+}

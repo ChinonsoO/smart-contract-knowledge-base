@@ -1,0 +1,58 @@
+{
+  "entry_id": "business_logic/state_update_ordering#6270",
+  "category": "business_logic",
+  "subcategory": "state_update_ordering",
+  "vulnerability_pattern": "State variable tracking net deposits is updated using nominal token amounts rather than redeemable value, so later withdrawals based on changed exchange rate can exceed the tracked balance and revert due to incorrect state-update ordering/assumptions.",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Denial of withdrawal for some redeemers; UXD redemption can revert, temporarily locking funds until offsetting price movements or later deposits/withdrawals change net deposits.",
+    "date": "2023-01",
+    "severity": "MEDIUM",
+    "entry_function": "_withdrawAsset(uint256 amount, address to)",
+    "steps": [
+      "A user deposits base assets via the depository; net-deposit state is incremented by the raw deposited asset amount.",
+      "Market price/exchange rate changes so that redeeming the previously minted amount returns more base asset than was originally deposited.",
+      "The user redeems and the withdrawal path computes an asset amount greater than the tracked net deposits.",
+      "Withdrawal reverts because the contract checks amount > netAssetDeposits and then would underflow when subtracting, preventing redemption."
+    ],
+    "code_snippet": "function _depositAsset(uint256 amount) private {\n    netAssetDeposits += amount;\n\n    IERC20(assetToken).approve(address(vault), amount);\n    vault.deposit(assetToken, amount);\n}\n\nfunction _withdrawAsset(uint256 amount, address to) private {\n    if (amount > netAssetDeposits) {\n        revert InsufficientAssetDeposits(netAssetDeposits, amount);\n    }\n    netAssetDeposits -= amount;\n\n    vault.withdraw(address(assetToken), amount);\n    IERC20(assetToken).transfer(to, amount);\n}"
+  },
+  "constraints": [
+    {
+      "type": "ECONOMIC",
+      "condition": "Withdrawal must be priced/executed such that the base-asset amount returned for redeeming the minted tokens exceeds the original deposited base-asset amount (i.e., exchange rate/price moved against the netAssetDeposits accounting).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Contract must rely on a single net-deposits accumulator (deposits add, withdrawals subtract) to gate withdrawals, rather than tracking value-adjusted balances or using position size directly.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "The issue is most likely to manifest late in a withdrawal sequence (tail end), after enough withdrawals reduce netAssetDeposits so that a subsequent redeem's computed amount crosses the remaining tracked balance; it may self-correct with later opposite price movements or deposits.",
+      "required": false,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "State updates assume a 1:1 relationship between deposited asset units and future withdrawable asset units, but mint/redeem amounts depend on a changing price-derived exchange rate.",
+    "The contract increments netAssetDeposits on deposit by the deposited amount, then decrements it on withdrawal by the computed redemption output amount.",
+    "If redemption output can exceed the original deposit due to price movement, the subtraction is blocked (or would underflow), causing a revert and preventing withdrawals.",
+    "This is a business-logic/state-accounting ordering issue: the guard uses a stale/inappropriate state accumulator instead of a value-consistent measure of liabilities/assets, leading to denial of service for legitimate redeemers."
+  ],
+  "metadata": {
+    "solodit_id": "6270",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 4,
+    "tags": [
+      "Don't update state",
+      "Overflow/Underflow"
+    ],
+    "ingested_at": "2026-02-18T18:49:23.169885+00:00",
+    "title": "M-12: PerpDepository.netAssetDeposits variable can prevent users to withdraw with underflow error",
+    "impact": "MEDIUM"
+  }
+}

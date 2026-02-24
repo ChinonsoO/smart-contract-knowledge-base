@@ -1,0 +1,58 @@
+{
+  "entry_id": "business_logic/incorrect_accounting#6644",
+  "category": "business_logic",
+  "subcategory": "incorrect_accounting",
+  "vulnerability_pattern": "Incorrect accounting of interest-accruing collateral by valuing positions using a stale principal amount instead of current share-based balance, causing risk checks to underestimate collateral value and trigger premature liquidation",
+  "exploit_instance": {
+    "protocol": "Sherlock (Blueberry)",
+    "loss": "Premature/incorrect liquidation of user positions due to understated underlying asset value (user loses position/fees and may incur liquidation penalties despite being sufficiently collateralized)",
+    "date": "2023-02",
+    "severity": "HIGH",
+    "entry_function": "getPositionRisk()",
+    "steps": [
+      "User opens a position and deposits an interest-accruing underlying asset via a lending/deposit flow that records a fixed `underlyingAmount` (principal) at deposit time.",
+      "Over time, the deposit earns yield/interest, increasing the true underlying balance/value represented by the vault/shares, while the stored `underlyingAmount` remains unchanged.",
+      "A risk check computes `underlyingValue` using the stale `underlyingAmount`, underestimating collateral and making the liquidation ratio appear worse than reality.",
+      "A liquidator (or liquidation mechanism) triggers liquidation based on the incorrect risk output, liquidating the user earlier than should be possible."
+    ],
+    "code_snippet": "uint256 cv = oracle.getUnderlyingValue(\n    pos.underlyingToken,\n    pos.underlyingAmount\n);\n// liquidation condition (conceptual): ((borrowsValue - collateralValue) / underlyingValue) >= underlyingLiqThreshold"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Position accounting stores an underlying token amount that is only updated on deposit and does not reflect accrued interest/yield (i.e., principal is stale while true balance increases).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "The underlying asset is interest-accruing (vault shares or similar) such that the true redeemable amount/value grows over time relative to the originally deposited principal.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Sufficient time (or yield accrual) must pass after deposit so that the discrepancy between stored principal and true value becomes material to the liquidation threshold calculation.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Liquidation eligibility depends on a ratio that uses `underlyingValue` as a key denominator/input in the risk computation.",
+    "The implementation derives `underlyingValue` by calling the oracle with `pos.underlyingAmount`, which represents the initial deposited token amount.",
+    "Because `pos.underlyingAmount` is not adjusted upward for accrued interest, the computed `underlyingValue` can be lower than the true current value of the user\u2019s underlying position.",
+    "Understating underlying value makes the position appear riskier than it is, allowing the liquidation condition to be met earlier and resulting in premature liquidation."
+  ],
+  "metadata": {
+    "solodit_id": "6644",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic",
+      "Liquidation"
+    ],
+    "ingested_at": "2026-02-18T18:22:52.759903+00:00",
+    "title": "H-7: Users can be liquidated prematurely because calculation understates value of underlying position",
+    "impact": "HIGH"
+  }
+}

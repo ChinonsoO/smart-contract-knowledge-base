@@ -1,0 +1,66 @@
+{
+  "entry_id": "vault_yield/share_inflation#3337",
+  "category": "vault_yield",
+  "subcategory": "share_inflation",
+  "vulnerability_pattern": "First Depositor Share Inflation Attack",
+  "exploit_instance": {
+    "protocol": "Notional",
+    "loss": "Partial to total loss of user deposits (e.g., 4999 BPT profit for attacker, 9999 BPT loss for victim)",
+    "date": "2022-09",
+    "severity": "MEDIUM",
+    "entry_function": "BaseRewardPool4626.deposit(uint256 assets, address receiver)",
+    "steps": [
+      "Attacker mints 1 strategy token by depositing 1 BPT to become the first depositor",
+      "Attacker inflates the vault's total BPT balance by depositing 9999 BPT into the Aura reward pool on behalf of the vault address (receiver=vault) without minting new strategy tokens",
+      "Victim deposits 19999 BPT but receives only 1 strategy token due to manipulated exchange rate (19999 * 1 / 10000), suffering significant value loss",
+      "Attacker redeems their 1 strategy token to withdraw 14999 BPT, extracting profit from the victim's deposit"
+    ],
+    "code_snippet": "strategyTokenAmount = (bptClaim * context.vaultState.totalStrategyTokenGlobal) / context.totalBPTHeld;"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Vault total supply of shares is minimal (e.g., 1 wei) following the first deposit",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker can inflate the vault's asset balance (totalAssets) without minting corresponding shares, such as via direct deposit-on-behalf or transfer mechanisms",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Vault uses standard share calculation formula: shares = (assets * totalSupply) / totalAssets",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Victim's deposit amount is insufficient to overcome the inflated price-per-share, causing integer division truncation or severe share reduction",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The vault calculates strategy tokens using the formula: shares = (assets * totalSupply) / totalAssets, which is standard for ERC4626-like vaults",
+    "When totalSupply is minimal (e.g., 1) and totalAssets is artificially inflated (e.g., 10000), the effective price per share becomes extremely high (1 share = 10000 assets)",
+    "Solidity's integer division truncates remainders, meaning subsequent deposits that do not meet the threshold of the inflated price per share will receive zero or significantly fewer shares than the fair market value",
+    "The attacker exploits the Aura reward pool's deposit function which allows crediting assets to the vault's balance (receiver parameter) without triggering the vault's share minting logic",
+    "This manipulation allows the attacker to redeem their small share position for a disproportionately large portion of the total assets, effectively stealing from subsequent depositors"
+  ],
+  "metadata": {
+    "solodit_id": "3337",
+    "source_link": "https://github.com/sherlock-audit/2022-09-notional-judging/issues/70",
+    "quality_score": 4,
+    "tags": [
+      "ERC4626",
+      "First Depositor Issue",
+      "Initial Deposit"
+    ],
+    "ingested_at": "2026-02-19T05:10:55.793522+00:00",
+    "title": "M-12: Vault Share/Strategy Token Calculation Can Be Broken By First User/Attacker",
+    "impact": "MEDIUM"
+  }
+}

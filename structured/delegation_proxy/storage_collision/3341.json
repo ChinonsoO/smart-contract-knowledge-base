@@ -1,0 +1,58 @@
+{
+  "entry_id": "delegation_proxy/storage_collision#3341",
+  "category": "delegation_proxy",
+  "subcategory": "storage_collision",
+  "vulnerability_pattern": "Upgradeable proxy storage layout collision from missing storage gaps in multi-level inheritance",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Vault storage corruption after upgrade leading to broken vault behavior and potentially stuck assets",
+    "date": "2022-09",
+    "severity": "MEDIUM",
+    "entry_function": "upgradeTo/upgradeToAndCall (UUPS upgrade path)",
+    "steps": [
+      "Deploy an upgradeable vault implementation that inherits multiple parent contracts, some of which define storage variables but do not reserve storage gaps.",
+      "Later, create a new implementation version that adds one or more new state variables to a non-gap parent contract in the inheritance chain.",
+      "Upgrade the proxy to the new implementation via the UUPS upgrade function, causing the proxy to interpret storage slots using the new layout.",
+      "Previously stored state is read/written at incorrect slots, corrupting vault configuration/accounting and potentially breaking withdrawals or other core actions."
+    ],
+    "code_snippet": "abstract contract BaseStrategyVault is Initializable, IStrategyVault {\n    // Storage gap for future potential upgrades\n    uint256[45] private __gap;\n}\n\nabstract contract BalancerStrategyBase is BaseStrategyVault, UUPSUpgradeable {\n    // Storage gap for future potential upgrades\n    uint256[100] private __gap;\n}\n"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "An authorized upgrader (or compromised upgrade authority) can execute the UUPS upgrade on the proxy to a new implementation",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "STATE",
+      "condition": "At least one parent contract in the upgradeable inheritance chain lacks a storage gap and a later version introduces new state variables in that parent (or changes storage ordering)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The proxy already holds meaningful persisted state (deposits/config/accounting) such that layout corruption causes observable malfunction or asset lock",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "In upgradeable proxies, the proxy storage is reused across implementation versions, so storage layout must remain compatible.",
+    "Multi-level inheritance increases risk: adding variables in an upstream parent can shift the storage offsets for downstream contracts.",
+    "Only some bases reserve space via __gap; several intermediate mixins do not, so future variable additions there can collide with existing slots.",
+    "Upgrading to an implementation with an altered parent layout can corrupt vault state, breaking core logic and potentially trapping assets."
+  ],
+  "metadata": {
+    "solodit_id": "3341",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Storage Gap",
+      "Upgradable"
+    ],
+    "ingested_at": "2026-02-18T18:58:54.938670+00:00",
+    "title": "M-16: Corruptible Upgradability Pattern",
+    "impact": "MEDIUM"
+  }
+}

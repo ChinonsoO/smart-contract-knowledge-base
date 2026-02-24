@@ -1,0 +1,64 @@
+{
+  "entry_id": "access_control/missing_access_control#6845",
+  "category": "access_control",
+  "subcategory": "missing_access_control",
+  "vulnerability_pattern": "Missing access control on state-reset or reinitialization path allows a privileged actor to bypass an admin-only parameter by clearing stored configuration and recreating it with default values",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Fee bypass: token-gated drop feeBps can be reset to 0, reducing or eliminating protocol/marketplace fees for a drop",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "updateTokenGatedDrop(address seaDropImpl, address allowedNftToken, TokenGatedDropStage calldata dropStage)",
+    "steps": [
+      "Admin sets a non-zero fee via updateTokenGatedDropFee for a given allowedNftToken token-gated drop stage.",
+      "Owner calls updateTokenGatedDrop with dropStage.maxTotalMintableByWallet = 0 for the same allowedNftToken, causing the stage struct to be wiped/removed from storage on the drop implementation side.",
+      "Owner calls updateTokenGatedDrop again for the same allowedNftToken with desired stage parameters (non-removal), which recreates the stage using defaulted/cleared values, resulting in feeBps = 0.",
+      "Subsequent mints against the token-gated drop execute with the reset feeBps, bypassing the admin-intended fee."
+    ],
+    "code_snippet": "Admin-only: updateTokenGatedDropFee(..., feeBps)\nOwner-callable: updateTokenGatedDrop(seaDropImpl, allowedNftToken, dropStage)\nExploit reset:\n1) dropStage.maxTotalMintableByWallet = 0  // remove/wipe stage storage\n2) updateTokenGatedDrop(...) again with same allowedNftToken to recreate stage; feeBps defaults to 0"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must have owner/partner privileges to call updateTokenGatedDrop on the ERC721 drop contract.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Admin must have previously set a non-zero feeBps via updateTokenGatedDropFee for the target allowedNftToken stage, making the reset meaningful.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Setting dropStage.maxTotalMintableByWallet to 0 must cause the stage struct to be removed/wiped (i.e., not stored) so that a subsequent update recreates it with default values including feeBps = 0.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The subsequent updateTokenGatedDrop call for the same allowedNftToken must not restore/preserve the previously admin-set feeBps, instead reading from the wiped/defaulted stage data.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The system splits responsibilities: an admin-only function sets feeBps, while an owner-callable function updates the broader token-gated drop stage configuration.",
+    "The owner-callable update path includes a removal behavior (maxTotalMintableByWallet == 0) that clears the stored stage data for a given allowedNftToken.",
+    "After clearing, calling the same update path again can recreate the stage without reapplying the admin-only fee setting, causing feeBps to revert to the default value (0).",
+    "Because feeBps influences fees charged during minting, resetting it via an owner-accessible state-reset path constitutes an access-control bypass of an admin-only parameter."
+  ],
+  "metadata": {
+    "solodit_id": "6845",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Seadrop-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Access Control",
+      "Admin"
+    ],
+    "ingested_at": "2026-02-18T17:48:50.997126+00:00",
+    "title": "owner can reset feeBps set byadmin for token gated drops",
+    "impact": "MEDIUM"
+  }
+}

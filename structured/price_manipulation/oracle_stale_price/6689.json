@@ -1,0 +1,59 @@
+{
+  "entry_id": "price_manipulation/oracle_stale_price#6689",
+  "category": "price_manipulation",
+  "subcategory": "oracle_stale_price",
+  "vulnerability_pattern": "missing_l2_sequencer_uptime_validation",
+  "exploit_instance": {
+    "protocol": "Bond Protocol",
+    "loss": "unfair_price_advantage",
+    "date": "2023-02",
+    "severity": "MEDIUM",
+    "entry_function": "_validateAndGetPrice",
+    "steps": [
+      "Arbitrum sequencer experiences downtime, halting L2 transaction processing and preventing oracle updates from reaching the L2",
+      "Market price moves significantly on external venues while L2 oracle feed remains stuck at the last pre-downtime value",
+      "Sequencer resumes operation and block.timestamp advances, but the stale price appears valid because updatedAt is within the updateThreshold",
+      "Attacker executes transactions using the stale oracle price before fresh L2 updates arrive, gaining unfair advantage from the price discrepancy"
+    ],
+    "code_snippet": "(uint80 roundId, int256 priceInt, , uint256 updatedAt, uint80 answeredInRound) = feed_.latestRoundData();"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "L2 sequencer is down or experiencing downtime",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "sequencer downtime duration is less than the updateThreshold parameter",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "protocol is deployed on L2 with centralized sequencer architecture",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "L2 chains utilize centralized sequencers to batch and post transactions to L1; sequencer failure freezes L2 state including block.timestamp and prevents oracle updates from propagating",
+    "The contract validates price freshness solely by comparing updatedAt against block.timestamp minus a configurable threshold, assuming continuous block production and regular oracle heartbeat",
+    "During sequencer downtime, block.timestamp freezes and Chainlink updates cannot reach the L2, but the timestamp validation may still pass if downtime is brief relative to the threshold",
+    "This creates an exploitable window where the contract accepts pre-downtime prices as current, enabling arbitrage when significant market moves occurred during the outage that are not yet reflected in the L2 oracle"
+  ],
+  "metadata": {
+    "solodit_id": "6689",
+    "source_link": "https://github.com/sherlock-audit/2023-02-bond-judging/issues/1",
+    "quality_score": 4,
+    "tags": [
+      "Chainlink",
+      "L2 Sequencer",
+      "Oracle"
+    ],
+    "ingested_at": "2026-02-19T02:06:55.056088+00:00",
+    "title": "M-3: _validateAndGetPrice() doesn't check If Arbitrum sequencer is down in Chainlink feeds",
+    "impact": "MEDIUM"
+  }
+}

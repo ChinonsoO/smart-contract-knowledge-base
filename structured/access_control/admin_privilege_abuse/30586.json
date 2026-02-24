@@ -1,0 +1,63 @@
+{
+  "entry_id": "access_control/admin_privilege_abuse#30586",
+  "category": "access_control",
+  "subcategory": "admin_privilege_abuse",
+  "vulnerability_pattern": "Privileged role can misconfigure critical operational parameters and then revoke the operational role, permanently preventing required maintenance actions and causing user withdrawals to fail (admin-induced denial-of-service leading to asset lock).",
+  "exploit_instance": {
+    "protocol": "Sherlock (Napier)",
+    "loss": "Users unable to withdraw/redeem; assets effectively stuck due to depleted on-contract buffer and inability to trigger rebalancing/withdrawal requests.",
+    "date": "2024-01",
+    "severity": "MEDIUM",
+    "entry_function": "setRebalancer(address)",
+    "steps": [
+      "Owner calls `setRebalancer` to set the rebalancer role to an address controlled by the admin.",
+      "Rebalancer calls `setTargetBufferPercentage(1%)` to minimize the on-contract buffer so it depletes quickly during withdrawals/redemptions.",
+      "Owner calls `setRebalancer(address(0))`, disabling any account from calling rebalancer-gated maintenance functions (e.g., withdrawal request functions).",
+      "With no way to replenish the buffer via the rebalancer-only functions, user withdrawals/redemptions revert and funds become stuck."
+    ],
+    "code_snippet": "function setRebalancer(address _rebalancer) external onlyOwner {\n    rebalancer = _rebalancer;\n}\n\nfunction setTargetBufferPercentage(uint256 _targetBufferPercentage) external onlyRebalancer {\n    if (_targetBufferPercentage < MIN_BUFFER_PERCENTAGE || _targetBufferPercentage > BUFFER_PERCENTAGE_PRECISION) {\n        revert InvalidBufferPercentage();\n    }\n    targetBufferPercentage = _targetBufferPercentage;\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Caller must have owner privileges to change the rebalancer (onlyOwner on setRebalancer).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Caller must have rebalancer privileges to set the buffer percentage (onlyRebalancer on setTargetBufferPercentage).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Buffer percentage can be set to the minimum allowed value (e.g., 1%), enabling rapid depletion of liquid funds held for withdrawals.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Setting the rebalancer to the zero address prevents any rebalancer-gated maintenance calls from being executed thereafter.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Critical rebalancing/maintenance operations are gated by a privileged role, and the owner can change who holds that role.",
+    "The privileged actor can configure operational parameters (buffer percentage) to an extreme that makes normal withdrawals depend on frequent maintenance.",
+    "The privileged actor can then remove/disable the operational role (set to zero address), ensuring maintenance functions cannot be called by anyone.",
+    "Once the liquid buffer depletes, withdrawals and redemptions revert, producing an admin-induced denial-of-service that locks user assets."
+  ],
+  "metadata": {
+    "solodit_id": "30586",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Admin"
+    ],
+    "ingested_at": "2026-02-18T17:41:23.186079+00:00",
+    "title": "M-8: Permissioned rebalancing functions leading to loss of assets",
+    "impact": "MEDIUM"
+  }
+}

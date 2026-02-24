@@ -1,0 +1,59 @@
+{
+  "entry_id": "access_control/missing_access_control#7040",
+  "category": "access_control",
+  "subcategory": "missing_access_control",
+  "vulnerability_pattern": "Missing access control on user-supplied external call targets and calldata, enabling arbitrary contract calls (including token transferFrom) from privileged protocol context",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Theft of ERC20 tokens from users who granted large allowances to the protocol by invoking token.transferFrom via arbitrary external call",
+    "date": "unknown",
+    "severity": "HIGH",
+    "entry_function": "swapAndStartBridgeTokensGeneric() (via LibSwap.swap()) and internal _startBridge()",
+    "steps": [
+      "Attacker identifies users who have approved (given allowance to) the protocol/diamond to spend their ERC20 tokens.",
+      "Attacker crafts input where callTo points to the ERC20 token contract and callData encodes transferFrom(victim, attacker, amount).",
+      "Attacker calls swapAndStartBridgeTokensGeneric() (or triggers _startBridge()) which performs a low-level call to the attacker-chosen target with attacker-chosen calldata.",
+      "The ERC20 token contract executes transferFrom using the victim's allowance to the protocol address, moving tokens to the attacker."
+    ],
+    "code_snippet": "contract GenericBridgeFacet is ILiFi, ReentrancyGuard {\n    function swapAndStartBridgeTokensGeneric(\n        ...\n        LibSwap.swap(_lifiData.transactionId, _swapData[i]);\n        ...\n    )\n    \n    function _startBridge(BridgeData memory _bridgeData) internal {\n        ...\n        (bool success, bytes memory res) = _bridgeData.callTo.call{ value: value }(_bridgeData.callData);\n        ...\n    }\n}\n\nlibrary LibSwap {\n    function swap(bytes32 transactionId, SwapData calldata _swapData) internal {\n        ...\n        (bool success, bytes memory res) = _swapData.callTo.call{ value: nativeValue }(_swapData.callData);\n        ...\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "External call destination (callTo) and calldata (callData) are user-controlled and not restricted by a whitelist of allowed addresses/function selectors",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Victim has granted a sufficient ERC20 allowance to the protocol/diamond (spender) for the targeted token",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Protocol/diamond context is the caller of the low-level call, so token.transferFrom treats it as msg.sender (the spender) when checking allowance",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "swapAndStartBridgeTokensGeneric() routes through LibSwap.swap(), which performs a low-level call to _swapData.callTo with user-provided _swapData.callData.",
+    "_startBridge() similarly performs a low-level call to _bridgeData.callTo with user-provided _bridgeData.callData.",
+    "Because there is no access control/whitelisting on these external call targets or function signatures, an attacker can choose an ERC20 token contract as the target and encode transferFrom as calldata.",
+    "If a victim previously approved the protocol/diamond as spender for that token, the arbitrary call executes transferFrom in the protocol context and transfers the victim's tokens to the attacker."
+  ],
+  "metadata": {
+    "solodit_id": "7040",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/LIFI-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Access Control",
+      "External Call",
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-18T17:49:07.658955+00:00",
+    "title": "Too generic calls in GenericBridgeFacet allow stealing of tokens",
+    "impact": "HIGH"
+  }
+}

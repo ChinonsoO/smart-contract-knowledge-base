@@ -1,0 +1,58 @@
+{
+  "entry_id": "signature/replay_attack#6415",
+  "category": "signature",
+  "subcategory": "replay_attack",
+  "vulnerability_pattern": "Signature replay attack due to missing nonce in EIP-712 structured data verification, allowing re-use of authorization signatures after permission revocation",
+  "exploit_instance": {
+    "protocol": "Ondo Finance",
+    "loss": "Unauthorized restoration of KYC status enabling restricted fund movements after administrative revocation",
+    "date": "2023-01",
+    "severity": "MEDIUM",
+    "entry_function": "addKYCAddressViaSignature",
+    "steps": [
+      "Attacker obtains valid KYC approval signature from authorized signer with a future expiration deadline",
+      "Attacker calls addKYCAddressViaSignature to initially grant themselves KYC status",
+      "Authorized entity revokes attacker's KYC status via removeKYCAddresses before the signature deadline",
+      "Attacker replays the original signature components (v, r, s) to restore KYC status before deadline expiration"
+    ],
+    "code_snippet": "function addKYCAddressViaSignature(...) external {\n    require(v == 27 || v == 28, \"KYCRegistry: invalid v value in signature\");\n    require(\n      !kycState[kycRequirementGroup][user],\n      \"KYCRegistry: user already verified\"\n    );\n    require(block.timestamp <= deadline, \"KYCRegistry: signature expired\");\n    bytes32 structHash = keccak256(\n      abi.encode(_APPROVAL_TYPEHASH, kycRequirementGroup, user, deadline)\n    );\n    bytes32 expectedMessage = _hashTypedDataV4(structHash);\n    address signer = ECDSA.recover(expectedMessage, v, r, s);\n    _checkRole(kycGroupRoles[kycRequirementGroup], signer);\n    kycState[kycRequirementGroup][user] = true;\n  }"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "KYC status must be revoked via removeKYCAddresses while the signature deadline remains valid",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Replay transaction must be executed before the signature deadline timestamp expires",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must possess the original signature components (v, r, s) from the authorized signer",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The function addKYCAddressViaSignature implements EIP-712 typed data hashing for off-chain signature verification without including a nonce parameter",
+    "The signature payload only commits to kycRequirementGroup, user, and deadline, making it deterministically valid for multiple submissions until expiration",
+    "When KYC status is revoked by setting kycState to false, the cryptographic signature remains valid because no state change invalidates the signed message hash",
+    "The contract only validates that the user is not currently verified and the deadline has not passed, lacking a spent-signature registry or nonce tracking mechanism",
+    "This allows the attacker to resubmit identical signature parameters to bypass revocation and restore privileged status until the deadline naturally expires"
+  ],
+  "metadata": {
+    "solodit_id": "6415",
+    "source_link": "https://code4rena.com/reports/2023-01-ondo",
+    "quality_score": 4,
+    "tags": [
+      "Replay Attack"
+    ],
+    "ingested_at": "2026-02-19T03:13:43.353524+00:00",
+    "title": "[M-04] KYCRegistry is susceptible to signature replay attack.",
+    "impact": "MEDIUM"
+  }
+}

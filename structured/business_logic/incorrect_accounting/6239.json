@@ -1,0 +1,63 @@
+{
+  "entry_id": "business_logic/incorrect_accounting#6239",
+  "category": "business_logic",
+  "subcategory": "incorrect_accounting",
+  "vulnerability_pattern": "Queue/index corruption causes incorrect borrowing-state detection, disabling liquidation and repayment paths",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Borrow position becomes effectively unliquidatable and core repay/close flows revert, creating bad debt risk and/or protocol-wide functionality impairment.",
+    "date": "unknown",
+    "severity": "HIGH",
+    "entry_function": "borrow(bytes32 id, uint256 amount)",
+    "steps": [
+      "Create two credit lines so the internal queue/array of open credit identifiers has length 2 (ids = [id1, id2]).",
+      "Close the first/oldest credit line, triggering removal that leaves a zero/empty slot at index 0 (ids = [0x00..., id2]).",
+      "Borrow from the second credit line; the sorting/queue logic fails to move the active borrow into index 0 due to skipping empty elements, preserving ids[0] == 0x00...",
+      "Because ids[0] is zero, borrowing-state checks read principal from an empty credit and conclude 'not borrowing', so liquidation and repay/close functions guarded by the borrowing-state modifier revert."
+    ],
+    "code_snippet": "modifier whileBorrowing() {\n    if(count == 0 || credits[ids[0]].principal == 0) { revert NotBorrowing(); }\n    _;\n}\n\n// Exploit sequence (conceptual):\n// 1) addCredit() -> id1 appended\n// 2) addCredit() -> id2 appended\n// 3) close(id1) -> ids becomes [0x0, id2]\n// 4) borrow(id2, amount) -> sorting fails; ids[0] stays 0x0, while principal is owed on id2"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The ids queue must contain an empty/zero identifier at index 0 while another valid credit id with non-zero principal remains later in the array (e.g., ids = [0x0, id2] with credits[id2].principal > 0).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The queue maintenance/sorting routine invoked on borrowing must skip empty identifiers, so it does not relocate the newly-borrowed id into ids[0] when ids[0] is zero.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker controls a borrower account able to open/close credit lines and call borrow on an existing credit line under normal protocol rules.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "To demonstrate the liquidation impact, the position must become liquidatable (e.g., after time-to-live expiry or health deterioration) before attempting liquidation/insolvency declaration.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Multiple core actions assume ids[0] always points to the oldest active borrow with non-zero principal, and use it as the canonical borrowing-state indicator.",
+    "Removing a credit id can leave a zero value in ids[0] rather than compacting the array, creating a state where ids[0] is empty but other ids remain valid.",
+    "Borrowing from a later id triggers sorting, but the sorting loop can terminate without swapping when it encounters empty elements, leaving the active borrow at a non-zero index.",
+    "The borrowing-state modifier then evaluates credits[ids[0]].principal using the zero id and incorrectly concludes there is no outstanding principal, causing guarded liquidation/repayment/close functions to revert and making the borrow effectively unliquidatable."
+  ],
+  "metadata": {
+    "solodit_id": "6239",
+    "source_link": "https://code4rena.com/reports/2022-11-debtdao",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T18:21:47.597386+00:00",
+    "title": "[H-05] Borrower can craft a borrow that cannot be liquidated, even by arbiter.",
+    "impact": "HIGH"
+  }
+}

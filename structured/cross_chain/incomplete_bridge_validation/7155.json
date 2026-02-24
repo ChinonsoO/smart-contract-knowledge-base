@@ -1,0 +1,51 @@
+{
+  "entry_id": "cross_chain/incomplete_bridge_validation#7155",
+  "category": "cross_chain",
+  "subcategory": "incomplete_bridge_validation",
+  "vulnerability_pattern": "Bridge root propagation loops over multiple external bridge adapters and reverts the entire update when any single bridge call fails, causing network-wide liveness failure due to incomplete per-bridge failure isolation/validation.",
+  "exploit_instance": {
+    "protocol": "Connext (Spearbit audit)",
+    "loss": "Denial of service / cross-chain messaging liveness failure: aggregated root propagation halts for all chains if any single bridge call reverts, requiring manual intervention (e.g., removing connector) to restore operation.",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "RootManager.propagate",
+    "steps": [
+      "A supported chain's external bridge/AMB contract becomes unavailable or intentionally reverts (e.g., bridge paused or misconfigured).",
+      "An operator or automated system calls `RootManager.propagate` to send the latest aggregated root to all supported chains.",
+      "During the loop, the call to the failing chain's AMB reverts, causing `RootManager.propagate` to revert entirely.",
+      "Because the transaction reverts, no roots are propagated to any chains in that attempt, and repeated attempts continue failing until the problematic connector/bridge is handled manually or the external bridge resumes."
+    ],
+    "code_snippet": "function propagate(...) external {\n  // loops through hub connectors for each supported chain\n  for (uint256 i = 0; i < hubConnectors.length; i++) {\n    // external call into that chain's AMB/bridge adapter to send aggregated root\n    amb.sendMessage(hubConnectors[i], aggregatedRoot);\n    // if any sendMessage reverts, entire propagate reverts\n  }\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "At least one configured bridge/AMB endpoint for a supported chain reverts on message send (e.g., paused bridge, misconfiguration, or external outage).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "An authorized caller (or any permitted caller per protocol configuration) can invoke `RootManager.propagate` such that the propagation loop executes.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "`RootManager.propagate` performs a loop over multiple chain connectors and makes external calls to third-party bridge/AMB contracts.",
+    "External bridge calls are not guaranteed to succeed; they may revert due to pausing, outages, or configuration issues outside the protocol's control.",
+    "Because the function does not isolate failures (no try/catch or low-level call handling), any single revert aborts the whole propagation transaction.",
+    "Aborting the propagation prevents roots from being sent to all chains, creating a cross-chain liveness failure that persists until manual remediation or the external bridge recovers."
+  ],
+  "metadata": {
+    "solodit_id": "7155",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/ConnextNxtp-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Bridge"
+    ],
+    "ingested_at": "2026-02-18T18:57:11.906433+00:00",
+    "title": "RootManager.propagate does not operate in a fail-safe manner",
+    "impact": "MEDIUM"
+  }
+}

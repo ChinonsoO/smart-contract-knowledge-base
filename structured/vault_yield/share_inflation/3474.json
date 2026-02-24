@@ -1,0 +1,58 @@
+{
+  "entry_id": "vault_yield/share_inflation#3474",
+  "category": "vault_yield",
+  "subcategory": "share_inflation",
+  "vulnerability_pattern": "First depositor share inflation causing arithmetic overflow in reward calculations",
+  "exploit_instance": {
+    "protocol": "Merit Circle",
+    "loss": "Denial of service locking user funds - inability to withdraw deposits due to overflow revert on all mint and burn operations",
+    "date": "2022-10",
+    "severity": "MEDIUM",
+    "entry_function": "deposit",
+    "steps": [
+      "Attacker deposits 1 wei to mint 1 wei of shares as the first depositor, establishing minimal total supply",
+      "Attacker distributes 1000e18 reward tokens, causing pointsPerShare to inflate to approximately 3e59 via multiplication by large POINTS_MULTIPLIER and division by 1 share",
+      "Victim deposits 100e18 tokens which mints approximately 150e18 shares based on normal deposit logic",
+      "During reward accrual calculation in _correctPoints(), the multiplication of victim's shares (150e18) by inflated pointsPerShare (3e59) underflows int256 minimum boundary, causing transaction revert and freezing contract operations"
+    ],
+    "code_snippet": "pointsPerShare += _amount * POINTS_MULTIPLIER / totalShares; // Where POINTS_MULTIPLIER = type(uint128).max and totalShares = 1 wei\n// Later in _correctPoints(): _shares * pointsPerShare overflows int256"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Total supply of shares must be minimal (0 or 1 wei) allowing first depositor to control the share-to-asset ratio and receive 1 wei of shares",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must be able to deposit a minimal amount (1 wei) and distribute sufficiently large reward amounts to manipulate the pointsPerShare ratio to near int256 limits",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Reward calculation uses a large precision multiplier (e.g., type(uint128).max) that amplifies the inflation effect when combined with minimal share supply",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The contract implements a reward distribution mechanism using pointsPerShare accounting with an unusually large POINTS_MULTIPLIER (type(uint128).max \u2248 3.4e38) for precision scaling",
+    "First depositor mints 1 wei of shares by depositing 1 wei, establishing a 1:1 base ratio that allows manipulation of the per-share value",
+    "Attacker donates 1000e18 reward tokens which when processed through the distribution formula yields pointsPerShare \u2248 3e59, approaching int256 maximum bounds",
+    "Subsequent user deposits trigger _correctPoints() which computes the cross product of shares and pointsPerShare; with 150e18 shares and 3e59 pointsPerShare, the product (4.5e79) exceeds int256 minimum (-2^255), causing arithmetic overflow and transaction revert that locks all funds"
+  ],
+  "metadata": {
+    "solodit_id": "3474",
+    "source_link": "https://github.com/sherlock-audit/2022-10-merit-circle-judging/issues/103",
+    "quality_score": 4,
+    "tags": [
+      "Initial Deposit",
+      "Share Inflation"
+    ],
+    "ingested_at": "2026-02-19T05:14:58.605977+00:00",
+    "title": "M-5: First user can inflate `pointsPerShare` and cause `_correctPoints()` to revert due to overflow",
+    "impact": "MEDIUM"
+  }
+}

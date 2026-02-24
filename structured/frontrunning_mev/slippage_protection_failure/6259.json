@@ -1,0 +1,57 @@
+{
+  "entry_id": "frontrunning_mev/slippage_protection_failure#6259",
+  "category": "frontrunning_mev",
+  "subcategory": "slippage_protection_failure",
+  "vulnerability_pattern": "missing_minimum_output_protection_with_partial_fill_exposure",
+  "exploit_instance": {
+    "protocol": "UXD Protocol",
+    "loss": "User funds locked in external vault due to partial order execution without refund mechanism",
+    "date": "2023-01",
+    "severity": "MEDIUM",
+    "entry_function": "rebalanceLite",
+    "steps": [
+      "User calls rebalanceLite with input amount and sqrtPriceLimitX96 but no minimum output parameter",
+      "Contract transfers full input token amount from user to external vault before order execution",
+      "External protocol partially fills the order due to price limit constraints",
+      "Unfilled input token portion remains locked in external vault instead of being returned to user"
+    ],
+    "code_snippet": "function _rebalanceNegativePnlLite(uint256 amount, uint160 sqrtPriceLimitX96, address account) private returns (uint256, uint256) { IERC20(quoteToken).transferFrom(account, address(this), amount); IERC20(quoteToken).approve(address(vault), amount); vault.deposit(quoteToken, amount); (uint256 baseAmount, uint256 quoteAmount) = _placePerpOrder(normalizedAmount, isShort, amountIsInput, sqrtPriceLimitX96); vault.withdraw(assetToken, baseAmount); IERC20(assetToken).transfer(account, baseAmount); }"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "External protocol must support partial order fulfillment when price limits are specified",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "User funds must be transferred to external vault prior to order execution",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Function lacks minimum output amount parameter validation",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The rebalanceLite function accepts an input amount but does not include a minimum output amount parameter for slippage protection",
+    "When a price limit is specified via sqrtPriceLimitX96, the external protocol may execute a partial fill rather than reverting the transaction",
+    "The contract transfers the full input amount from the user to the external vault before placing the order, establishing the user's exposure",
+    "If partial execution occurs, the contract only withdraws and returns the output tokens, leaving the unused input portion trapped in the external vault"
+  ],
+  "metadata": {
+    "solodit_id": "6259",
+    "source_link": "https://github.com/sherlock-audit/2023-01-uxd-judging/issues/429",
+    "quality_score": 4,
+    "tags": [
+      "Slippage"
+    ],
+    "ingested_at": "2026-02-19T00:20:14.775394+00:00",
+    "title": "M-1: `rebalanceLite` should provide a slippage protection",
+    "impact": "MEDIUM"
+  }
+}

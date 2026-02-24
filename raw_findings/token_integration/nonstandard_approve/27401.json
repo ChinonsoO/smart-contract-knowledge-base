@@ -1,0 +1,88 @@
+{
+  "assignment": {
+    "category": "token_integration",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "token_integration.nonstandard_approve"
+    ],
+    "subcategory": "nonstandard_approve"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2023-10-real-wagmi-judging/issues/83 \n\n## Found by \n0x52, ArmedGoose, Bauer, tsvetanovv\n\nAfter liquidity is restored to the LP, accumulated fees are sent directly from the vault to the creditor. Some tokens, such as USDC and USDT, have blacklists the prevent users from sending or receiving tokens. If the creditor is blacklisted for the hold token then the fee transfer will always revert. This forces the borrower to defualt. LPs can recover their funds but only after the user has defaulted and they request emergency closure.\n\n## Vulnerability Detail\n\nhttps://github.com/sherlock-audit/2023-10-real-wagmi/blob/main/wagmi-leverage/contracts/abstract/LiquidityManager.sol#L306-L315\n\n            address creditor = underlyingPositionManager.ownerOf(loan.tokenId);\n            // Increase liquidity and transfer liquidity owner reward\n            _increaseLiquidity(cache.saleToken, cache.holdToken, loan, amount0, amount1);\n            uint256 liquidityOwnerReward = FullMath.mulDiv(\n                params.totalfeesOwed,\n                cache.holdTokenDebt,\n                params.totalBorrowedAmount\n            ) / Constants.COLLATERAL_BALANCE_PRECISION;\n\n            Vault(VAULT_ADDRESS).transferToken(cache.holdToken, creditor, liquidityOwnerReward);\n\nThe following code is executed for each loan when attempting to repay. Here we see that each creditor is directly transferred their tokens from the vault. If the creditor is blacklisted for holdToken, then the transfer will revert. This will cause all repayments to revert, preventing the user from ever repaying their loan and forcing them to default. \n\n## Impact\n\nBorrowers with blacklisted creditors are forced to default\n\n## Code Snippet\n\n[LiquidityManager.sol#L223-L321](https://github.com/sherlock-audit/2023-10-real-wagmi/blob/main/wagmi-leverage/contracts/abstract/LiquidityManager.sol#L223-L321)\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nCreate an escrow to hold funds in the event that the creditor cannot receive their funds. Implement a try-catch block around the transfer to the creditor. If it fails then send the funds instead to an escrow account, allowing the creditor to claim their tokens later and for the transaction to complete.\n\n\n\n## Discussion\n\n**fann95**\n\nFixed: https://github.com/RealWagmi/wagmi-leverage/commit/3c17a39e8a69a8912e6f87e84a19f55889353328",
+    "contest_id": "118",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/118",
+    "contest_prize_txt": "27500 USDC",
+    "finders_count": 4,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 3.333333333333333,
+    "github_link": "https://github.com/sherlock-audit/2023-10-real-wagmi-judging/issues/83",
+    "id": "27401",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "tsvetanovv"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Bauer"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0x52"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ArmedGoose"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Blacklisted"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "USDC"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "USDT"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "1114",
+    "protocol_name": "Real Wagmi #2",
+    "protocols_protocol": {
+      "name": "Real Wagmi #2",
+      "protocols_protocolcategoryscore": []
+    },
+    "quality_score": 4.75,
+    "read": false,
+    "report_date": {},
+    "slug": "m-4-blacklisted-creditor-can-block-all-repayment-besides-emergency-closure-sherlock-real-wagmi-2-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "",
+    "summary": "\nThis bug report is about a vulnerability found in the LiquidityManager.sol contract of the Wagmi Leverage platform. The code in question is executed when attempting to repay a loan, where the creditor is directly transferred their tokens from the vault. If the creditor is blacklisted for the hold token, then the transfer will revert, preventing the user from ever repaying their loan and forcing them to default. This issue was found by 0x52, ArmedGoose, Bauer, and tsvetanovv. \n\nThe recommendation to fix this issue is to create an escrow to hold funds in the event that the creditor cannot receive their funds. A try-catch block should be implemented around the transfer to the creditor, so if it fails then the funds are sent instead to an escrow account. This allows the creditor to claim their tokens later and for the transaction to complete. \n\nThe issue has since been fixed, according to a comment from fann95, with a commit to the github repository.",
+    "title": "M-4: Blacklisted creditor can block all repayment besides emergency closure"
+  }
+}

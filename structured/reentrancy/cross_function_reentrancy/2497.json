@@ -1,0 +1,61 @@
+{
+  "entry_id": "reentrancy/cross_function_reentrancy#2497",
+  "category": "reentrancy",
+  "subcategory": "cross_function_reentrancy",
+  "vulnerability_pattern": "cross-function reentrancy via hookable token callbacks exploiting balance-differential accounting in share minting",
+  "exploit_instance": {
+    "protocol": "Rubicon",
+    "loss": "Over-minting of pool shares (attacker mints 2x shares relative to actual deposits)",
+    "date": "2022-05",
+    "severity": "HIGH",
+    "entry_function": "_deposit (via deposit)",
+    "steps": [
+      "Attacker initiates deposit(1) which snapshots _before balance (100,000e18) and begins transferFrom",
+      "ERC777 tokensToSend hook triggers on attacker's contract before balance updates, allowing reentrancy into deposit(1000e18)",
+      "Nested deposit executes with same _before snapshot (100,000e18), completes transfer of 1000e18, mints shares for 1000e18 assets",
+      "Control returns to outer deposit where transferFrom(1) completes, but _after balance now reflects both transfers (101,000e18 + 1)",
+      "Outer deposit calculates assets as 1,000e18 + 1 and mints additional shares, resulting in double share issuance for single deposit cost"
+    ],
+    "code_snippet": "function _deposit(uint256 assets, address receiver) internal returns (uint256 shares) {\n    uint256 _pool = underlyingBalance();\n    uint256 _before = underlyingToken.balanceOf(address(this));\n\n    // **Assume caller is depositor**\n    underlyingToken.transferFrom(msg.sender, address(this), assets);\n    uint256 _after = underlyingToken.balanceOf(address(this));\n    assets = _after.sub(_before); // Additional check for deflationary tokens\n    ..."
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Underlying token must implement ERC777 or similar hookable standard with pre-transfer callbacks (tokensToSend)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Target function must lack reentrancy guards (nonReentrant modifier)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Contract uses before-after balance differential accounting rather than trusting input parameter amount",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The _deposit function calculates actual transferred assets by comparing contract balance before and after transferFrom execution",
+    "ERC777 tokens invoke the tokensToSend hook on the sender's address before updating internal balances, creating a reentrancy window mid-transfer",
+    "An attacker can reenter the deposit function during this callback, triggering nested execution that completes before the outer transfer finishes",
+    "The nested deposit call completes first, increasing the contract balance and minting shares based on the balance differential",
+    "When the outer deposit resumes, the post-transfer balance includes the nested deposit amount, causing the asset calculation to erroneously include both transfers",
+    "This results in the attacker receiving shares for both deposit amounts while only paying for the sum of both deposits once, effectively doubling their share value"
+  ],
+  "metadata": {
+    "solodit_id": "2497",
+    "source_link": "https://code4rena.com/reports/2022-05-rubicon",
+    "quality_score": 4,
+    "tags": [
+      "ERC777",
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:46:30.777677+00:00",
+    "title": "[H-10] BathToken.sol#_deposit() attacker can mint more shares with re-entrancy from hookable tokens",
+    "impact": "HIGH"
+  }
+}

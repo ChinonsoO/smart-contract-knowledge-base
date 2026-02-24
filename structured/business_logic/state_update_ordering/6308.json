@@ -1,0 +1,58 @@
+{
+  "entry_id": "business_logic/state_update_ordering#6308",
+  "category": "business_logic",
+  "subcategory": "state_update_ordering",
+  "vulnerability_pattern": "State update ordering bug where partial settlement/repayment changes ownership/accounting of assets but does not update the shared/global indexing structure until a later condition, leaving released assets inaccessible or incorrectly accounted",
+  "exploit_instance": {
+    "protocol": "Sherlock (Ajna)",
+    "loss": "Lenders cannot withdraw/claim settled collateral token IDs because bucket-level token-id accounting is not updated; withdrawals may revert and collateral can remain frozen potentially indefinitely (effective loss of access to principal/claims).",
+    "date": "2023-01",
+    "severity": "MEDIUM",
+    "entry_function": "ERC721Pool.settle(address borrowerAddress_, uint256 maxDepth_)",
+    "steps": [
+      "A borrower is in auction/default and `settle()` is called to settle pool debt with a limited `maxDepth_` and/or insufficient reserves/deposits, leading to partial settlement.",
+      "During `Auctions.settlePoolDebt()`, some borrower collateral token IDs may be removed/settled, but borrower still has remaining debt (`t0DebtRemaining > 0`).",
+      "Because `ERC721Pool.settle()` only calls `_rebalanceTokens()` when `t0DebtRemaining == 0`, bucket cumulative collateral token-id arrays are not rebalanced/updated for the removed token IDs.",
+      "Later, lenders attempting to withdraw/claim collateral via logic that reads `bucketTokenIds` encounter missing IDs and the operation can revert, leaving the settled collateral unavailable (frozen)."
+    ],
+    "code_snippet": "function settle(address borrowerAddress_, uint256 maxDepth_) external nonReentrant override {\n    PoolState memory poolState = _accruePoolInterest();\n    ...\n    (\n        uint256 collateralRemaining,\n        uint256 t0DebtRemaining,\n        uint256 collateralSettled,\n        uint256 t0DebtSettled\n    ) = Auctions.settlePoolDebt(\n        auctions,\n        buckets,\n        deposits,\n        loans,\n        params\n    );\n\n    // slither-disable-next-line incorrect-equality\n    if (t0DebtRemaining == 0) _rebalanceTokens(params.borrower, collateralRemaining);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Settlement is partial such that `t0DebtRemaining > 0` after `Auctions.settlePoolDebt()` returns.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Insufficient reserves and/or bucket deposits and/or limited `maxDepth_` prevents fully clearing borrower debt in the settlement call.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "STATE",
+      "condition": "Some collateral token IDs are removed/settled in the process, making `collateralSettled > 0` while debt remains (creating a need to rebalance token-id accounting).",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The system tracks ERC721 collateral availability for lenders using bucket-level token-id arrays (e.g., `bucketTokenIds`) that must be kept in sync when collateral moves.",
+    "In `ERC721Pool.settle()`, `_rebalanceTokens()` is gated by `t0DebtRemaining == 0`, so the bookkeeping update is skipped whenever settlement does not fully clear the debt.",
+    "However, partial settlement can still remove some collateral from the borrower, creating a mismatch: borrower/collateral state changes without updating the shared token-id index.",
+    "When lenders later attempt to withdraw collateral, the protocol consults the stale/mismatched token-id arrays and can revert due to missing IDs, effectively freezing the settled collateral and causing loss of access until a full settlement occurs (which may never happen)."
+  ],
+  "metadata": {
+    "solodit_id": "6308",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 4,
+    "tags": [
+      "Business Logic",
+      "Don't update state"
+    ],
+    "ingested_at": "2026-02-18T18:50:31.735458+00:00",
+    "title": "M-11: Settled collateral of a borrower aren't available for lenders until borrower's debt is fully cleared",
+    "impact": "MEDIUM"
+  }
+}

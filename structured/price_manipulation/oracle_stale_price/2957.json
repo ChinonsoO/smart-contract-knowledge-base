@@ -1,0 +1,61 @@
+{
+  "entry_id": "price_manipulation/oracle_stale_price#2957",
+  "category": "price_manipulation",
+  "subcategory": "oracle_stale_price",
+  "vulnerability_pattern": "Oracle price staleness due to missing timestamp validation on latestRoundData() return values",
+  "exploit_instance": {
+    "protocol": "Juicebox",
+    "loss": "Incorrect token minting quantities, distribution amounts, and overflow calculations leading to accounting discrepancies and potential value extraction",
+    "date": "2022-07",
+    "severity": "HIGH",
+    "entry_function": "JBChainlinkV3PriceFeed.currentPrice",
+    "steps": [
+      "Chainlink oracle ceases updating due to market volatility, infrastructure issues, or upstream outages, causing price data to become stale",
+      "User interacts with payment terminal functions (recordPaymentFrom, recordDistributionFor, recordUsedAllowanceOf)",
+      "JBChainlinkV3PriceFeed.currentPrice() retrieves price from latestRoundData() but discards updatedAt timestamp without freshness validation",
+      "Stale price propagates through JBPrices.priceFor() into JBSingleTokenPaymentTerminalStore calculations",
+      "Protocol performs incorrect conversions between token amounts and ETH values, resulting in wrong token mints, distributions, or overflow reports"
+    ],
+    "code_snippet": "function currentPrice() external view returns (uint256) {\n  (, int256 _price, , , ) = feed.latestRoundData();\n  // Missing: require(block.timestamp - updatedAt < HEARTBEAT, \"stale price\");\n  return uint256(_price);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Oracle price feed has not been updated within the expected heartbeat or acceptable time tolerance",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Public/external functions consuming oracle data are callable without access restrictions",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Transaction executes during the window of oracle staleness before normal updates resume",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Chainlink's latestRoundData() returns price alongside updatedAt timestamp indicating the last update block time",
+    "The price feed contract extracts only the price value and ignores the updatedAt field, violating Chainlink's recommendation to check timestamp freshness",
+    "Without validation against block.timestamp, stale prices (potentially hours or days old) are treated as current market rates",
+    "Stale prices flow into payment terminal store functions, corrupting weight ratios, distribution limit calculations, and overflow computations",
+    "Accounting errors manifest as incorrect token mint amounts during payments or invalid distribution limits, allowing value extraction or denial of service"
+  ],
+  "metadata": {
+    "solodit_id": "2957",
+    "source_link": "https://code4rena.com/reports/2022-07-juicebox",
+    "quality_score": 5,
+    "tags": [
+      "Chainlink",
+      "Oracle",
+      "Stale Price"
+    ],
+    "ingested_at": "2026-02-19T01:58:09.945937+00:00",
+    "title": "[H-01] Oracle data feed can be outdated yet used anyways which will impact payment logic",
+    "impact": "HIGH"
+  }
+}

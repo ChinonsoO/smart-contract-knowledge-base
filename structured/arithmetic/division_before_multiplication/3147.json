@@ -1,0 +1,59 @@
+{
+  "entry_id": "arithmetic/division_before_multiplication#3147",
+  "category": "arithmetic",
+  "subcategory": "division_before_multiplication",
+  "vulnerability_pattern": "Fee computation uses the wrong value domain/denomination (e.g., using a raw asset amount instead of its base-currency value), causing arithmetic to be applied before the necessary value conversion and resulting in inconsistent, price-dependent fees",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Users may overpay or underpay fees due to asset/PAR price fluctuations; underpayment can reduce operator incentive to execute rebalances, increasing risk of liquidation and potential user fund loss",
+    "date": "2022-08",
+    "severity": "MEDIUM",
+    "entry_function": "MIMOManagedRebalance.sol#rebalance",
+    "steps": [
+      "A rebalance is initiated using a flashloan denominated in a collateral asset while fees are paid out in a different unit (PAR).",
+      "The contract computes the variable manager fee by multiplying the flashloan collateral amount by varFee without converting that amount into the payout denomination first.",
+      "Because the collateral/PAR exchange rate changes over time, the computed fee in PAR becomes unpredictable and can be too high (user overpays) or too low (manager under-incentivized).",
+      "If the fee becomes insufficient, the manager may delay/avoid calling rebalances, allowing a vault to drift into liquidation conditions and potentially causing user losses."
+    ],
+    "code_snippet": "uint256 managerFee = managedVault.fixedFee + flData.amount.wadMul(managedVault.varFee);\n\nIERC20(a.stablex()).safeTransfer(managedVault.manager, managerFee);"
+  },
+  "constraints": [
+    {
+      "type": "ECONOMIC",
+      "condition": "The fee payout denomination differs from the flashloan amount denomination, and the exchange rate between them can fluctuate (non-pegged or variable pricing).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The variable fee is computed directly from the raw flashloan amount without first converting it into the payout currency value.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "A price movement between the time the flashloan amount is determined and the time the fee is assessed/payed makes the fee materially different from the intended value-based fee.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The fee formula applies varFee to a quantity measured in the collateral token, but the transfer pays in PAR, mixing denominations in a single arithmetic expression.",
+    "When denominational conversion is omitted, the numeric result implicitly assumes a fixed 1:1 relationship between collateral units and PAR, which is not true under fluctuating prices.",
+    "This leads to unpredictable outcomes: a collateral price drop increases the effective PAR cost to the user, while a price increase can reduce the manager's effective compensation.",
+    "Reduced manager incentive can cause rebalances to be skipped or delayed, which can increase the probability of liquidation and associated user losses.",
+    "Converting the rebalance amount to the payout denomination before multiplying by varFee restores a stable, value-based fee calculation."
+  ],
+  "metadata": {
+    "solodit_id": "3147",
+    "source_link": "https://code4rena.com/reports/2022-08-mimo",
+    "quality_score": 4,
+    "tags": [
+      "Business Logic",
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T17:54:27.827215+00:00",
+    "title": "[M-05] MIMOManagedRebalance.sol#rebalance calculates managerFee incorrectly",
+    "impact": "MEDIUM"
+  }
+}

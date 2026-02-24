@@ -1,0 +1,59 @@
+{
+  "entry_id": "reentrancy/cross_contract_reentrancy#20143",
+  "category": "reentrancy",
+  "subcategory": "cross_contract_reentrancy",
+  "vulnerability_pattern": "Reentrancy via Privileged State Reset",
+  "exploit_instance": {
+    "protocol": "PartyDAO",
+    "loss": "Theft of party ETH/assets (complete drainage)",
+    "date": "2023-05",
+    "severity": "MEDIUM",
+    "entry_function": "rageQuit",
+    "steps": [
+      "Victim calls rageQuit() including an attacker-controlled ERC20 token (with callback hooks) in the withdrawTokens array",
+      "During token transfer, execution control is transferred to the attacker contract via ERC777 callback, receive(), or transfer() hook",
+      "Attacker (who possesses HOST privilege) calls setRageQuit() to reset the rageQuitTimestamp to a future value, bypassing the zero-check reentrancy guard",
+      "Attacker recursively calls rageQuit() again to withdraw additional funds before the original function execution completes",
+      "Original function execution restores the timestamp, but the attacker has already drained excess funds"
+    ],
+    "code_snippet": "function rageQuit(...) external {\n    uint40 currentRageQuitTimestamp = rageQuitTimestamp;\n    // Check enabled...\n    delete rageQuitTimestamp; // Guard set to 0\n    \n    // ... transfers ...\n    \n    rageQuitTimestamp = currentRageQuitTimestamp; // Restore\n}\n\nfunction setRageQuit(uint40 rageQuitTimestamp_) external {\n    // Host only\n    if (!isHost[msg.sender]) revert NotAuthorized();\n    rageQuitTimestamp = rageQuitTimestamp_; // Can reset during reentrancy\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must possess HOST privilege to invoke setRageQuit()",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Victim must include attacker-controlled malicious ERC20 token (with callbacks) in withdrawTokens parameter",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Bypass must occur after guard deletion (timestamp=0) but before restoration in the original call frame",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The function implements reentrancy protection by deleting rageQuitTimestamp (setting to zero) at the start and restoring it at the end",
+    "A zero timestamp blocks reentry because block.timestamp > 0 causes the function to revert on subsequent calls",
+    "However, the setRageQuit() function allows privileged HOST accounts to modify this state variable without checking if rageQuit() is currently executing",
+    "External calls during ETH/ERC20 transfers provide a window where attacker code gains execution control",
+    "Therefore, a host attacker can reset the timestamp during the callback to bypass the guard and reenter to drain funds multiple times"
+  ],
+  "metadata": {
+    "solodit_id": "20143",
+    "source_link": "https://code4rena.com/reports/2023-05-party",
+    "quality_score": 5,
+    "tags": [
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:19:10.100501+00:00",
+    "title": "[M-06] Reentrancy guard in `rageQuit()` can be bypassed",
+    "impact": "MEDIUM"
+  }
+}

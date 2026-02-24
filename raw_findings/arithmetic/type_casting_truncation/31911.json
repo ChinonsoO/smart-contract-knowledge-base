@@ -1,0 +1,63 @@
+{
+  "assignment": {
+    "category": "arithmetic",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "arithmetic.type_casting_truncation"
+    ],
+    "subcategory": "type_casting_truncation"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2024-03-axis-finance-judging/issues/204 \n\n## Found by \nFindEverythingX\n## Summary\nUnsafe casting within _purchase function can result in overflow\n\n## Vulnerability Detail\nContract: FPAM.sol\n\nThe _purchase function is invoked whenever a user wants to buy some tokens from an FPAM auction. \n\nNote how the amount_ parameter is from type uint96:\n\n[https://github.com/sherlock-audit/2024-03-axis-finance/blob/main/moonraker/src/modules/auctions/FPAM.sol#L128](https://github.com/sherlock-audit/2024-03-axis-finance/blob/main/moonraker/src/modules/auctions/FPAM.sol#L128)\n\nThe payout is then calculated as follows:\n\namount * 10^baseTokenDecimals / price\n\n[https://github.com/sherlock-audit/2024-03-axis-finance/blob/main/moonraker/src/modules/auctions/FPAM.sol#L135](https://github.com/sherlock-audit/2024-03-axis-finance/blob/main/moonraker/src/modules/auctions/FPAM.sol#L135)\n\nThe crux: The quote token can be with 6 decimals and the base token with 18 decimals.\n\nThis would then potentially result in an overflow and the payout is falsified. \n\nConsider the following PoC:\n\namount = 1_000_000_000e6 (fees can be deducted or not, this does not matter for this PoC)\n\nbaseTokenDecimals = 18\n\nprice = 1e4\n\nThis price basically means, a user will receive 1e18 BASE tokens for 1e4 (0.01) QUOTE tokens, respectively a user must provide 1e4 (0.01) QUOTE tokens to receive 1e18 BASE tokens\n\nThe calculation would be as follows:\n\n1_000_000_000e6 * 1e18 / 1e4 = 1e29\n\nwhile uint96.max = 7.922\u2026.e28\n\nTherefore, the result will be casted to uint96 and overflow, it would effectively manipulate the auction outcome, which can result in a loss of funds for the buyer, because he will receive less BASE tokens than expected (due to the overflow).\n\nIt is clear that this calculation example can work on multiple different scenarios (even though only very limited because of the high bidding [amount] size) . However, using BASE token with 18 decimals and QUOTE token with 6 decimals will more often result in such an issue.\n\nThis issue is only rated as medium severity because the buyer can determine a minAmountOut parameter. The problem is however the auction is a fixed price auction and the buyer already knows the price and the amount he provides, which gives him exactly the fixed output amount. Therefore, there is usually absolutely no slippage necessity to be set by the buyer and lazy buyers might just set this to zero.\n\n## Impact\nIMPACT:\n\na) Loss of funds for buyer\n\n\n## Code Snippet\nhttps://github.com/sherlock-audit/2024-03-axis-finance/blob/main/moonraker/src/modules/auctions/FPAM.sol#L128\nhttps://github.com/sherlock-audit/2024-03-axis-finance/blob/main/moonraker/src/modules/auctions/FPAM.sol#L135\n\n\n## Tool used\n\nManual Review\n\n## Recommendation\nConsider simply switching to a uint256 approach, this should be adapted in the overall architecture. The only important thing (as far as I have observed) is to make sure the heap mechanism does not overflow when calculating the relative values:\n\n[https://github.com/sherlock-audit/2024-03-axis-finance/blob/main/moonraker/src/lib/MaxPriorityQueue.sol#L114](https://github.com/sherlock-audit/2024-03-axis-finance/blob/main/moonraker/src/lib/MaxPriorityQueue.sol#L114)\n\n\n\n## Discussion\n\n**0xJem**\n\nI would rate this low priority.\n\nIt is possible, but highly unlikely as it requires all of these conditions to be met:\n- The lot capacity would need to be close to the maximum (uint96 max)\n- The max payout needs to be 100%\n- The quote token decimals need to be low\n- The price needs to be low\n\n**Oighty**\n\nI do think this is valid. I'll leave it up to the judge to determine severity. The fact that the buyer can receive much fewer tokens than expected, even in an outlandish scenario, shouldn't be possible.\n\n**sherlock-admin4**\n\nThe protocol team fixed this issue in the following PRs/commits:\nhttps://github.com/Axis-Fi/moonraker/pull/130\n\n\n**10xhash**\n\n> The protocol team fixed this issue in the following PRs/commits: [Axis-Fi/moonraker#130](https://github.com/Axis-Fi/moonraker/pull/130)\n\nFixed\nuint256 is now used, avoiding the unsafe casting\n\n**sherlock-admin4**\n\nThe Lead Senior Watson signed off on the fix.",
+    "contest_id": "206",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/206",
+    "contest_prize_txt": "43000 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 5,
+    "github_link": "https://github.com/sherlock-audit/2024-03-axis-finance-judging/issues/204",
+    "id": "31911",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "FindEverythingX"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Type casting"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "1332",
+    "protocol_name": "Axis Finance",
+    "protocols_protocol": {
+      "name": "Axis Finance",
+      "protocols_protocolcategoryscore": []
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-7-unsafe-casting-within-_purchase-function-can-result-in-overflow-sherlock-axis-finance-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "",
+    "summary": "\nThis bug report highlights a potential issue in the FPAM.sol contract where the _purchase function can result in an overflow. This happens when a user tries to buy tokens from an FPAM auction and the amount of tokens they want to purchase is calculated using a uint96 parameter, which can lead to an overflow if the quote token has 6 decimal places and the base token has 18 decimal places. This can result in the buyer receiving fewer tokens than expected, causing a loss of funds. The severity of this issue is rated as medium because the buyer can set a minimum amount of tokens they want to receive, but this is not always done. The recommended solution is to switch to a uint256 approach to avoid this issue. The protocol team has already fixed this issue in their code. ",
+    "title": "M-7: Unsafe casting within _purchase function can result in overflow"
+  }
+}

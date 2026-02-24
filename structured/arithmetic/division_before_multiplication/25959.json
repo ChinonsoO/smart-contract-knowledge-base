@@ -1,0 +1,58 @@
+{
+  "entry_id": "arithmetic/division_before_multiplication#25959",
+  "category": "arithmetic",
+  "subcategory": "division_before_multiplication",
+  "vulnerability_pattern": "Division performed on an inflated/incorrect denominator due to using pre-update and post-update state inconsistently (division-before-multiplication style fraction calculation), causing over-distribution when integer math computes a share of a pool.",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Excess reward tokens are distributed to reward recipients by counting pending reserves twice, reducing the prize pool reserve for others.",
+    "date": "2023-08",
+    "severity": "HIGH",
+    "entry_function": "rngComplete(uint256 _sequenceId, uint256 _randomNumber, AuctionResult[] calldata auctionResults)",
+    "steps": [
+      "A bot calls computeRewards() off-chain/on-chain to estimate payout using totalReserve = reserve() + reserveForOpenDraw() for the currently open draw.",
+      "The bot decides to finalize and triggers rngComplete(), which first closes the draw via closeDraw(_randomNumber), moving the previously open draw's reserveForOpenDraw into reserve().",
+      "rngComplete() then computes futureReserve = reserve() + reserveForOpenDraw() again after the state transition, unintentionally including pending reserves for the next draw as well.",
+      "Reward calculation distributes a fraction of this inflated base, resulting in higher-than-intended rewards paid out immediately."
+    ],
+    "code_snippet": "uint32 drawId = prizePool.closeDraw(_randomNumber);\n\nuint256 futureReserve = prizePool.reserve() + prizePool.reserveForOpenDraw();\nuint256[] memory _rewards = RewardLib.rewards(auctionResults, futureReserve);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The entry function must call a state-changing draw finalization (e.g., closeDraw) that moves the previous open draw's pending reserve into the main reserve before rewards are computed.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "There must exist a separate pending-reserve bucket (reserveForOpenDraw) that is non-zero and is re-populated for the next draw immediately after closing the current draw.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "An externally callable path exists for a relayer/bot to invoke the completion function that both closes the draw and triggers reward distribution.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Rewards are computed as a fraction of a reserve-like value, so the base (denominator/amount) used in the fraction must match the intended accounting snapshot.",
+    "Before closing, reserve() excludes the current draw's pending amount, so adding reserveForOpenDraw() yields the correct base for rewards tied to that draw.",
+    "After closeDraw(), the previous reserveForOpenDraw() has already been incorporated into reserve(), so adding reserveForOpenDraw() again includes an extra (next-draw) pending amount.",
+    "Using this inflated base in integer fraction math overpays rewards, systematically distributing too many tokens whenever completion happens under these state conditions."
+  ],
+  "metadata": {
+    "solodit_id": "25959",
+    "source_link": "https://code4rena.com/reports/2023-08-pooltogether",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic",
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T17:53:24.335011+00:00",
+    "title": "[H-01] Too many rewards are distributed when a draw is closed",
+    "impact": "HIGH"
+  }
+}

@@ -1,0 +1,66 @@
+{
+  "entry_id": "dos/unbounded_loop#3308",
+  "category": "dos",
+  "subcategory": "unbounded_loop",
+  "vulnerability_pattern": "denial_of_service_via_governance_quorum_manipulation",
+  "exploit_instance": {
+    "protocol": "PartyDAO",
+    "loss": "Permanent governance deadlock and loss of access to NFT",
+    "date": "2022-09",
+    "severity": "High",
+    "entry_function": "buy()",
+    "steps": [
+      "Attacker waits for party contributions to reach just below the quorum threshold",
+      "Attacker donates ETH directly to the crowdfund contract to inflate the final purchase price",
+      "Attacker calls the unpermissioned buy() function to complete the NFT purchase",
+      "Party contract initializes with totalVotingPower equal to the inflated price, exceeding the sum of all claimable votes",
+      "Governance becomes permanently deadlocked as quorum cannot be reached to pass any proposals"
+    ],
+    "code_snippet": "party = party_ = partyFactory\n    .createParty(\n        address(this),\n        Party.PartyOptions({\n            name: name,\n            symbol: symbol,\n            governance: PartyGovernance.GovernanceOpts({\n                hosts: governanceOpts.hosts,\n                voteDuration: governanceOpts.voteDuration,\n                executionDelay: governanceOpts.executionDelay,\n                passThresholdBps: governanceOpts.passThresholdBps,\n                totalVotingPower: _getFinalPrice().safeCastUint256ToUint96(),\n                feeBps: governanceOpts.feeBps,\n                feeRecipient: governanceOpts.feeRecipient\n            })\n        }),\n        preciousTokens,\n        preciousTokenIds\n    );\n\nfunction _getFinalPrice()\n    internal\n    override\n    view\n    returns (uint256)\n{\n    return settledPrice;\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "buy() function is callable by any external address without membership or gatekeeper checks",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Crowdfund must be in a state where total contributions are close to but below the quorum threshold",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "emergencyExecuteDisabled is set to true (causes permanent lock; false allows admin rescue)",
+      "required": false,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must possess and donate sufficient ETH to push totalVotingPower above claimable votes",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The governance contract derives totalVotingPower from the final NFT purchase price at initialization time",
+    "The buy() completion function lacks access controls, permitting arbitrary external calls even for private/gated parties",
+    "An attacker can manipulate the final price state variable by donating ETH directly to the contract before triggering buy()",
+    "This inflation causes totalVotingPower to exceed the aggregate voting power of all legitimate contributors",
+    "Consequently, the quorum threshold for proposals becomes mathematically impossible to achieve, resulting in permanent denial of service"
+  ],
+  "metadata": {
+    "solodit_id": "3308",
+    "source_link": "https://code4rena.com/reports/2022-09-party",
+    "quality_score": 5,
+    "tags": [
+      "DOS",
+      "Vote"
+    ],
+    "ingested_at": "2026-02-18T23:57:50.453929+00:00",
+    "title": "[H-07] Attacker can DOS private party by donating ETH then calling buy",
+    "impact": "HIGH"
+  }
+}

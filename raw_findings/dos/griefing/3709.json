@@ -1,0 +1,119 @@
+{
+  "assignment": {
+    "category": "dos",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "dos.griefing"
+    ],
+    "subcategory": "griefing"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2022-11-bullvbear-judging/issues/111 \n\n## Found by \nBahurum, KingNFT, ak1, ElKu, WATCHPUG\n\n## Summary\n\nThe bull can intentionally cause out-of-gas and revert the transaction and prevent `settleContract()`.\n\n## Vulnerability Detail\n\nAs `IERC721(order.collection).safeTransferFrom()` is used in `settleContract()` which will call `IERC721Receiver(to).onERC721Received()` when the `to` address is an contract. \n\nThis gives the bull a chance to intentionally prevent the transaction from happening by consuming a lot of gas and revert the whole transaction.\n\n## Impact\n\nThe bear (victim) can not `settleContract()` therefore cannot exercise their put option rights. The bull (attacker) always wins.\n\n## Code Snippet\n\nhttps://github.com/sherlock-audit/2022-11-bullvbear/blob/main/bvb-protocol/src/BvbProtocol.sol#L374-L411\n\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\n```diff\nfunction settleContract(Order calldata order, uint tokenId) public nonReentrant {\n    bytes32 orderHash = hashOrder(order);\n\n    // ContractId\n    uint contractId = uint(orderHash);\n\n    address bear = bears[contractId];\n\n    // Check that only the bear can settle the contract\n    require(msg.sender == bear, \"ONLY_BEAR\");\n\n    // Check that the contract is not expired\n    require(block.timestamp < order.expiry, \"EXPIRED_CONTRACT\");\n\n    // Check that the contract is not already settled\n    require(!settledContracts[contractId], \"SETTLED_CONTRACT\");\n\n    address bull = bulls[contractId];\n\n-    // Try to transfer the NFT to the bull (needed in case of a malicious bull that block transfers)\n-    try IERC721(order.collection).safeTransferFrom(bear, bull, tokenId) {}\n-    catch (bytes memory) {\n        // Transfer NFT to BvbProtocol\n        IERC721(order.collection).safeTransferFrom(bear, address(this), tokenId);\n        // Store that the bull has to retrieve it\n        withdrawableCollectionTokenId[order.collection][tokenId] = bull;\n-    }\n\n    uint bearAssetAmount = order.premium + order.collateral;\n    if (bearAssetAmount > 0) {\n        // Transfer payment tokens to the Bear\n        IERC20(order.asset).safeTransfer(bear, bearAssetAmount);\n    }\n\n    settledContracts[contractId] = true;\n\n    emit SettledContract(orderHash, tokenId, order);\n}\n```\n\n## Discussion\n\n**datschill**\n\nPR fixing this issue : https://github.com/BullvBear/bvb-solidity/pull/14",
+    "contest_id": "23",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/23",
+    "contest_prize_txt": "10000 USDC",
+    "finders_count": 5,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 5,
+    "github_link": "https://github.com/sherlock-audit/2022-11-bullvbear-judging/issues/111",
+    "id": "3709",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Bahurum"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ElKu"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "WATCHPUG"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "KingNFT"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ak1"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "DOS"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Gas Limit"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "101",
+    "protocol_name": "Bull v Bear",
+    "protocols_protocol": {
+      "name": "Bull v Bear",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "RWA"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Payments"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "h-3-bull-can-prevent-settlecontract-sherlock-bullvbear-bull-v-bear-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "bullvbear",
+    "summary": "\nThis bug report concerns the `settleContract()` function in the BvbProtocol.sol file. It was found by Bahurum, KingNFT, ak1, ElKu, and WATCHPUG. The issue is that the bull can intentionally cause out-of-gas and revert the transaction and prevent `settleContract()`. This is possible because `IERC721(order.collection).safeTransferFrom()` is used in `settleContract()` which calls `IERC721Receiver(to).onERC721Received()` when the `to` address is an contract. This means the bull can use up all the gas to prevent the transaction from happening. As a result, the bear (victim) cannot `settleContract()` and cannot exercise their put option rights, and the bull (attacker) always wins. The code snippet and recommendation for a fix are included in the report. A Pull Request (PR) has already been created to fix the issue.",
+    "title": "H-3: Bull can prevent `settleContract()`"
+  }
+}

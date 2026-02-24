@@ -1,0 +1,57 @@
+{
+  "entry_id": "arithmetic/rounding_error#3531",
+  "category": "arithmetic",
+  "subcategory": "rounding_error",
+  "vulnerability_pattern": "Inconsistent rounding direction in fixed-point arithmetic causes computed price/value to be systematically lower than intended (round-down instead of required round-up), enabling unfavorable trades and cascading state updates based on the understated value.",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Makers receive a lower-than-expected sale price for tokens; downstream pricing/debt accounting uses the understated price leading to higher payouts and further depressing future market price.",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "BondBaseSDA._decayAndGetPrice (uses BondBaseSDA._currentMarketPrice)",
+    "steps": [
+      "Protocol computes market price internally via `_currentMarketPrice(id_)` using integer division that rounds down (`mulDiv`).",
+      "The rounded-down market price is used by `_decayAndGetPrice` to determine the bond price/payout, producing a lower price than the whitepaper-specified rounded-up value.",
+      "Buyers obtain a higher payout (more tokens) than intended at the maker's expense because the effective sale price is reduced by rounding down.",
+      "The inflated payout increases `lastDecayIncrement`, reducing `totalDebt`, which later feeds back into even lower computed market prices."
+    ],
+    "code_snippet": "function _currentMarketPrice(uint256 id_) internal view returns (uint256) {\n    BondMarket memory market = markets[id_];\n    return terms[id_].controlVariable.mulDiv(market.totalDebt, market.scale);\n}\n\nfunction marketPrice(uint256 id_) public view override returns (uint256) {\n    uint256 price = currentControlVariable(id_).mulDivUp(currentDebt(id_), markets[id_].scale);\n    return (price > markets[id_].minPrice) ? price : markets[id_].minPrice;\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "A market exists for `id_` with `market.totalDebt > 0` and `market.scale > 0` such that `controlVariable * totalDebt` is not exactly divisible by `scale` (i.e., fractional remainder occurs).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Users can purchase bonds when `_decayAndGetPrice` relies on `_currentMarketPrice`, so the rounded-down price directly affects payout/price execution.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "Purchases occur at times when debt/decay updates apply so the higher payout increases `lastDecayIncrement` and reduces `totalDebt`, amplifying future underpricing.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The specification requires rounding up so the integer market price is >= the real-valued market price to protect makers from underpricing.",
+    "`marketPrice()` uses `mulDivUp`, but `_currentMarketPrice()` uses `mulDiv` (round down), creating inconsistent rounding behavior for the same conceptual value.",
+    "When division has a remainder, `mulDiv` returns a strictly smaller integer than `mulDivUp`, so internal pricing becomes lower than intended.",
+    "Lower computed price yields higher token payouts per purchase, causing maker loss and altering subsequent accounting (`lastDecayIncrement`, `totalDebt`) in a way that can further reduce future prices."
+  ],
+  "metadata": {
+    "solodit_id": "3531",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Rounding"
+    ],
+    "ingested_at": "2026-02-18T18:10:55.438021+00:00",
+    "title": "M-7: Market Price Lower Than Expected",
+    "impact": "MEDIUM"
+  }
+}

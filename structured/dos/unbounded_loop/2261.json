@@ -1,0 +1,60 @@
+{
+  "entry_id": "dos/unbounded_loop#2261",
+  "category": "dos",
+  "subcategory": "unbounded_loop",
+  "vulnerability_pattern": "Unbounded iteration over user-controlled deposit records",
+  "exploit_instance": {
+    "protocol": "FactoryDAO",
+    "loss": "Unbounded gas costs preventing excess reward withdrawal (DoS)",
+    "date": "2022-05",
+    "severity": "Medium",
+    "entry_function": "deposit",
+    "steps": [
+      "Attacker calls deposit() repeatedly with minimal amounts (1 wei) to create numerous receipts",
+      "Pool ends and owner attempts to call withdrawExcessRewards() to retrieve excess funds",
+      "Transaction reverts because totalDepositsWei > 0 due to attacker's unwithdrawn deposits",
+      "Owner must iterate through each attacker receipt calling withdraw() individually to reduce totalDepositsWei to zero",
+      "Gas costs scale linearly with receipt count, exceeding economic viability or block limits"
+    ],
+    "code_snippet": "require(pool.totalDepositsWei == 0, 'Cannot withdraw until all deposits are withdrawn');"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "pool.totalDepositsWei must equal 0 for withdrawExcessRewards to execute",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "No minimum deposit amount enforced, allowing dust amounts (1 wei)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "block.timestamp > pool.endTime required for owner to force withdraw receipts",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The withdrawExcessRewards() function contains a strict precondition requiring totalDepositsWei to be zero",
+    "Each deposit creates a unique receipt that increments totalDepositsWei and must be individually processed via withdraw() to decrement the counter",
+    "The deposit function lacks minimum amount validation, enabling attackers to cheaply generate unlimited receipts using dust amounts",
+    "This forces the owner into an unbounded sequence of withdraw() calls to satisfy the precondition, creating linear gas cost scaling",
+    "The resulting gas burden can exceed block limits or economic viability, permanently denying access to excess rewards"
+  ],
+  "metadata": {
+    "solodit_id": "2261",
+    "source_link": "https://code4rena.com/reports/2022-05-factorydao",
+    "quality_score": 4,
+    "tags": [
+      "DOS",
+      "Dust"
+    ],
+    "ingested_at": "2026-02-18T23:54:14.984558+00:00",
+    "title": "[M-18] DoS: Attacker may significantly increase the cost of withdrawExcessRewards() by creating a significant number of excess receipts",
+    "impact": "MEDIUM"
+  }
+}

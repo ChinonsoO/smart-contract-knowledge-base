@@ -1,0 +1,57 @@
+{
+  "entry_id": "reentrancy/cross_contract_reentrancy#16017",
+  "category": "reentrancy",
+  "subcategory": "cross_contract_reentrancy",
+  "vulnerability_pattern": "cross_contract_reentrancy_via_hook_tokens",
+  "exploit_instance": {
+    "protocol": "Reserve",
+    "loss": "Theft of collateral assets from RToken holders and misallocation of backing funds to RSR stakers",
+    "date": "N/A",
+    "severity": "MEDIUM",
+    "entry_function": "redeem()",
+    "steps": [
+      "Attacker registers callback hook on ERC777 or hook-enabled basket collateral token",
+      "Attacker calls redeem() which decrements basketsNeeded state variable before completing all token transfers",
+      "ERC777 transfer triggers receiver hook, allowing reentrancy before remaining collateral tokens are transferred",
+      "Attacker reenters to call redeem() again bypassing prorata withdrawal bounds, or calls manageTokens() to trigger false excess asset distribution to RSR stakers"
+    ],
+    "code_snippet": "basketsNeeded = basketsNeeded_ - baskets;\nemit BasketsNeededChanged(basketsNeeded_, basketsNeeded);\n// == Interactions ==\n_burn(redeemer, amount);\n// ... loop through tokens ...\nIERC20Upgradeable(erc20s[i]).safeTransferFrom(\n    address(backingManager),\n    redeemer,\n    amounts[i]\n);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Critical state variable (basketsNeeded) modified before external token transfers complete",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "At least one basket collateral token must implement callback hooks (ERC777 or similar standard)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Protocol must be under-collateralized for prorata bypass, or collateralization check must rely on basketsNeeded vs BackingManager balances",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Identify the Checks-Effects-Interactions pattern violation where basketsNeeded is decremented before external token transfers",
+    "Recognize that ERC777 tokens execute receiver hooks during transfers, creating a reentrancy vector before all collateral is moved",
+    "Analyze the cross-contract state inconsistency between RToken.basketsNeeded and BackingManager actual token balances",
+    "Determine that reentrancy can exploit stale balance views to bypass withdrawal bounds or trigger premature revenue distribution to stakers"
+  ],
+  "metadata": {
+    "solodit_id": "16017",
+    "source_link": "https://code4rena.com/reports/2023-01-reserve",
+    "quality_score": 4,
+    "tags": [
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:16:58.745669+00:00",
+    "title": "[M-07] Attacker can steal RToken holders\u2019 funds by performing reentrancy attack during redeem() function token transfers",
+    "impact": "MEDIUM"
+  }
+}

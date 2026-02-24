@@ -1,0 +1,60 @@
+{
+  "entry_id": "reentrancy/read_only_reentrancy#20820",
+  "category": "reentrancy",
+  "subcategory": "read_only_reentrancy",
+  "vulnerability_pattern": "read-only reentrancy via hook-triggering token transfer before state update",
+  "exploit_instance": {
+    "protocol": "Angle Protocol",
+    "loss": "Excessive reward token minting",
+    "date": "2023-06",
+    "severity": "MEDIUM",
+    "entry_function": "swap",
+    "steps": [
+      "Attacker initiates token swap, depositing collateral that implements ERC777 hooks",
+      "Collateral transfer executes hook before output token minting, allowing reentrant call",
+      "Reentrant call invokes reward accrual function that queries collateral ratio",
+      "Collateral ratio calculation reads stale state (collateral received but stablecoin not yet minted)",
+      "Inflated collateral ratio causes protocol to mint additional reward tokens to attacker"
+    ],
+    "code_snippet": "if (mint) {\n    uint128 changeAmount = (amountOut.mulDiv(BASE_27, ts.normalizer, Math.Rounding.Up)).toUint128();\n    collatInfo.normalizedStables += uint216(changeAmount);\n    ts.normalizedStables += changeAmount;\n    IERC20(tokenIn).safeTransferFrom(msg.sender, address(this), amountIn); // hook executes here\n    IAgToken(tokenOut).mint(to, amountOut); // mint happens after transfer\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Collateral token must implement ERC777 or similar hook mechanisms on transfer",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Collateral ratio must be near reward threshold to trigger additional minting logic",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must control contract code executed during token transfer hook",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "State-changing function performs external call (token transfer) before updating critical state variables",
+    "External call triggers hooks in ERC777 tokens allowing attacker to execute arbitrary code mid-transaction",
+    "During reentrant execution, view functions read contract state that reflects received collateral but not yet minted stablecoins",
+    "This temporal state inconsistency causes view functions to return incorrect ratios or calculations",
+    "Dependent operations like reward distribution use these incorrect values, leading to economic exploitation"
+  ],
+  "metadata": {
+    "solodit_id": "20820",
+    "source_link": "https://code4rena.com/reports/2022-01-dev-test-repo",
+    "quality_score": 4,
+    "tags": [
+      "ERC777",
+      "Read-only Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T03:06:56.084091+00:00",
+    "title": "[M-03] Read-only reentrancy is possible",
+    "impact": "MEDIUM"
+  }
+}

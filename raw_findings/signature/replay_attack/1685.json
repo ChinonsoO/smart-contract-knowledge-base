@@ -1,0 +1,99 @@
+{
+  "assignment": {
+    "category": "signature",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "signature.replay_attack"
+    ],
+    "subcategory": "replay_attack"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "## Lines of code\n\nhttps://github.com/code-423n4/2022-03-rolla/blob/efe4a3c1af8d77c5dfb5ba110c3507e67a061bdd/quant-protocol/contracts/utils/EIP712MetaTransaction.sol#L86\n\n\n## Vulnerability details\n\nAny transactions that fail based on some conditions that may change in the future are not safe to be executed again later (e.g. transactions that are based on others actions, or time-dependent etc).\n\nIn the current implementation, once the low-level call is failed, the whole tx will be reverted and so that `_nonces[metaAction.from]` will remain unchanged.\n\nAs a result, the same tx can be replayed by anyone, using the same signature.\n\nhttps://github.com/code-423n4/2022-03-rolla/blob/efe4a3c1af8d77c5dfb5ba110c3507e67a061bdd/quant-protocol/contracts/utils/EIP712MetaTransaction.sol#L86\n\n```solidity\n    function executeMetaTransaction(\n        MetaAction memory metaAction,\n        bytes32 r,\n        bytes32 s,\n        uint8 v\n    ) external payable returns (bytes memory) {\n        require(\n            _verify(metaAction.from, metaAction, r, s, v),\n            \"signer and signature don't match\"\n        );\n\n        uint256 currentNonce = _nonces[metaAction.from];\n\n        // intentionally allow this to overflow to save gas,\n        // and it's impossible for someone to do 2 ^ 256 - 1 meta txs\n        unchecked {\n            _nonces[metaAction.from] = currentNonce + 1;\n        }\n\n        // Append the metaAction.from at the end so that it can be extracted later\n        // from the calling context (see _msgSender() below)\n        (bool success, bytes memory returnData) = address(this).call(\n            abi.encodePacked(\n                abi.encodeWithSelector(\n                    IController(address(this)).operate.selector,\n                    metaAction.actions\n                ),\n                metaAction.from\n            )\n        );\n\n        require(success, \"unsuccessful function call\");\n        emit MetaTransactionExecuted(\n            metaAction.from,\n            payable(msg.sender),\n            currentNonce\n        );\n        return returnData;\n    }\n```\n\nSee also the implementation of OpenZeppelin's `MinimalForwarder`:\n\nhttps://github.com/OpenZeppelin/openzeppelin-contracts/blob/v4.5.0/contracts/metatx/MinimalForwarder.sol#L42-L66\n\n### PoC\n\nGiven:\n\n- The collateral is USDC;\n- Alice got `10,000 USDC` in the wallet.\n\n1. Alice submitted a MetaTransaction to `operate()` and `_mintOptionsPosition()` with `10,000 USDC`;\n2. Before the MetaTransaction get executed, Alice sent `1,000 USDC` to Bob;\n3. The MetaTransaction submited by Alice in step 1 get executed but failed;\n4. A few days later, Bob sent `1,000 USDC` to Alice;\n5. The attacker can replay the MetaTransaction failed to execute at step 3 and succeed.\n\nAlice's `10,000 USDC` is now been spent unexpectedly against her will and can potentially cause fund loss depends on the market situation.\n\n### Recommendation\n\nFailed txs should still increase the nonce.\n\nWhile implementating the change above, consider adding one more check to require sufficient gas to be paid, to prevent \"insufficient gas griefing attack\" as described in [this article](https://ipfs.io/ipfs/QmbbYTGTeot9ic4hVrsvnvVuHw4b5P7F5SeMSNX9TYPGjY/blog/ethereum-gas-dangers/).",
+    "contest_id": "98",
+    "contest_link": "https://code4rena.com/contests/2022-03-rolla-contest",
+    "contest_prize_txt": "$75,000 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 4,
+    "github_link": "https://github.com/code-423n4/2022-03-rolla-findings/issues/45",
+    "id": "1685",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "WatchPug"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Replay Attack"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Nonce"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "268",
+    "protocol_name": "Rolla",
+    "protocols_protocol": {
+      "name": "Rolla",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Options Vault"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "h-04-eip712metatransactionexecutemetatransaction-failed-txs-are-open-to-replay-attacks-code4rena-rolla-rolla-contest-git",
+    "source_link": "https://code4rena.com/reports/2022-03-rolla",
+    "sponsor_link": "https://twitter.com/RollaFinance",
+    "sponsor_name": "Rolla",
+    "summary": "\nThis bug report is about an issue found in the implementation of the EIP712MetaTransaction.sol contract. The issue is that when a transaction fails due to certain conditions, the nonce of the transaction does not get incremented. This allows anyone to replay the same transaction with the same signature, which can lead to unexpected fund loss.\n\nTo demonstrate the issue, an example is given. Alice has 10,000 USDC in her wallet. She submits a MetaTransaction to operate and _mintOptionsPosition with 10,000 USDC. Before the MetaTransaction is executed, Alice sends 1,000 USDC to Bob. The MetaTransaction submitted by Alice fails, and a few days later Bob sends 1,000 USDC to Alice. The attacker can then replay the MetaTransaction that failed to execute and succeed, leading to Alice's 10,000 USDC being spent unexpectedly and potentially causing fund loss.\n\nThe recommendation given to resolve this issue is to ensure that failed transactions still increase the nonce. Additionally, it is suggested to add a check to require sufficient gas to be paid to prevent \"insufficient gas griefing attack\".",
+    "title": "[H-04] EIP712MetaTransaction.executeMetaTransaction() failed txs are open to replay attacks"
+  }
+}

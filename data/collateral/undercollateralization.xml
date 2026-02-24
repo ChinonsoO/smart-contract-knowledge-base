@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="collateral" subcategory="undercollateralization">
+  <vulnerability category="collateral" subcategory="undercollateralization">
+    <pattern>Borrow authorization ignores effective debt increase from upfront fees, allowing undercollateralized positions that become immediately liquidatable after execution</pattern>
+    <exploit>
+      <protocol>Sherlock (Sentiment)</protocol>
+      <loss>Immediate liquidation/insolvency risk: borrower can become liquidatable right after borrowing; in extreme cases total assets &lt; total debt preventing successful liquidation and leaving bad debt.</loss>
+      <date>2022-08</date>
+      <severity>MEDIUM</severity>
+      <entry_function>AccountManager.borrow(address account, address token, uint amt)</entry_function>
+      <steps>
+        <step index="1">Admin sets a high origination fee on the interest-bearing token (e.g., 30%) via updateOriginationFee().</step>
+        <step index="2">User calls borrow(account, token, amt); the pre-check uses isBorrowAllowed(account, token, amt) which assumes the account receives the full borrowed value and does not incorporate the fee impact.</step>
+        <step index="3">The lending token transfers out net amount after fee (user receives less collateral value than assumed), while the account is recorded as owing the full amt of debt.</step>
+        <step index="4">Post-borrow, the account health falls below the risk threshold and becomes immediately liquidatable (or even insolvent if assets &lt; debt).</step>
+      </steps>
+      <code_snippet>function isBorrowAllowed(address account, address token, uint amt) external view returns (bool) {
+    uint borrowValue = _valueInWei(token, amt);
+    return _isAccountHealthy(
+        _getBalance(account) + borrowValue,
+        _getBorrows(account) + borrowValue
+    );
+}
+
+function borrow(address account, address token, uint amt) external whenNotPaused onlyOwner(account) {
+    if (registry.LTokenFor(token) == address(0)) revert Errors.LTokenUnavailable();
+    if (!riskEngine.isBorrowAllowed(account, token, amt)) revert Errors.RiskThresholdBreached();
+    if (IAccount(account).hasAsset(token) == false) IAccount(account).addAsset(token);
+    if (ILToken(registry.LTokenFor(token)).lendTo(account, amt)) IAccount(account).addBorrow(token);
+    emit Borrow(account, msg.sender, token, amt);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">Origination/upfront fee on the borrowed asset is non-zero and large enough that net received value causes health factor to fall below threshold after borrowing.</precondition>
+      <precondition type="state" level="REQUIRED">Borrow allowance check is performed using gross borrow amount and does not account for fee-induced reduction of received assets or additional effective debt impact.</precondition>
+      <precondition type="access" level="REQUIRED">Caller must be authorized for the account (onlyOwner(account)) to initiate the borrow.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The system checks borrowing safety using a function that adds the same borrowValue to both balance and borrows, implicitly assuming the account receives full borrowed value.</step>
+      <step index="2">An origination fee reduces the amount actually delivered to the borrower while the debt is still recorded at the full borrowed amount.</step>
+      <step index="3">Because the pre-check ignores this fee effect, it can approve a borrow that is safe under gross assumptions but unsafe under net received assets.</step>
+      <step index="4">After execution, the account may be immediately liquidatable or even insolvent (assets valued below debt), creating collateral/undercollateralization risk and potential bad debt.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3372</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Lending Pool, Liquidation</tags>
+      <ingested_at>2026-02-18T18:55:15.685687+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

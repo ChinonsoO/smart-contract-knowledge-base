@@ -1,0 +1,99 @@
+{
+  "assignment": {
+    "category": "arithmetic",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "arithmetic.rounding_error"
+    ],
+    "subcategory": "rounding_error"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2022-11-bond-judging/issues/32 \n\n## Found by \nobront\n\n## Summary\n\nFixed Term Tellers intend to mint tokens that expire once per day, to consolidate liquidity and create a uniform experience. However, this rounding is not enforced on the external `deploy()` function, which allows for tokens expiring at unexpected times.\n\n## Vulnerability Detail\n\nIn `BondFixedTermTeller.sol`, new tokenIds are deployed through the `_handlePayout()` function. The function calculates the expiry (rounded down to the nearest day), uses this expiry to create a tokenId, and \u2014\u00a0if that tokenId doesn't yet exist \u2014\u00a0deploys it.\n\n```solidity\n...\nexpiry = ((vesting_ + uint48(block.timestamp)) / uint48(1 days)) * uint48(1 days);\n\n// Fixed-term user payout information is handled in BondTeller.\n// Teller mints ERC-1155 bond tokens for user.\nuint256 tokenId = getTokenId(payoutToken_, expiry);\n\n// Create new bond token if it doesn't exist yet\nif (!tokenMetadata[tokenId].active) {\n    _deploy(tokenId, payoutToken_, expiry);\n}\n...\n```\nThis successfully consolidates all liquidity into one daily tokenId, which expires (as expected) at the time included in the tokenId.\n\nHowever, if the `deploy()` function is called directly, no such rounding occurs:\n\n```solidity\nfunction deploy(ERC20 underlying_, uint48 expiry_)\n    external\n    override\n    nonReentrant\n    returns (uint256)\n{\n    uint256 tokenId = getTokenId(underlying_, expiry_);\n    // Only creates token if it does not exist\n    if (!tokenMetadata[tokenId].active) {\n        _deploy(tokenId, underlying_, expiry_);\n    }\n    return tokenId;\n}\n```\nThis creates a mismatch between the tokenId time and the real expiry time, as tokenId is calculated by rounding the expiry down to the nearest day:\n```solidity\nuint256 tokenId = uint256(\n    keccak256(abi.encodePacked(underlying_, expiry_ / uint48(1 days)))\n);\n```\n... while the `_deploy()` function saves the original expiry:\n```solidity\ntokenMetadata[tokenId_] = TokenMetadata(\n    true,\n    underlying_,\n    uint8(underlying_.decimals()),\n    expiry_,\n    0\n);\n```\n\n## Impact\n\nThe `deploy()` function causes a number of issues:\n1) Tokens can be deployed that don't expire at the expected daily time, which may cause issues with your front end or break user's expectations\n2) Tokens can expire at times that don't align with the time included in the tokenId\n3) Malicious users can pre-deploy tokens at future timestamps to \"take over\" the token for a given day and lock it at a later time stamp, which then \"locks in\" that expiry time and can't be changed by the protocol\n\n## Code Snippet\n\nhttps://github.com/sherlock-audit/2022-11-bond/blob/main/src/BondFixedTermTeller.sol#L175-L187\n\nhttps://github.com/sherlock-audit/2022-11-bond/blob/main/src/BondFixedTermTeller.sol#L243-L250\n\nhttps://github.com/sherlock-audit/2022-11-bond/blob/main/src/BondFixedTermTeller.sol#L194-L212\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nInclude the same rounding process in `deploy()` as is included in `_handlePayout()`:\n\n```solidity\nfunction deploy(ERC20 underlying_, uint48 expiry_)\n        external\n        override\n        nonReentrant\n        returns (uint256)\n    {\n        expiry = ((vesting_ + uint48(block.timestamp)) / uint48(1 days)) * uint48(1 days);\n        uint256 tokenId = getTokenId(underlying_, expiry_);\n        ...\n```\n\n## Discussion\n\n**Evert0x**\n\nMessage from sponsor\n\n----\n\nAgree. We implemented rounding of the expiry value provided to `deploy` to match the calculation in `_handlePayouts`.\n\n\n**xiaoming9090**\n\nFixed in https://github.com/Bond-Protocol/bonds/commit/54b6833a46b5ae4c3a3ca183b9a55ca8c1266827",
+    "contest_id": "20",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/20",
+    "contest_prize_txt": "33333 USDC",
+    "finders_count": 2,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 5,
+    "github_link": "https://github.com/sherlock-audit/2022-11-bond-judging/issues/32",
+    "id": "3758",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "obront"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Source: https://github.com/sherlock-audit/2022-11-bond-judging/issues/32"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Time Rounding"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "102",
+    "protocol_name": "Bond Protocol",
+    "protocols_protocol": {
+      "name": "Bond Protocol",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Synthetics"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "RWA Lending"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-2-fixed-term-bond-tokens-can-be-minted-with-non-rounded-expiry-sherlock-bond-bond-protocol-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Bond",
+    "summary": "\nThis bug report is about Fixed Term Bond tokens which can be minted with non-rounded expiry times. The bug was found by obront and is located in the BondFixedTermTeller.sol file. The `_handlePayout()` function calculates the expiry (rounded down to the nearest day), uses this expiry to create a tokenId, and \u2014\u00a0if that tokenId doesn't yet exist \u2014\u00a0deploys it. However, if the `deploy()` function is called directly, no such rounding occurs. This creates a mismatch between the tokenId time and the real expiry time. \n\nThe bug causes a number of issues: tokens can be deployed that don't expire at the expected daily time, tokens can expire at times that don't align with the time included in the tokenId, and malicious users can pre-deploy tokens at future timestamps to \"take over\" the token for a given day and lock it at a later time stamp.\n\nThe recommendation is to include the same rounding process in `deploy()` as is included in `_handlePayout()`. This bug was fixed in https://github.com/Bond-Protocol/bonds/commit/54b6833a46b5ae4c3a3ca183b9a55ca8c1266827.",
+    "title": "M-2: Fixed Term Bond tokens can be minted with non-rounded expiry"
+  }
+}

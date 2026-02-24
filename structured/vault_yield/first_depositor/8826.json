@@ -1,0 +1,68 @@
+{
+  "entry_id": "vault_yield/first_depositor#8826",
+  "category": "vault_yield",
+  "subcategory": "first_depositor",
+  "vulnerability_pattern": "First depositor share inflation via direct asset donation",
+  "exploit_instance": {
+    "protocol": "GoGoPool",
+    "loss": "Theft of depositor funds via share dilution (500 AVAX stolen in POC)",
+    "date": "2022-12",
+    "severity": "HIGH",
+    "entry_function": "depositAVAX",
+    "steps": [
+      "Attacker deposits 1 wei of underlying asset to mint 1 share when totalSupply is zero",
+      "Attacker transfers large amount of underlying assets directly to vault contract (donation)",
+      "Attacker calls syncRewards to update exchange rate based on inflated totalAssets",
+      "Attacker waits minimal time (exploiting reward cycle rounding) for rate to fully inflate",
+      "Subsequent depositors receive zero shares or heavily diluted shares due to extreme exchange rate",
+      "Attacker withdraws assets proportional to inflated share price, stealing from later depositors"
+    ],
+    "code_snippet": "function convertToShares(uint256 assets) public view virtual returns (uint256) {\n    uint256 supply = totalSupply;\n    return supply == 0 ? assets : assets.mulDivDown(supply, totalAssets());\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Vault totalSupply is zero or sufficiently small (first deposit scenario)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker can front-run vault initialization or first legitimate deposit",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Exchange rate calculation uses totalAssets() which includes direct transfers without corresponding share mints",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Reward synchronization mechanism can be triggered by attacker after donation",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "ERC-4626 vaults calculate shares using formula: shares = assets * totalSupply / totalAssets when supply > 0, otherwise shares = assets",
+    "Direct asset transfers to vault address increase totalAssets() balance without increasing totalSupply, artificially inflating the exchange rate",
+    "Attacker mints 1 share with minimal deposit (1 wei), then donates large amount to create extreme exchange rate where 1 share equals large asset value",
+    "Subsequent depositors' share calculations divide by the inflated totalAssets, causing integer division to round down to zero or negligible amounts",
+    "Attacker redeems single share for proportionally large slice of total assets, effectively stealing the donated amount from the shared pool at the expense of later depositors"
+  ],
+  "metadata": {
+    "solodit_id": "8826",
+    "source_link": "https://code4rena.com/reports/2022-12-gogopool",
+    "quality_score": 5,
+    "tags": [
+      "First Depositor Issue",
+      "Front-Running",
+      "Share Inflation"
+    ],
+    "ingested_at": "2026-02-19T05:07:03.433052+00:00",
+    "title": "[H-05] Inflation of ggAVAX share price by first depositor",
+    "impact": "HIGH"
+  }
+}

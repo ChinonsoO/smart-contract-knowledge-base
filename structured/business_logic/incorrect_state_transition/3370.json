@@ -1,0 +1,58 @@
+{
+  "entry_id": "business_logic/incorrect_state_transition#3370",
+  "category": "business_logic",
+  "subcategory": "incorrect_state_transition",
+  "vulnerability_pattern": "Incorrect state transition in interest-rate computation due to using a non-available liquidity state (including reserves) when deriving utilization, causing the system to transition to an under-accrued interest state",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Borrow rate/interest accrual is understated because utilization is computed with reserves included as available liquidity; lenders receive less interest than intended and borrowers pay less than expected",
+    "date": "2022-08",
+    "severity": "MEDIUM",
+    "entry_function": "LToken.getRateFactor() -> DefaultRateModel.getBorrowRatePerSecond()",
+    "steps": [
+      "Protocol holds token balance that includes both actual available liquidity and reserved/fee funds that should not be lendable.",
+      "Caller triggers interest accrual via getRateFactor(), which passes asset.balanceOf(this) as liquidity without subtracting reserves.",
+      "Rate model computes utilization as borrows / (liquidity + borrows), producing a lower util than the documented formula that excludes reserves.",
+      "Borrow rate per second is computed from the understated utilization, transitioning the system into a lower-rate accrual state and undercharging borrowers/underpaying lenders over time."
+    ],
+    "code_snippet": "function getRateFactor() internal view returns (uint) {\n    return (block.timestamp == lastUpdated) ?\n        0 :\n        ((block.timestamp - lastUpdated)*1e18)\n        .mulWadUp(\n            rateModel.getBorrowRatePerSecond(\n                asset.balanceOf(address(this)),\n                borrows\n            )\n        );\n}\n\nfunction _utilization(uint liquidity, uint borrows)\n    internal\n    pure\n    returns (uint)\n{\n    uint totalAssets = liquidity + borrows;\n    return (totalAssets == 0) ? 0 : borrows.divWadDown(totalAssets);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Reserve/fee funds exist and are held in the same token balance that is passed as 'liquidity' into utilization (i.e., balance includes non-withdrawable/non-lendable reserves)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "block.timestamp must be greater than lastUpdated so that getRateFactor() accrues (otherwise it returns 0 and the flawed utilization does not affect accrual for that call)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "There is a non-trivial borrow amount relative to reserves such that including reserves materially lowers utilization and therefore the computed borrow rate",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Documentation defines utilization as borrows / (liquidity - reserves + borrows), meaning reserves are explicitly excluded from available liquidity.",
+    "Implementation passes the entire on-contract token balance as liquidity and the utilization function uses borrows / (liquidity + borrows), effectively treating reserves as lendable liquidity.",
+    "Including reserves increases the denominator in utilization, reducing util and therefore reducing the borrow rate produced by the rate curve.",
+    "Lower borrow rate per second feeds into getRateFactor(), causing the interest accrual state to advance with an understated rate, leading to systematic under-accrual over time."
+  ],
+  "metadata": {
+    "solodit_id": "3370",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic",
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T18:28:22.113252+00:00",
+    "title": "M-14: `Reserves` should not be considered part of the available liquidity while calculating the interest rate",
+    "impact": "MEDIUM"
+  }
+}

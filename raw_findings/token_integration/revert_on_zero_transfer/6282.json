@@ -1,0 +1,114 @@
+{
+  "assignment": {
+    "category": "token_integration",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "token_integration.revert_on_zero_transfer"
+    ],
+    "subcategory": "revert_on_zero_transfer"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2023-01-cooler-judging/issues/320 \n\n## Found by \nhansfriese, cccz, Allarious, csanuragjain\n\n\n\n## Summary\n`Cooler.roll()` is used to increase the loan duration by transferring the additional collateral.\n\nBut there will be some problems when `newCollateral = 0`.\n\n## Vulnerability Detail\n```solidity\n    function roll (uint256 loanID) external {\n        Loan storage loan = loans[loanID];\n        Request memory req = loan.request;\n\n        if (block.timestamp > loan.expiry) \n            revert Default();\n\n        if (!loan.rollable)\n            revert NotRollable();\n\n        uint256 newCollateral = collateralFor(loan.amount, req.loanToCollateral) - loan.collateral;\n        uint256 newDebt = interestFor(loan.amount, req.interest, req.duration);\n\n        loan.amount += newDebt;\n        loan.expiry += req.duration;\n        loan.collateral += newCollateral;\n        \n        collateral.transferFrom(msg.sender, address(this), newCollateral); //@audit 0 amount\n    }\n```\n\nIn `roll()`, it transfers the `newCollateral` amount of collateral to the contract.\n\nAfter the borrower repaid most of the debts, `loan.amount` might be very small and `newCollateral` for the original interest might be 0 because of the rounding issue.\n\nThen as we can see from this [one](https://github.com/d-xo/weird-erc20#revert-on-zero-value-transfers), some tokens might revert for 0 amount and `roll()` wouldn't work as expected.\n\n## Impact\nThere will be 2 impacts.\n\n1. When the borrower tries to extend the loan using `roll()`, it will revert with the weird tokens when `newCollateral = 0`.\n2. After the borrower noticed he couldn't repay anymore(so the lender will default the loan), the borrower can call `roll()` again when `newCollateral = 0`.\nIn this case, the borrower doesn't lose anything but the lender must wait for `req.duration` again to default the loan.\n\n## Code Snippet\nhttps://github.com/sherlock-audit/2023-01-cooler/blob/main/src/Cooler.sol#L146\n\n## Tool used\nManual Review\n\n## Recommendation\nI think we should handle it differently when `newCollateral = 0`.\n\nAccording to impact 2, I think it would be good to revert when `newCollateral = 0`.\n\n## Discussion\n\n**hrishibhat**\n\nSponsor comment: \n\n> Good spot. Niche case.",
+    "contest_id": "36",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/36",
+    "contest_prize_txt": "10000 USDC",
+    "finders_count": 4,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 4,
+    "github_link": "https://github.com/sherlock-audit/2023-01-cooler-judging/issues/320",
+    "id": "6282",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "csanuragjain"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Allarious"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "hansfriese"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "cccz"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Weird ERC20"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Revert On 0 Transfer"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "54",
+    "protocol_name": "Cooler",
+    "protocols_protocol": {
+      "name": "Cooler",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "NFT Lending"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "m-1-coolerroll-wouldnt-work-as-expected-when-newcollateral-0-sherlock-cooler-cooler-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "cooler",
+    "summary": "\nThe bug report is about the `Cooler.roll()` function, which is used to increase the loan duration by transferring the additional collateral. The issue arises when `newCollateral = 0`, which can happen when the borrower has repaid most of the debts and the amount is very small. In this case, the transfer of 0 collateral will cause some tokens to revert and the `roll()` function will not work as expected.\n\nThere are two impacts of this issue. Firstly, when the borrower tries to extend the loan using `roll()`, it will revert with the weird tokens when `newCollateral = 0`. Secondly, after the borrower notices he cannot repay anymore, he can call `roll()` again when `newCollateral = 0`. In this case, the borrower does not lose anything but the lender must wait for `req.duration` again to default the loan.\n\nThe code snippet for this issue can be found at https://github.com/sherlock-audit/2023-01-cooler/blob/main/src/Cooler.sol#L146. The issue was found by hansfriese, cccz, Allarious, and csanuragjain through manual review.\n\nThe recommendation is to handle it differently when `newCollateral = 0` and revert when `newCollateral = 0`. The sponsor commented that it was a good spot and a niche case.",
+    "title": "M-1: `Cooler.roll()` wouldn't work as expected when `newCollateral = 0`."
+  }
+}

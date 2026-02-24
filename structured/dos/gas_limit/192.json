@@ -1,0 +1,64 @@
+{
+  "entry_id": "dos/gas_limit#192",
+  "category": "dos",
+  "subcategory": "gas_limit",
+  "vulnerability_pattern": "Unbounded iteration over a growable on-chain array combined with permissionless insertion enables gas-exhaustion denial of service (block gas limit griefing) on functions that must traverse the array.",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Denial of service / griefing: legitimate NFT unlock/transfer operations can become prohibitively expensive or revert due to exceeding gas or block gas limits.",
+    "date": "unknown",
+    "severity": "HIGH",
+    "entry_function": "onERC721Received",
+    "steps": [
+      "Attacker deploys an ERC721 contract and repeatedly sends NFTs to the vault via permissionless onERC721Received, causing the on-chain nfts array to grow without bound.",
+      "Attacker ensures their ERC721 reverts on safeTransferFrom, preventing successful removal/transfer of those malicious NFTs from the vault.",
+      "When any user later calls a function that removes an NFT, the vault calls _removeNft which linearly scans the nfts array; worst-case removal (item near the end) consumes large gas and may exceed the block gas limit, reverting the transaction.",
+      "Because the malicious NFTs cannot be transferred out, the array remains bloated and the gas-griefing/DoS condition persists for benign users."
+    ],
+    "code_snippet": "function _removeNft(Nft memory nft) internal {\n    for (uint256 i = 0; i < nfts.length; i++) {\n        if (nfts[i].nftContract == nft.nftContract && nfts[i].tokenId == nft.tokenId) {\n            nfts[i] = nfts[nfts.length - 1];\n            nfts.pop();\n            return;\n        }\n    }\n}\n\nfunction onERC721Received(address, address, uint256 tokenId, bytes calldata) external returns (bytes4) {\n    nfts.push(Nft({nftContract: msg.sender, tokenId: tokenId}));\n    return this.onERC721Received.selector;\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Receiving ERC721s is permissionless (any sender/any NFT contract can add entries to the tracked array).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "NFTs are stored in a single growable array that is searched linearly during removal, making gas cost proportional to array length.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "A malicious ERC721 can be designed to revert on safeTransferFrom, preventing successful removal of its NFTs and keeping the array bloated.",
+      "required": false,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker is willing to pay gas to bloat storage (mint/transfer many NFTs) to impose higher costs or reverts on other users.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The vault appends every received ERC721 into a single on-chain array, so the array size can be increased by any external party via a permissionless receive hook.",
+    "The removal routine performs an unbounded linear scan over the full array until a match is found, so its gas usage scales with the current array length and is worst-case when the target item is near the end.",
+    "An attacker can keep the array large by sending many NFTs and making those NFTs non-transferable (reverting safeTransferFrom), preventing cleanup through the normal transfer/unlock paths.",
+    "As the array grows, legitimate user operations that trigger removal can become excessively expensive and can start reverting due to block gas limits, producing a persistent griefing/DoS condition."
+  ],
+  "metadata": {
+    "solodit_id": "192",
+    "source_link": "https://code4rena.com/reports/2021-05-visorfinance",
+    "quality_score": 5,
+    "tags": [
+      "Broken Loop",
+      "DOS"
+    ],
+    "ingested_at": "2026-02-18T19:02:00.191732+00:00",
+    "title": "[H-04] Unbounded loop in _removeNft could lead to a griefing/DOS attack",
+    "impact": "HIGH"
+  }
+}

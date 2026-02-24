@@ -1,0 +1,354 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="signature" subcategory="replay_attack">
+  <vulnerability category="signature" subcategory="replay_attack">
+    <pattern>Authorization Replay via Missing Context Binding</pattern>
+    <exploit>
+      <protocol>InsureDAO</protocol>
+      <loss>Unauthorized redemption of insurance claims</loss>
+      <date>2022-01</date>
+      <severity>Medium</severity>
+      <entry_function>redeem</entry_function>
+      <steps>
+        <step index="1">Owner applies cover with `_incidentTimestamp` set to a future date, creating an active incident</step>
+        <step index="2">Attacker observes the reported incident and calls `insure` to create valid insurance policies</step>
+        <step index="3">Attacker calls `redeem` submitting the newly created insurance against the existing incident</step>
+        <step index="4">Attacker repeats steps 2-3 to drain funds by creating multiple insurances post-incident disclosure</step>
+      </steps>
+      <code_snippet>require(
+    MerkleProof.verify(
+        _merkleProof,
+        _targets,
+        keccak256(
+            abi.encodePacked(_insurance.target, _insurance.insured)
+        )
+    ) ||
+        MerkleProof.verify(
+            _merkleProof,
+            _targets,
+            keccak256(abi.encodePacked(_insurance.target, address(0)))
+        ),
+    &quot;ERROR: INSURANCE_EXEMPTED&quot;
+);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Owner must create incident with `_incidentTimestamp` set to future date</precondition>
+      <precondition type="state" level="REQUIRED">Insurance must be purchased after incident reporting but before the incident timestamp</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Redemption value exceeds insurance premium cost</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Merkle proof verification only encodes target and insured address without binding to specific incident ID or timestamp</step>
+      <step index="2">Missing validation that `_incidentTimestamp` precedes current block timestamp allows post-dated incidents to be treated as valid immediately</step>
+      <step index="3">Temporal gap between incident visibility and insurance validity enables purchase of coverage after incident occurrence</step>
+      <step index="4">Absence of nonce or consumption tracking permits repeated redemption cycles against single incident</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>1309</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-01-insure</source_link>
+      <quality_score>5</quality_score>
+      <tags>Replay Attack</tags>
+      <ingested_at>2026-02-19T03:11:41.182096+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="signature" subcategory="replay_attack">
+    <pattern>Signature Replay via Nonce Reversion on Failed Execution</pattern>
+    <exploit>
+      <protocol>Rolla</protocol>
+      <loss>Unexpected spending of user funds (10,000 USDC) against user's will</loss>
+      <date>2022-03</date>
+      <severity>HIGH</severity>
+      <entry_function>executeMetaTransaction</entry_function>
+      <steps>
+        <step index="1">User signs meta-transaction to operate on 10,000 USDC collateral</step>
+        <step index="2">User transfers portion of funds causing balance to drop below required amount before execution</step>
+        <step index="3">Meta-transaction executes but inner call fails due to insufficient balance, reverting the nonce increment</step>
+        <step index="4">Attacker retains the original signed transaction data with valid nonce</step>
+        <step index="5">After user balance is restored, attacker replays the same signature to execute the transaction successfully</step>
+      </steps>
+      <code_snippet>unchecked {
+    _nonces[metaAction.from] = currentNonce + 1;
+}
+(bool success, bytes memory returnData) = address(this).call(
+    abi.encodePacked(
+        abi.encodeWithSelector(
+            IController(address(this)).operate.selector,
+            metaAction.actions
+        ),
+        metaAction.from
+    )
+);
+require(success, &quot;unsuccessful function call&quot;);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">User balance or critical state condition changes between initial failure and replay to allow successful execution</precondition>
+      <precondition type="timing" level="REQUIRED">Replay occurs after failure conditions resolve but before nonce is consumed by another transaction</precondition>
+      <precondition type="access" level="REQUIRED">Attacker has access to the original signed transaction (r, s, v values and metaAction data)</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Meta-transactions use nonces to prevent replay attacks by ensuring each signature can only be executed once</step>
+      <step index="2">The implementation increments nonce before the internal call but reverts the entire transaction if the inner call fails</step>
+      <step index="3">Solidity's atomic revert mechanism rolls back all state changes including the nonce increment when require(success) fails</step>
+      <step index="4">Consequently, failed transactions do not consume the nonce, leaving the signature valid for replay when initial failure conditions no longer exist</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>1685</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-03-rolla</source_link>
+      <quality_score>5</quality_score>
+      <tags>Nonce, Replay Attack</tags>
+      <ingested_at>2026-02-19T03:12:24.494943+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="signature" subcategory="replay_attack">
+    <pattern>Signature and Merkle Proof Replay via Missing Consumption State</pattern>
+    <exploit>
+      <protocol>Beanstalk: The Finale</protocol>
+      <loss>Unlimited accumulation of stalk and roots tokens</loss>
+      <date>Not specified</date>
+      <severity>HIGH</severity>
+      <entry_function>redeemDepositsAndInternalBalances</entry_function>
+      <steps>
+        <step index="1">Attacker obtains a valid signature and Merkle proof for legitimate deposit redemption</step>
+        <step index="2">Calls the entry function with valid parameters which passes signature and Merkle verification</step>
+        <step index="3">Contract credits stalk and roots to the receiver without marking the proof or signature as consumed</step>
+        <step index="4">Attacker resubmits the identical transaction multiple times before the deadline to multiply their balance</step>
+      </steps>
+      <code_snippet>function verifyDepositsAndInternalBalances(...) internal pure {
+    bytes32 leaf = keccak256(abi.encode(account, deposits, internalBalances, ownerRoots));
+    require(MerkleProof.verify(proof, MERKLE_ROOT, leaf), &quot;...&quot;);
+    // Missing: isRedeemed[leaf] check and storage
+}
+
+function verifySignature(...) internal view {
+    require(block.timestamp &lt;= deadline, &quot;...&quot;);
+    // Missing: nonce check and storage
+    bytes32 structHash = keccak256(abi.encode(REDEEM_DEPOSIT_TYPE_HASH, owner, reciever, deadline));
+    // ...
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Contract does not store consumed leaf hashes or signature nonces in persistent storage</precondition>
+      <precondition type="access" level="REQUIRED">Function is externally callable without access control preventing repeated calls by the same or different addresses</precondition>
+      <precondition type="timing" level="REQUIRED">Block timestamp is within the signature deadline window</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">The redemption logic adds value to user balances rather than only transferring fixed amounts</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The function computes a leaf hash from deposit data and verifies it against a Merkle root without storing the leaf</step>
+      <step index="2">The signature verification only checks deadline and validity but lacks a nonce mapping to prevent reuse</step>
+      <step index="3">Because no state marks these cryptographic proofs as consumed, the same calldata can be resubmitted successfully</step>
+      <step index="4">Each successful execution increments the recipient's stalk and roots balances, allowing unlimited accumulation</step>
+      <step index="5">The vulnerability combines missing replay protection in both signature verification and Merkle proof validation</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>36240</solodit_id>
+      <source_link>https://github.com/Cyfrin/2024-05-beanstalk-the-finale</source_link>
+      <quality_score>5</quality_score>
+      <tags>Merkle Tree, Replay Attack</tags>
+      <ingested_at>2026-02-19T03:12:59.441450+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="signature" subcategory="replay_attack">
+    <pattern>Signature replay attack due to missing nonce in EIP-712 structured data verification, allowing re-use of authorization signatures after permission revocation</pattern>
+    <exploit>
+      <protocol>Ondo Finance</protocol>
+      <loss>Unauthorized restoration of KYC status enabling restricted fund movements after administrative revocation</loss>
+      <date>2023-01</date>
+      <severity>MEDIUM</severity>
+      <entry_function>addKYCAddressViaSignature</entry_function>
+      <steps>
+        <step index="1">Attacker obtains valid KYC approval signature from authorized signer with a future expiration deadline</step>
+        <step index="2">Attacker calls addKYCAddressViaSignature to initially grant themselves KYC status</step>
+        <step index="3">Authorized entity revokes attacker's KYC status via removeKYCAddresses before the signature deadline</step>
+        <step index="4">Attacker replays the original signature components (v, r, s) to restore KYC status before deadline expiration</step>
+      </steps>
+      <code_snippet>function addKYCAddressViaSignature(...) external {
+    require(v == 27 || v == 28, &quot;KYCRegistry: invalid v value in signature&quot;);
+    require(
+      !kycState[kycRequirementGroup][user],
+      &quot;KYCRegistry: user already verified&quot;
+    );
+    require(block.timestamp &lt;= deadline, &quot;KYCRegistry: signature expired&quot;);
+    bytes32 structHash = keccak256(
+      abi.encode(_APPROVAL_TYPEHASH, kycRequirementGroup, user, deadline)
+    );
+    bytes32 expectedMessage = _hashTypedDataV4(structHash);
+    address signer = ECDSA.recover(expectedMessage, v, r, s);
+    _checkRole(kycGroupRoles[kycRequirementGroup], signer);
+    kycState[kycRequirementGroup][user] = true;
+  }</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">KYC status must be revoked via removeKYCAddresses while the signature deadline remains valid</precondition>
+      <precondition type="timing" level="REQUIRED">Replay transaction must be executed before the signature deadline timestamp expires</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must possess the original signature components (v, r, s) from the authorized signer</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The function addKYCAddressViaSignature implements EIP-712 typed data hashing for off-chain signature verification without including a nonce parameter</step>
+      <step index="2">The signature payload only commits to kycRequirementGroup, user, and deadline, making it deterministically valid for multiple submissions until expiration</step>
+      <step index="3">When KYC status is revoked by setting kycState to false, the cryptographic signature remains valid because no state change invalidates the signed message hash</step>
+      <step index="4">The contract only validates that the user is not currently verified and the deadline has not passed, lacking a spent-signature registry or nonce tracking mechanism</step>
+      <step index="5">This allows the attacker to resubmit identical signature parameters to bypass revocation and restore privileged status until the deadline naturally expires</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6415</solodit_id>
+      <source_link>https://code4rena.com/reports/2023-01-ondo</source_link>
+      <quality_score>4</quality_score>
+      <tags>Replay Attack</tags>
+      <ingested_at>2026-02-19T03:13:43.353524+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="signature" subcategory="replay_attack">
+    <pattern>Cross-chain signature replay due to missing chain identifier in cryptographic hash computation</pattern>
+    <exploit>
+      <protocol>Biconomy</protocol>
+      <loss>Unauthorized paymaster fund depletion via replayed transaction sponsorship</loss>
+      <date>2023</date>
+      <severity>MEDIUM</severity>
+      <entry_function>getHash</entry_function>
+      <steps>
+        <step index="1">User obtains valid signature for UserOperation on source chain (e.g., Ethereum mainnet)</step>
+        <step index="2">Attacker captures the signed UserOperation payload containing the paymaster signature</step>
+        <step index="3">Attacker submits identical UserOperation on different chain (e.g., Polygon) with the same signature</step>
+        <step index="4">Paymaster validates signature against digest lacking chainId, treating replayed operation as valid and sponsoring gas fees</step>
+      </steps>
+      <code_snippet>function getHash(UserOperation calldata userOp)
+public view returns (bytes32) {
+    return keccak256(abi.encode(
+            userOp.getSender(),
+            userOp.nonce,
+            keccak256(userOp.initCode),
+            keccak256(userOp.callData),
+            userOp.callGasLimit,
+            userOp.verificationGasLimit,
+            userOp.preVerificationGas,
+            userOp.maxFeePerGas,
+            userOp.maxPriorityFeePerGas
+        ));
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Contract deployed with identical verifyingSigner address on multiple chains</precondition>
+      <precondition type="access" level="REQUIRED">Valid signed UserOperation available from source chain</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Paymaster maintains sufficient deposit balance on target chain to sponsor operation</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The paymaster validates UserOperation signatures by computing a hash via getHash() function</step>
+      <step index="2">The hash computation includes UserOperation parameters but omits block.chainid from the encoded data</step>
+      <step index="3">Cryptographic signatures are deterministic; if the digest is identical across chains, the signature remains valid on any EVM chain</step>
+      <step index="4">Consequently, an attacker can replay signed operations across different chains, forcing the paymaster to sponsor unintended transactions</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6449</solodit_id>
+      <source_link>https://code4rena.com/reports/2023-01-biconomy</source_link>
+      <quality_score>5</quality_score>
+      <tags>Account Abstraction, Cross Chain, Replay Attack</tags>
+      <ingested_at>2026-02-19T03:14:14.645220+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="signature" subcategory="replay_attack">
+    <pattern>Replay of cryptographic credentials in permissioned operations due to missing nonce or consumption tracking</pattern>
+    <exploit>
+      <protocol>SeaDrop</protocol>
+      <loss>N/A</loss>
+      <date>N/A</date>
+      <severity>MEDIUM</severity>
+      <entry_function>mintSigned or mintAllowList</entry_function>
+      <steps>
+        <step index="1">Obtain valid signature or Merkle proof authorizing mint for specific quantity</step>
+        <step index="2">Submit initial mint transaction with partial quantity (less than maxMintsPerWallet)</step>
+        <step index="3">Submit subsequent mint transactions reusing the identical signature or Merkle proof</step>
+        <step index="4">Repeat replays until the minter's wallet reaches the maxMintsPerWallet limit</step>
+      </steps>
+      <code_snippet>Functions mintSigned and mintAllowList verify signatures/Merkle proofs without storing used digests or nonces; validation relies solely on _checkMintQuantity via IERC721SeaDrop(nftContract).getMintStats(minter)</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">minterNumMinted &lt; maxMintsPerWallet for msg.sender</precondition>
+      <precondition type="access" level="REQUIRED">Possession of valid cryptographic credential (ECDSA signature or Merkle proof)</precondition>
+      <precondition type="timing" level="AMPLIFYING">Current time within credential validity window (startTime/endTime)</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The mintSigned and mintAllowList functions accept cryptographic credentials to authorize NFT minting without requiring payment</step>
+      <step index="2">The implementation verifies signature validity or Merkle proof inclusion but lacks mapping to track consumed credentials or used digests</step>
+      <step index="3">Replay protection relies only on _checkMintQuantity, which checks cumulative mint statistics against maxMintsPerWallet via getMintStats</step>
+      <step index="4">Therefore, the same valid credential can be submitted in multiple transactions as long as the minter has remaining allowance</step>
+      <step index="5">This violates the security principle that signatures should be single-use, creating ambiguity about credential lifecycle and potentially enabling griefing or unintended multiple claims</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6839</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Seadrop-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Replay Attack</tags>
+      <ingested_at>2026-02-19T03:14:50.157827+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="signature" subcategory="replay_attack">
+    <pattern>Cross-Chain Identifier Namespace Collision</pattern>
+    <exploit>
+      <protocol>LI.FI</protocol>
+      <loss>Funds locked or lost to incompatible destination chains</loss>
+      <date>N/A</date>
+      <severity>Medium</severity>
+      <entry_function>_startBridge</entry_function>
+      <steps>
+        <step index="1">Attacker identifies that the messaging protocol uses proprietary chain IDs (e.g., Solana=1, Ethereum=2) distinct from EVM block.chainid values (e.g., Ethereum=1)</step>
+        <step index="2">Attacker crafts transaction with destination chain ID matching current EVM chain ID to bypass same-network validation, or mismatches IDs to force invalid cross-chain routing</step>
+        <step index="3">Contract performs semantic comparison between incompatible identifier namespaces (EVM vs. protocol-specific), causing validation logic to fail silently</step>
+        <step index="4">Bridge operation proceeds to transfer tokens to the same network or to non-EVM chains with incompatible address formats, resulting in irrecoverable asset loss</step>
+      </steps>
+      <code_snippet>if (block.chainid == _wormholeData.toChainId) revert CannotBridgeToSameNetwork(); bytes32(uint256(uint160(_wormholeData.recipient)))</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Contract deployed on chain where EVM chain ID collides with protocol-specific chain ID of a different logical chain</precondition>
+      <precondition type="access" level="REQUIRED">Direct smart contract interaction bypassing off-chain API validation layers</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">User possesses tokens sufficient to initiate bridge transaction and pay associated fees</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Cross-chain messaging protocols often maintain independent chain identifier registries distinct from EVM chain IDs</step>
+      <step index="2">The contract incorrectly uses block.chainid (EVM namespace) to validate against protocol-specific destination chain IDs (external namespace)</step>
+      <step index="3">This namespace collision invalidates the same-network check, as equality between IDs from different namespaces lacks semantic meaning</step>
+      <step index="4">Consequently, the contract may allow bridging to the same network (when IDs differ) or reject valid cross-chain transfers (when IDs collide)</step>
+      <step index="5">Additionally, casting EVM addresses to bytes32 for non-EVM destinations results in address format incompatibility and permanent fund loss</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7053</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/LIFI-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Chain ID, Wormhole</tags>
+      <ingested_at>2026-02-19T03:15:28.759681+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="signature" subcategory="replay_attack">
+    <pattern>Replayable Authorization Signatures Without Unique Consumption Tracking</pattern>
+    <exploit>
+      <protocol>Connext</protocol>
+      <loss>Unintentional multiple liquidity provision by routers (griefing vector)</loss>
+      <date/>
+      <severity>MEDIUM</severity>
+      <entry_function>BridgeFacet.execute (router bid processing)</entry_function>
+      <steps>
+        <step index="1">Router signs a message containing transferId and path length to authorize liquidity provision for a specific transfer</step>
+        <step index="2">Relayer submits the transaction with the router's signature to execute the message on the destination domain</step>
+        <step index="3">Relayer reuses the same valid signature multiple times for the identical transferId without router's additional consent</step>
+        <step index="4">Contract accepts each replayed signature as valid authorization, causing the router to provide liquidity multiple times for the same transfer</step>
+      </steps>
+      <code_snippet>BridgeFacet.sol#L476-496</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Signature has not been previously recorded as consumed/used in contract storage</precondition>
+      <precondition type="access" level="REQUIRED">Relayer can submit multiple transactions replaying the same signature bytes</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">Router has sufficient liquidity allocated to fulfill multiple unauthorized provisions</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Router generates an ECDSA signature authorizing a specific transfer operation identified by a unique transferId</step>
+      <step index="2">The signature verification logic validates cryptographic authenticity but lacks a check for prior consumption or nonce tracking</step>
+      <step index="3">The relayer observes that the signature remains valid for the same transferId and can resubmit it multiple times</step>
+      <step index="4">Each transaction execution treats the replayed signature as fresh authorization, triggering additional liquidity transfers from the router</step>
+      <step index="5">This results in a griefing attack where the router's funds are unexpectedly locked multiple times for a single intended transfer</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7234</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Connext-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Replay Attack</tags>
+      <ingested_at>2026-02-19T03:16:30.576174+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

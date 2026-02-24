@@ -1,0 +1,52 @@
+{
+  "entry_id": "arithmetic/division_before_multiplication#7237",
+  "category": "arithmetic",
+  "subcategory": "division_before_multiplication",
+  "vulnerability_pattern": "Division before applying decimal normalization causes slippage/min-out to be computed in the wrong unit scale when tokens have different decimals, leading to an effectively too-low or too-high minimum and broken protection.",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Users can be sandwiched due to a min-out set far too low when output token has more decimals, or swaps/bridges can revert and get stuck due to a min-out set far too high when output token has fewer decimals.",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "AssetLogic._swapAsset",
+    "steps": [
+      "User sets a percentage slippage tolerance and initiates a swap/transfer between two tokens with different decimals.",
+      "Contract computes `minReceived = (_amount * _slippageTol) / DENOMINATOR` using the input amount scale, without converting for output token decimals.",
+      "If output has more decimals than input, `minReceived` becomes orders of magnitude too small, allowing an attacker to sandwich the swap while still satisfying min-out.",
+      "If output has fewer decimals than input, `minReceived` becomes orders of magnitude too large, causing swaps to revert and potentially leaving the cross-chain transfer stuck."
+    ],
+    "code_snippet": "uint256 minReceived = (_amount * _slippageTol) / s.LIQUIDITY_FEE_DENOMINATOR;\n...\nreturn (pool.swapExact(_amount, _assetIn, _assetOut, minReceived), _assetOut);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The swap path involves `assetIn` and `assetOut` with different decimal counts (e.g., 6 vs 18).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "There is sufficient liquidity and MEV opportunity such that a sandwich/manipulation can move execution price while still meeting an erroneously low min-out.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Slippage tolerance is expressed as a percentage, so the minimum acceptable output should be computed in the output token's unit scale.",
+    "The code derives `minReceived` directly from `_amount` (input token units) and a denominator, then passes it as the min-out parameter to the swap.",
+    "When token decimals differ, the raw `_amount`-scaled calculation produces a min-out off by 10^(decimalsOut-decimalsIn), making protection ineffective (too low) or overly strict (too high).",
+    "An overly low min-out enables trades to succeed even after severe price movement, exposing users to sandwich attacks; an overly high min-out causes consistent reverts and operational failure (stuck transfers)."
+  ],
+  "metadata": {
+    "solodit_id": "7237",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Connext-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Decimals",
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T17:58:53.452824+00:00",
+    "title": "_slippageTol does not adjust for decimal differences",
+    "impact": "MEDIUM"
+  }
+}

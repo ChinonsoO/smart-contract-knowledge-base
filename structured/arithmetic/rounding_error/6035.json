@@ -1,0 +1,63 @@
+{
+  "entry_id": "arithmetic/rounding_error#6035",
+  "category": "arithmetic",
+  "subcategory": "rounding_error",
+  "vulnerability_pattern": "Integer-division rounding to zero in proportional payout calculation, combined with unconditional state reset, causes permanent loss of small entitlements and enables griefing via forced claims.",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "User receives 0 reward tokens due to rounding; their accrued reward accounting is cleared to 0, so the entitlement is effectively forfeited and can be redistributed to others later.",
+    "date": "2022-11",
+    "severity": "HIGH",
+    "entry_function": "PirexRewards.claim(ERC20 producerToken, address user)",
+    "steps": [
+      "Victim accrues a small `userRewards` value relative to `globalRewards` (e.g., by staking a tiny amount compared to total supply/other users).",
+      "Anyone calls the permissionless `claim` function for the victim at a moment when `(rewardState * userRewards) / globalRewards` truncates to 0.",
+      "The function updates accounting by subtracting `userRewards` from `globalRewards` and sets `p.userStates[user].rewards = 0` before/without transferring any reward tokens (since `amount == 0`).",
+      "Victim's accrued rewards are lost; the untransferred tokens remain in the pool and can be claimed by other users in future claims."
+    ],
+    "code_snippet": "uint256 globalRewards = p.globalState.rewards;\nuint256 userRewards = p.userStates[user].rewards;\n...\np.globalState.rewards = globalRewards - userRewards;\np.userStates[user].rewards = 0;\n...\nuint256 rewardState = p.rewardStates[rewardToken];\nuint256 amount = (rewardState * userRewards) / globalRewards;\nif (amount != 0) {\n    p.rewardStates[rewardToken] = rewardState - amount;\n    producer.claimUserReward(address(rewardToken), amount, recipient);\n}"
+  },
+  "constraints": [
+    {
+      "type": "ECONOMIC",
+      "condition": "Victim's `userRewards` must be sufficiently small relative to `globalRewards` such that `(rewardState * userRewards) / globalRewards` rounds down to 0 for at least one reward token.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "The `claim` function is permissionless and allows any caller to trigger a claim on behalf of any `user` address.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attacker (or any caller) must execute `claim` at a time when the victim's accrued rewards are in the low/rounding-to-zero region (after accrue/harvest updates).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "`globalRewards != 0` and `userRewards != 0` so the claim branch executes and the user's rewards state is cleared.",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The payout uses integer arithmetic: `amount = (rewardState * userRewards) / globalRewards`, which truncates toward zero in Solidity.",
+    "When `userRewards` is tiny compared to `globalRewards`, the computed `amount` can be 0 even though the user has a non-zero economic entitlement in real numbers.",
+    "The function clears `p.userStates[user].rewards = 0` and reduces `p.globalState.rewards` regardless of whether any reward tokens are actually transferred (the transfer is skipped when `amount == 0`).",
+    "Because the claim can be called by anyone for any user, an attacker can force a victim into this rounding-to-zero claim, causing permanent loss of the victim's accrued rewards and leaving tokens to be captured by others later."
+  ],
+  "metadata": {
+    "solodit_id": "6035",
+    "source_link": "https://code4rena.com/reports/2022-11-redactedcartel",
+    "quality_score": 5,
+    "tags": [
+      "Rounding"
+    ],
+    "ingested_at": "2026-02-18T18:13:04.121802+00:00",
+    "title": "[H-04] User's Accrued Rewards Will Be Lost",
+    "impact": "HIGH"
+  }
+}

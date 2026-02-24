@@ -1,0 +1,94 @@
+{
+  "assignment": {
+    "category": "frontrunning_mev",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "frontrunning_mev.tx_ordering_dependence"
+    ],
+    "subcategory": "tx_ordering_dependence"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "## Lines of code\n\nhttps://github.com/code-423n4/2022-05-backd/blob/2a5664d35cde5b036074edef3c1369b984d10010/protocol/contracts/BkdLocker.sol#L90-L100\n\n\n## Vulnerability details\n\nEvery time the `BkdLocker#depositFees()` gets called, there will be a surge of rewards per locked token for the existing stakeholders.\n\nThis enables a well-known attack vector, in which the attacker will take a large portion of the shares before the surge, then claim the rewards and exit immediately.\n\nWhile the `_WITHDRAW_DELAY` can be set longer to mitigate this issue in the current implementation, it is possible for the admin to configure it to a very short period of time or even `0`.\n\nIn which case, the attack will be very practical and effectively steal the major part of the newly added rewards.\n\nhttps://github.com/code-423n4/2022-05-backd/blob/2a5664d35cde5b036074edef3c1369b984d10010/protocol/contracts/BkdLocker.sol#L90-L100\n\n```solidity\nfunction depositFees(uint256 amount) external override {\n    require(amount > 0, Error.INVALID_AMOUNT);\n    require(totalLockedBoosted > 0, Error.NOT_ENOUGH_FUNDS);\n    IERC20(rewardToken).safeTransferFrom(msg.sender, address(this), amount);\n\n    RewardTokenData storage curRewardTokenData = rewardTokenData[rewardToken];\n\n    curRewardTokenData.feeIntegral += amount.scaledDiv(totalLockedBoosted);\n    curRewardTokenData.feeBalance += amount;\n    emit FeesDeposited(amount);\n}\n```\n\n### PoC\n\nGiven:\n\n- Current `totalLockedBoosted()` is `100,000 govToken`;\n- Pending distribution fees amount is `1,000 rewardToken`;\n\n1. `depositFees()` is called to add `1,000 rewardToken`;\n2. The attacker frontrun the 1st transaction with a `lock()` transaction to deposit `100,000 govToken`, taking 50% of the pool;\n3. After the transaction in step 1 is mined, the attacker calls `claimFees()` and received `500 rewardToken`.\n\nAs a result, the attacker has stolen half of the pending fees which belong to the old users.\n\n### Recommendation\n\nConsider switching the reward to a `rewardRate`-based gradual release model, such as Synthetix's StakingRewards contract.\n\nSee: https://github.com/Synthetixio/synthetix/blob/develop/contracts/StakingRewards.sol#L113-L132",
+    "contest_id": "131",
+    "contest_link": "https://code4rena.com/contests/2022-05-backd-tokenomics-contest",
+    "contest_prize_txt": "$75,000 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 5,
+    "github_link": "https://github.com/code-423n4/2022-05-backd-findings/issues/95",
+    "id": "2600",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "WatchPug"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Front-Running"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "238",
+    "protocol_name": "Backd",
+    "protocols_protocol": {
+      "name": "Backd",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Staking Pool"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-05-bkdlockerdepositfees-can-be-front-run-to-steal-the-newly-added-rewardtoken-code4rena-backd-backd-tokenomics-contest-git",
+    "source_link": "https://code4rena.com/reports/2022-05-backd",
+    "sponsor_link": "https://twitter.com/backdfund",
+    "sponsor_name": "Backd",
+    "summary": "\nThis bug report is about the vulnerability in the BkdLocker#depositFees() function. This function is responsible for distributing rewards to existing stakeholders every time it is called. If the admin configures the _WITHDRAW_DELAY to a very short period of time or even 0, it allows an attacker to frontrun the 1st transaction, taking a large portion of the shares before the surge and then claim the rewards and exit immediately. This would enable the attacker to steal the major part of the newly added rewards. A proof of concept (PoC) is provided in the report. The recommendation is to switch the reward to a rewardRate-based gradual release model, such as Synthetix's StakingRewards contract.",
+    "title": "[M-05] BkdLocker#depositFees() can be front run to steal the newly added rewardToken"
+  }
+}

@@ -1,0 +1,218 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="reentrancy" subcategory="read_only_reentrancy">
+  <vulnerability category="reentrancy" subcategory="read_only_reentrancy">
+    <pattern>read-only reentrancy via state inconsistency during external calls</pattern>
+    <exploit>
+      <protocol>EigenLayer</protocol>
+      <loss>Share pricing manipulation (potential)</loss>
+      <date>Audit Finding</date>
+      <severity>MEDIUM</severity>
+      <entry_function>withdraw</entry_function>
+      <steps>
+        <step index="1">Attacker initiates withdrawal through StrategyManager, triggering StrategyBase.withdraw() with attacker as recipient</step>
+        <step index="2">Contract decrements totalShares (burns shares) then calls token.safeTransfer() which invokes attacker-controlled callback hook before updating token balance</step>
+        <step index="3">Attacker reenters sharesToUnderlyingView() during the callback window while totalShares is decreased but _tokenBalance() remains unchanged</step>
+        <step index="4">View function returns inflated underlying amount due to stale balance and reduced share supply, which attacker exploits in external protocols relying on this pricing data</step>
+      </steps>
+      <code_snippet>function sharesToUnderlyingView(uint256 amountShares) public view virtual override returns (uint256) {
+    if (totalShares == 0) {
+        return amountShares;
+    } else {
+        return (_tokenBalance() * amountShares) / totalShares;
+    }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Token contract implements callback mechanism (e.g., ERC777, hooks) executed before internal balance state update</precondition>
+      <precondition type="state" level="REQUIRED">Contract state temporarily inconsistent between shares accounting (updated) and underlying token balance (stale) during external call execution</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must be the recipient of the token transfer to receive the reentrancy callback</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">External protocols rely on the manipulated view function for pricing, oracle data, or critical state-dependent logic</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">External token transfer occurs between two state changes (shares decremented but underlying balance not yet updated), creating a reentrancy window</step>
+      <step index="2">Single-contract reentrancy guards on StrategyManager prevent direct state-changing reentrancy but do not protect cross-contract read-only reentrancy into StrategyBase view functions</step>
+      <step index="3">View function reads stale token balance (unchanged) and updated totalShares (decremented), calculating an incorrect and inflated share-to-underlying conversion ratio</step>
+      <step index="4">Attacker exploits this temporary state inconsistency to manipulate price oracles or extract value from external protocols that query these view functions during the transaction</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>13182</solodit_id>
+      <source_link>https://consensys.net/diligence/audits/2023/03/eigenlabs-eigenlayer/</source_link>
+      <quality_score>4</quality_score>
+      <tags>Read-only Reentrancy, Reentrancy</tags>
+      <ingested_at>2026-02-19T03:04:33.945198+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="reentrancy" subcategory="read_only_reentrancy">
+    <pattern>Read-only reentrancy arising from violation of Checks-Effects-Interactions pattern where state variables are updated after external calls to callback-enabled tokens, allowing view functions to return stale or inconsistent data during reentrant execution while reentrancy guards only protect state-modifying functions</pattern>
+    <exploit>
+      <protocol>Beanstalk Wells</protocol>
+      <loss>None direct (potential oracle manipulation leading to economic attacks on integrated protocols)</loss>
+      <date/>
+      <severity>HIGH</severity>
+      <entry_function>removeLiquidity</entry_function>
+      <steps>
+        <step index="1">Attacker deploys or uses a Well containing ERC-777 or other callback-enabled tokens (ERC-677, ERC-223) that execute hooks on transfer</step>
+        <step index="2">Attacker initiates removeLiquidity (or similar operation) which triggers external token transfers before updating internal reserve storage</step>
+        <step index="3">Token callback executes during the transfer, giving control flow to attacker contract before reserves are updated</step>
+        <step index="4">Attacker contract reentrantly calls getReserves() or similar view functions, which are not blocked by nonReentrant modifiers</step>
+        <step index="5">View functions return stale pre-update reserve values (e.g., showing full reserves when tokens are being removed), allowing manipulation of dependent price oracles</step>
+      </steps>
+      <code_snippet>function removeLiquidity(uint lpAmountIn, uint[] calldata minTokenAmountsOut, address recipient) external nonReentrant returns (uint[] memory tokenAmountsOut) {
+    IERC20[] memory _tokens = tokens();
+    uint[] memory reserves = _updatePumps(_tokens.length);
+    uint lpTokenSupply = totalSupply();
+    tokenAmountsOut = new uint[](_tokens.length);
+    _burn(msg.sender, lpAmountIn);
+    
+    for (uint i; i &lt; _tokens.length; ++i) {
+        tokenAmountsOut[i] = (lpAmountIn * reserves[i]) / lpTokenSupply;
+        _tokens[i].safeTransfer(recipient, tokenAmountsOut[i]); // @audit external call
+        reserves[i] = reserves[i] - tokenAmountsOut[i];
+    }
+    _setReserves(reserves); // @audit state updated after external call
+    emit RemoveLiquidity(lpAmountIn, tokenAmountsOut);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Contract uses ERC-777, ERC-677, or other token standards implementing transfer callbacks (hooks)</precondition>
+      <precondition type="state" level="REQUIRED">Contract violates CEI pattern by updating storage state after external calls rather than before</precondition>
+      <precondition type="access" level="REQUIRED">View functions reading critical state (e.g., getReserves) are publicly accessible and not protected by reentrancy guards</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Protocol serves as price oracle or reserve data source for external DeFi protocols</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Identify that the contract violates the Checks-Effects-Interactions pattern by performing external token transfers before updating internal reserve state variables</step>
+      <step index="2">Recognize that ERC-777 and similar token standards execute callback hooks (tokensToSend/tokensReceived) during transfers, allowing attackers to hijack control flow mid-execution</step>
+      <step index="3">Realize that standard nonReentrant modifiers only prevent state-changing reentrancy but do not block static calls to view functions, enabling read-only reentrancy attacks</step>
+      <step index="4">Understand that during the callback execution, getReserves() returns stale values because _setReserves() has not yet executed, creating a temporary state inconsistency</step>
+      <step index="5">Conclude that external protocols consuming these reserves as price oracles receive manipulated data, enabling economic exploits such as incorrect liquidations or undercollateralized borrowing</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>18434</solodit_id>
+      <source_link>https://github.com/solodit/solodit_content/blob/main/reports/Cyfrin/2023-06-16-Beanstalk%20wells.md</source_link>
+      <quality_score>5</quality_score>
+      <tags>Read-only Reentrancy</tags>
+      <ingested_at>2026-02-19T03:05:26.425052+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="reentrancy" subcategory="read_only_reentrancy">
+    <pattern>read-only reentrancy causing price manipulation via temporal desynchronization between total supply and reserve balances during cross-contract callback execution</pattern>
+    <exploit>
+      <protocol>Blueberry</protocol>
+      <loss>Premature liquidation of user collateral positions at manipulated prices</loss>
+      <date>2023-04</date>
+      <severity>HIGH</severity>
+      <entry_function>BalancerPairOracle.getPrice</entry_function>
+      <steps>
+        <step index="1">Attacker obtains flash loan and calls Balancer Vault joinPool with attached ETH to trigger reentrancy callback</step>
+        <step index="2">During join execution, total supply is increased before token balances are updated, creating transient state inconsistency when ETH refund callback fires</step>
+        <step index="3">Attacker's receive callback invokes lending protocol liquidation which queries the price oracle</step>
+        <step index="4">Oracle retrieves stale token balances but updated total supply, computing artificially depressed price ratio</step>
+        <step index="5">Lending protocol executes liquidation based on manipulated price, allowing attacker to seize collateral at unfair discount</step>
+      </steps>
+      <code_snippet>price = f(balances) / pool.totalSupply()</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Price calculation queries total supply and reserve balances as separate non-atomic operations vulnerable to intermediate state observation</precondition>
+      <precondition type="access" level="REQUIRED">Target contract permits reentrant execution during state-updating operations without validating external view calls against reentrancy guards</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Attacker possesses sufficient capital to significantly alter pool state such that the resulting price deviation exceeds liquidation thresholds</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Price calculation logic depends on ratio of reserve balances to total supply for determining asset value</step>
+      <step index="2">State updates in external vault are non-atomic: total supply mints occur before reserve balance increments during deposit operations</step>
+      <step index="3">Reentrancy callback executes in the window between supply update and balance update, allowing observation of transient inconsistent state</step>
+      <step index="4">Oracle query during reentrant execution captures deflated price due to inflated denominator and static numerator</step>
+      <step index="5">Downstream lending protocol relies on this price for health factor calculations, triggering false liquidation when threshold appears breached</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>18493</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-04-blueberry-judging/issues/141</source_link>
+      <quality_score>5</quality_score>
+      <tags>Flash Loan, Oracle, Read-only Reentrancy</tags>
+      <ingested_at>2026-02-19T03:06:09.777711+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="reentrancy" subcategory="read_only_reentrancy">
+    <pattern>read-only reentrancy via hook-triggering token transfer before state update</pattern>
+    <exploit>
+      <protocol>Angle Protocol</protocol>
+      <loss>Excessive reward token minting</loss>
+      <date>2023-06</date>
+      <severity>MEDIUM</severity>
+      <entry_function>swap</entry_function>
+      <steps>
+        <step index="1">Attacker initiates token swap, depositing collateral that implements ERC777 hooks</step>
+        <step index="2">Collateral transfer executes hook before output token minting, allowing reentrant call</step>
+        <step index="3">Reentrant call invokes reward accrual function that queries collateral ratio</step>
+        <step index="4">Collateral ratio calculation reads stale state (collateral received but stablecoin not yet minted)</step>
+        <step index="5">Inflated collateral ratio causes protocol to mint additional reward tokens to attacker</step>
+      </steps>
+      <code_snippet>if (mint) {
+    uint128 changeAmount = (amountOut.mulDiv(BASE_27, ts.normalizer, Math.Rounding.Up)).toUint128();
+    collatInfo.normalizedStables += uint216(changeAmount);
+    ts.normalizedStables += changeAmount;
+    IERC20(tokenIn).safeTransferFrom(msg.sender, address(this), amountIn); // hook executes here
+    IAgToken(tokenOut).mint(to, amountOut); // mint happens after transfer
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Collateral token must implement ERC777 or similar hook mechanisms on transfer</precondition>
+      <precondition type="state" level="REQUIRED">Collateral ratio must be near reward threshold to trigger additional minting logic</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must control contract code executed during token transfer hook</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">State-changing function performs external call (token transfer) before updating critical state variables</step>
+      <step index="2">External call triggers hooks in ERC777 tokens allowing attacker to execute arbitrary code mid-transaction</step>
+      <step index="3">During reentrant execution, view functions read contract state that reflects received collateral but not yet minted stablecoins</step>
+      <step index="4">This temporal state inconsistency causes view functions to return incorrect ratios or calculations</step>
+      <step index="5">Dependent operations like reward distribution use these incorrect values, leading to economic exploitation</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>20820</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-01-dev-test-repo</source_link>
+      <quality_score>4</quality_score>
+      <tags>ERC777, Read-only Reentrancy</tags>
+      <ingested_at>2026-02-19T03:06:56.084091+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="reentrancy" subcategory="read_only_reentrancy">
+    <pattern>read-only reentrancy via external callback before state synchronization in liquidity removal</pattern>
+    <exploit>
+      <protocol>Sentiment</protocol>
+      <loss>Unfair liquidation of collateral positions with profit from liquidation premiums exceeding manipulation costs</loss>
+      <date>2022-12</date>
+      <severity>High</severity>
+      <entry_function>remove_liquidity</entry_function>
+      <steps>
+        <step index="1">Flash loan substantial ETH to use as attack capital</step>
+        <step index="2">Add liquidity to target pool to receive LP tokens and imbalance the pool</step>
+        <step index="3">Initiate remove_liquidity which transfers ETH to attacker contract before updating internal pool balances</step>
+        <step index="4">In the receive callback, invoke liquidation functions on lending protocol while virtual_price is temporarily depressed</step>
+        <step index="5">Complete liquidity removal, swap seized collateral back to ETH, and repay flash loan</step>
+      </steps>
+      <code_snippet>receive() external payable {
+    // Reenter here during remove_liquidity ETH transfer
+    // Check Virtual Price - artificially low during callback
+    emit Debug(&quot;Virtual Price 5&quot;, POOL.get_virtual_price());
+    // Trigger liquidations at manipulated price
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Pool must be in transient state with ETH transferred out but internal accounting not yet updated, causing virtual_price to return artificially low values</precondition>
+      <precondition type="economic" level="REQUIRED">Value of liquidatable collateral must exceed cost of price manipulation and flash loan fees (approximately 50-60 BPS plus slippage)</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must have capability to trigger liquidation logic during the reentrant execution context before the liquidity removal completes</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Liquidity pools handling native ETH execute external calls to transfer funds before updating internal balance mappings and invariants</step>
+      <step index="2">During the ETH transfer callback, the pool's virtual price calculation uses stale balance data that doesn't reflect the outgoing transfer</step>
+      <step index="3">This creates a transient state where the reported price is significantly lower than actual value, allowing oracle manipulation</step>
+      <step index="4">Lending protocols querying this price during the callback receive manipulated valuations, triggering unjustified liquidations</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5643</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-12-sentiment-judging/issues/7</source_link>
+      <quality_score>5</quality_score>
+      <tags>Read-only Reentrancy, Reentrancy</tags>
+      <ingested_at>2026-02-19T03:07:36.630513+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

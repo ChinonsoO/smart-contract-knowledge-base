@@ -1,0 +1,66 @@
+{
+  "entry_id": "delegation_proxy/storage_gap#2504",
+  "category": "delegation_proxy",
+  "subcategory": "storage_gap",
+  "vulnerability_pattern": "missing_storage_gap_upgradeable_contracts",
+  "exploit_instance": {
+    "protocol": "Rubicon",
+    "loss": "0",
+    "date": "2022-05",
+    "severity": "MEDIUM",
+    "entry_function": "upgradeTo",
+    "steps": [
+      "Deploy upgradeable contract inheritance chain (SimpleMarket -> ExpiringMarket -> RubiconMarket) without storage gaps in parent contracts",
+      "Child contract declares state variables (e.g., stopped, buyEnabled) that occupy storage slots immediately following parent contract variables",
+      "Upgrade parent contract implementation to add new state variables at the end of its storage layout",
+      "New variables in upgraded parent contract overwrite storage slots occupied by child contract variables due to sequential storage slot allocation",
+      "Corrupted state variables cause unintended contract behavior, potential denial of service, or loss of funds in subsequent operations"
+    ],
+    "code_snippet": "contract SimpleMarket {\n    // ... existing variables ...\n    // Missing: uint256[50] private __gap;\n}\n\ncontract ExpiringMarket is SimpleMarket {\n    bool public stopped; // Overwritten if SimpleMarket adds variables\n    // Missing: uint256[50] private __gap;\n}\n\ncontract RubiconMarket is ExpiringMarket {\n    bool public buyEnabled; // Overwritten if ExpiringMarket adds variables\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Contract uses proxy pattern for upgradeability (delegatecall)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Contract inheritance exists with parent and child contracts sharing storage layout",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Base contract lacks reserved storage gap array (uint256[N] __gap)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Upgrade authority can deploy new implementation with additional state variables",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Upgradeable proxy contracts preserve storage state at the proxy address while delegating execution to implementation contracts",
+    "Solidity sequentially allocates storage slots starting from slot 0 for base contracts, continuing with inherited contracts in declaration order",
+    "Without explicit storage gaps, adding new variables to a base contract shifts subsequent storage slots, causing misalignment with child contract variable locations",
+    "Child contract variables occupying slots immediately after parent variables become vulnerable to overwriting when parent contracts expand their storage",
+    "This storage collision corrupts critical state variables leading to undefined behavior, security vulnerabilities, or complete contract malfunction"
+  ],
+  "metadata": {
+    "solodit_id": "2504",
+    "source_link": "https://code4rena.com/reports/2022-05-rubicon",
+    "quality_score": 4,
+    "tags": [
+      "Storage Gap",
+      "Upgradable"
+    ],
+    "ingested_at": "2026-02-18T23:16:51.799864+00:00",
+    "title": "[M-07] No Storage Gap for Upgradeable Contracts",
+    "impact": "MEDIUM"
+  }
+}

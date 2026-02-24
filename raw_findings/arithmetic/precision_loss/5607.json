@@ -1,0 +1,99 @@
+{
+  "assignment": {
+    "category": "arithmetic",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "arithmetic.precision_loss"
+    ],
+    "subcategory": "precision_loss"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\n[PA1D.sol#L665-L675](https://github.com/code-423n4/2022-10-holograph/blob/f8c2eae866280a1acfdc8a8352401ed031be1373/contracts/enforcer/PA1D.sol#L665-L675)<br>\n\n`bidShares` returned are incorrect leading to incorrect royalties.\n\n### Proof of Concept\n\n[Zora Market](https://etherscan.io/address/0xe5bfab544eca83849c53464f85b7164375bdaac1#code#F1#L113)\n\n    function isValidBidShares(BidShares memory bidShares)\n        public\n        pure\n        override\n        returns (bool)\n    {\n        return\n            bidShares.creator.value.add(bidShares.owner.value).add(\n                bidShares.prevOwner.value\n            ) == uint256(100).mul(Decimal.BASE);\n    }\n\nAbove you can see the Zora market lines that validate bidShares, which shows that Zora market bidShare.values should be percentages written out to 18 decimals. However PA1D#bidSharesForToken sets the bidShares.creator.value to the raw basis points set by the owner, which is many order of magnitudes different than expected.\n\n### Recommended Mitigation Steps\n\nTo return the proper value, basis points returned need to be adjusted. Convert from basis points to percentage by dividing by 10 &ast;&ast; 2 (100) then scale to 18 decimals. The final result it to multiple the basis point by 10 &ast;&ast; (18 - 2) or 10 &ast;&ast; 16:\n\n    function bidSharesForToken(uint256 tokenId) public view returns (ZoraBidShares memory bidShares) {\n        // this information is outside of the scope of our\n        bidShares.prevOwner.value = 0;\n        bidShares.owner.value = 0;\n        if (_getReceiver(tokenId) == address(0)) {\n    -       bidShares.creator.value = _getDefaultBp();\n    +       bidShares.creator.value = _getDefaultBp() * (10 ** 16);\n        } else {\n    -       bidShares.creator.value = _getBp(tokenId);\n    +       bidShares.creator.value = _getBp(tokenId) * (10 ** 16);\n        }\n        return bidShares;\n    }\n\n**[alexanderattar (Holograph) commented](https://github.com/code-423n4/2022-10-holograph-findings/issues/180#issuecomment-1307823222):**\n > Good catch! We'll implement the suggested solution.\n\n**[alexanderattar (Holograph) linked a PR](https://github.com/code-423n4/2022-10-holograph-findings/issues/180#ref-pullrequest-1469977783):**\n > [Feature/holo 612 royalty smart contract improvements](https://github.com/holographxyz/holograph-protocol/pull/93)\n\n\n\n***\n\n",
+    "contest_id": "170",
+    "contest_link": "https://code4rena.com/contests/2022-10-holograph-contest",
+    "contest_prize_txt": "$75,000 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 4,
+    "github_link": "https://github.com/code-423n4/2022-10-holograph-findings/issues/180",
+    "id": "5607",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "0x52"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Wrong Math"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Decimals"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "131",
+    "protocol_name": "Holograph",
+    "protocols_protocol": {
+      "name": "Holograph",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Bridge"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Launchpad"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "NFT Marketplace"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "m-14-pa1dbidsharesfortoken-returns-incorrect-bidsharescreatorvalue-code4rena-holograph-holograph-contest-git",
+    "source_link": "https://code4rena.com/reports/2022-10-holograph",
+    "sponsor_link": "https://twitter.com/holographxyz",
+    "sponsor_name": "Holograph",
+    "summary": "\nThis bug report is about incorrect royalties being returned due to incorrect bidShares in the PA1D contract. The proof of concept is the Zora Market, which has lines of code that validate bidShares. The issue is that the PA1D#bidSharesForToken sets the bidShares.creator.value to the raw basis points set by the owner, which is many order of magnitudes different than expected. This is because the basis points should be converted to percentages written out to 18 decimals. The recommended mitigation step is to multiple the basis point by 10 ** (18 - 2) or 10 ** 16. This should fix the issue and return the proper value.",
+    "title": "[M-14] PA1D#bidSharesForToken returns incorrect `bidShares.creator.value`"
+  }
+}

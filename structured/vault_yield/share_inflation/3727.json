@@ -1,0 +1,59 @@
+{
+  "entry_id": "vault_yield/share_inflation#3727",
+  "category": "vault_yield",
+  "subcategory": "share_inflation",
+  "vulnerability_pattern": "Vault share inflation via circular self-minting",
+  "exploit_instance": {
+    "protocol": "Illuminate",
+    "loss": "Permanent freezing/dilution of 100% of deposited principal",
+    "date": "2022-10",
+    "severity": "HIGH",
+    "entry_function": "Lender.mint",
+    "steps": [
+      "Attacker obtains Illuminate Principal Tokens (PTs) and approves the Lender contract",
+      "Attacker calls mint() with principal type p=0 (Illuminate PT) to deposit Illuminate PTs as collateral",
+      "Contract transfers Illuminate PTs from attacker to itself and mints equivalent new Illuminate PTs back to attacker",
+      "Total supply of Illuminate PTs increases while underlying asset holdings remain constant",
+      "Attacker repeats the process to arbitrarily inflate total supply, diluting the redemption value of all shares to near zero"
+    ],
+    "code_snippet": "function mint(uint8 p, address u, uint256 m, uint256 a) external unpaused(u, m, p) returns (bool) {\n    address principal = IMarketPlace(marketPlace).token(u, m, p);\n    Safe.transferFrom(IERC20(principal), msg.sender, address(this), a);\n    IERC5095(principalToken(u, m)).authMint(msg.sender, a);\n    // ...\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Mint function accepts the vault's own share token (p=0) as valid principal input without validation",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Redemption uses share-proportional calculation (amount * holdings / totalSupply) rather than fixed ratio",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Mint function is publicly accessible without privileged access control",
+      "required": false,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The Lender.mint() function accepts any principal token type p, including Principals.Illuminate (p=0) which represents the vault's own share token",
+    "When p=0, the function transfers existing Illuminate PTs from the caller to the Lender contract, then mints an equivalent amount of new Illuminate PTs back to the caller",
+    "This operation increases the totalSupply of Illuminate PTs without increasing the underlying asset holdings (holdings[u][m]), effectively creating unbacked shares",
+    "Since the Redeemer calculates payout using (amount * holdings) / totalSupply, inflating totalSupply dilutes the value of each share proportionally",
+    "Repeated execution allows attackers to inflate totalSupply arbitrarily, reducing the redemption value for all legitimate holders to near zero"
+  ],
+  "metadata": {
+    "solodit_id": "3727",
+    "source_link": "https://github.com/sherlock-audit/2022-10-illuminate-judging/issues/108",
+    "quality_score": 4,
+    "tags": [
+      "Share Inflation"
+    ],
+    "ingested_at": "2026-02-19T05:17:22.031151+00:00",
+    "title": "H-15: Illuminate PTs can be used to mint other Illuminate PTs",
+    "impact": "HIGH"
+  }
+}

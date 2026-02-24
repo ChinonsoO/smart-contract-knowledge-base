@@ -1,0 +1,61 @@
+{
+  "entry_id": "frontrunning_mev/tx_ordering_dependence#8868",
+  "category": "frontrunning_mev",
+  "subcategory": "tx_ordering_dependence",
+  "vulnerability_pattern": "Frontrunning of sequential token ID allocation in minting operations with coupled asset attachment",
+  "exploit_instance": {
+    "protocol": "Canto Identity Protocol",
+    "loss": "Subprotocol NFT theft",
+    "date": "2023-01",
+    "severity": "HIGH",
+    "entry_function": "mint",
+    "steps": [
+      "Victim prepares mint transaction predicting token ID N and includes add() calldata targeting ID N",
+      "Attacker frontruns victim's transaction with mint() call to acquire token ID N",
+      "Attacker approves victim for token ID N to satisfy authorization checks in add()",
+      "Victim's transaction executes, minting token ID N+1 but add() calls still target token ID N",
+      "Victim's subprotocol NFTs are transferred to the attacker's CidNFT (token ID N)",
+      "Attacker calls remove() to withdraw victim's subprotocol NFTs to complete theft"
+    ],
+    "code_snippet": "function mint(bytes[] calldata _addList) external {\n    _mint(msg.sender, ++numMinted); \n    bytes4 addSelector = this.add.selector;\n    for (uint256 i = 0; i < _addList.length; ++i) {\n        (bool success, ) = address(this).delegatecall(abi.encodePacked(addSelector, _addList[i]));\n        if (!success) revert AddCallAfterMintingFailed(i);\n    }\n}\n\nfunction add(uint256 _cidNFTID, string calldata _subprotocolName, ...) external {\n    if (cidNFTOwner != msg.sender && getApproved[_cidNFTID] != msg.sender && !isApprovedForAll[cidNFTOwner][msg.sender]) \n        revert NotAuthorizedForCIDNFT(msg.sender, _cidNFTID, cidNFTOwner);\n    // ... transfers subprotocol NFT to _cidNFTID\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Token IDs are minted sequentially using a counter that is publicly predictable",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker can set approval for the minted token to the victim address",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Network allows transaction frontrunning via mempool observation",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The mint function uses a sequential counter (numMinted) to determine the next token ID, making it predictable",
+    "Users must specify the target token ID in add() calldata before knowing their actual minted ID within the same atomic transaction",
+    "An attacker can observe the victim's pending transaction in the mempool and frontrun to claim the expected token ID",
+    "The attacker approves the victim for the frontrun token, satisfying the authorization check in add() that requires ownership or approval",
+    "When the victim's transaction executes, they receive a different token ID (N+1) but the add() call references the attacker's ID (N)",
+    "The victim's subprotocol NFTs are deposited into the attacker's CidNFT, allowing the attacker to remove and steal them"
+  ],
+  "metadata": {
+    "solodit_id": "8868",
+    "source_link": "https://code4rena.com/reports/2023-01-canto-identity",
+    "quality_score": 5,
+    "tags": [
+      "Front-Running"
+    ],
+    "ingested_at": "2026-02-19T00:45:56.633144+00:00",
+    "title": "[H-01] Attacker can frontrun a victim's `mint`+`add` transaction to steal NFT",
+    "impact": "HIGH"
+  }
+}

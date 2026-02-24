@@ -1,0 +1,56 @@
+{
+  "entry_id": "business_logic/incorrect_state_transition#6207",
+  "category": "business_logic",
+  "subcategory": "incorrect_state_transition",
+  "vulnerability_pattern": "Missing authorization/state validation on debt-minting path allows minting against disabled collateral after it was previously accepted, enabling an incorrect state transition from 'collateral disabled' to 'debt increased'.",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Protocol allows additional debt minting backed by collateral that governance/owner has disabled; increases bad debt risk and undermines collateral disablement controls (no immediate quantified loss provided).",
+    "date": "2022-12",
+    "severity": "MEDIUM",
+    "entry_function": "increaseDebt (internal flow: _increaseDebt)",
+    "steps": [
+      "Borrower deposits/attaches an NFT as collateral while it is still marked allowed.",
+      "Owner/governance disables that collateral type by setting allowed=false.",
+      "Borrower calls increaseDebt using the already-deposited (now disabled) collateral and successfully mints additional debt because the minting path does not re-check allowed status."
+    ],
+    "code_snippet": "function _increaseDebt(\n\taddress account,\n\tERC721 asset,\n\taddress mintTo,\n\tuint256 amount,\n\tReservoirOracleUnderwriter.OracleInfo memory oracleInfo\n) internal {\n\tuint256 cachedTarget = updateTarget();\n\n\tuint256 newDebt = _vaultInfo[account][asset].debt + amount;\n\tuint256 oraclePrice =\n\t\tunderwritePriceForCollateral(asset, ReservoirOracleUnderwriter.PriceKind.LOWER, oracleInfo);\n\n\tuint256 max = _maxDebt(_vaultInfo[account][asset].count * oraclePrice, cachedTarget);\n\n\tif (newDebt > max) revert IPaprController.ExceedsMaxDebt(newDebt, max);\n\n\tif (newDebt >= 1 << 200) revert IPaprController.DebtAmountExceedsUint200();\n\n\t_vaultInfo[account][asset].debt = uint200(newDebt);\n\tPaprToken(address(papr)).mint(mintTo, amount);\n\n\temit IncreaseDebt(account, asset, amount);\n}\n\nfunction _addCollateralToVault(address account, IPaprController.Collateral memory collateral) internal {\n\tif (!isAllowed[address(collateral.addr)]) {\n\t\trevert IPaprController.InvalidCollateral();\n\t}\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Collateral must have been added to the vault while it was allowed (so the vault has count > 0 for that collateral).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "An authorized actor (owner/governance) must disable the collateral type via the allowed-collateral configuration.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Debt increase must remain within max LTV and other numeric bounds so the only missing check is the allowed-collateral validation.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The system defines a state flag indicating whether a collateral type is allowed to mint debt, settable by an owner-only function.",
+    "Collateral allowance is enforced when adding collateral to a vault, preventing new deposits of disallowed collateral.",
+    "The debt-minting path (_increaseDebt) does not validate that the collateral type is still allowed, and only checks LTV/price and numeric bounds.",
+    "Therefore, once collateral is deposited while allowed, disabling it later does not prevent additional debt minting against that collateral, creating an incorrect state transition that violates the intended 'disabled means cannot mint' invariant."
+  ],
+  "metadata": {
+    "solodit_id": "6207",
+    "source_link": "https://code4rena.com/reports/2022-12-backed",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T18:30:59.265355+00:00",
+    "title": "[M-02] Disabled NFT collateral should not be used to mint debt",
+    "impact": "MEDIUM"
+  }
+}

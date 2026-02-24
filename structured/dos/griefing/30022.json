@@ -1,0 +1,67 @@
+{
+  "entry_id": "dos/griefing#30022",
+  "category": "dos",
+  "subcategory": "griefing",
+  "vulnerability_pattern": "Unbounded State Growth in Fixed-Size Storage",
+  "exploit_instance": {
+    "protocol": "Olas (lockbox-solana)",
+    "loss": "Permanent Denial of Service (DoS) - deposit functionality permanently blocked, protocol unusability",
+    "date": "2023-12",
+    "severity": "HIGH",
+    "entry_function": "deposit()",
+    "steps": [
+      "Attacker calls deposit() with minimal token amount (dust) to append entries to positionAccounts, mapPositionAccountPdaAta, and mapPositionAccountLiquidity mappings",
+      "Each invocation consumes 128 bits (16 bytes) of the fixed 10KB Program Derived Address (PDA) storage allocation",
+      "Attacker repeats deposit operation 625 times until PDA storage capacity is completely exhausted",
+      "Subsequent legitimate deposit transactions fail due to inability to allocate additional storage space",
+      "Contract enters permanent DoS state requiring migration or upgrade to restore functionality"
+    ],
+    "code_snippet": "// Lines 181-184: Storage writes per deposit\npositionAccounts.push(positionAccount);\nmapPositionAccountPdaAta[positionAccount] = positionPdaAta;\nmapPositionAccountLiquidity[positionAccount] = liquidity;"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Contract utilizes fixed-size data account (PDA) with hardcoded 10KB maximum storage limit at creation",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "No minimum deposit amount threshold enforced, allowing economically negligible dust amounts per transaction",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Deposit function is permissionless and callable by any external address without authorization checks",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "No storage reclamation mechanism exists to clear mappings when positions are withdrawn",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Identify that Solana Program Derived Addresses (PDAs) are initialized with immutable size constraints (10KB limit) that cannot be expanded without account migration",
+    "Calculate storage consumption rate: each deposit writes three entries consuming 64+32+32 = 128 bits of total 80000 bits available",
+    "Compute maximum operations before exhaustion: 80000 bits / 128 bits per deposit = 625 total deposits possible",
+    "Assess economic feasibility: 625 transactions multiplied by dust amounts and minimal Solana fees results in attack cost under $10",
+    "Conclude that adversary can achieve irreversible DoS by saturating storage capacity, permanently blocking core protocol functionality"
+  ],
+  "metadata": {
+    "solodit_id": "30022",
+    "source_link": "https://code4rena.com/reports/2023-12-autonolas",
+    "quality_score": 4,
+    "tags": [
+      "DOS",
+      "Denial-Of-Service",
+      "Storage Collision"
+    ],
+    "ingested_at": "2026-02-18T23:36:29.772011+00:00",
+    "title": "[H-01] Permanent DOS in `liquidity_lockbox` for under $10",
+    "impact": "HIGH"
+  }
+}

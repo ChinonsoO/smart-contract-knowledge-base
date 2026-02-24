@@ -1,0 +1,57 @@
+{
+  "entry_id": "arithmetic/division_before_multiplication#5824",
+  "category": "arithmetic",
+  "subcategory": "division_before_multiplication",
+  "vulnerability_pattern": "Ratio comparison performed via truncated fixed-point division loses ordering information, allowing two distinct fractions to collapse to the same quotient and break strict bid sorting/tie-breaking; a better fraction can be treated as equal/worse due to division-before-multiplication precision loss.",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Seller receives fewer quote tokens than the best available bid would pay due to non-strict sorting (e.g., gets K instead of K+1 in the PoC).",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "finalize",
+    "steps": [
+      "Create an auction with a base amount around the fixed-point precision boundary (e.g., K = 1<<64, baseToSell = K + 2).",
+      "Place two bids whose true ratios differ but whose computed fixed-point quotients collide after mulDivDown-based division (e.g., (quote,base) = (K, K+1) and (K+1, K+2)).",
+      "Attempt to finalize with the economically better bid ordered first; finalization reverts because the on-chain sorting check cannot distinguish the ratios under the truncated representation.",
+      "Finalize using the forced/accepted order that prefers the earlier/worse bid at the same computed quotient, resulting in lower proceeds for the seller."
+    ],
+    "code_snippet": "uint256 quotePerBase = FixedPointMathLib.mulDivDown(b.quoteAmount, type(uint128).max, baseAmount);\nif (quotePerBase >= data.previousQuotePerBase) {\n    // If last bid was the same price, make sure we filled the earliest bid first\n    if (quotePerBase == data.previousQuotePerBase) {\n        // Colliding quotients can cause a strictly better ratio to be treated as equal\n        if (data.previousIndex > bidIndex) revert InvalidSorting();\n    } else {\n        revert InvalidSorting();\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "Auction must be at/after end time so the seller can call finalization with revealed bids and sorting indices.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "At least two bids must have distinct true quote/base ratios but map to the same (or insufficiently discriminative) fixed-point `quotePerBase` after truncating division at the chosen precision.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Finalization enforces a monotonic ordering constraint based on the computed `quotePerBase`, and ties are broken by earliest index rather than by an exact cross-multiplication comparison.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The protocol sorts bids using a derived metric `quotePerBase` computed via fixed-point division with rounding down, which can collapse nearby ratios into the same quotient.",
+    "When two different fractions produce the same truncated `quotePerBase`, the sorting check treats them as equal-priced bids and applies a tie-breaker (earliest bid first).",
+    "A strictly better bid (higher quote/base) can therefore be forced behind a worse bid because the comparison uses division output instead of an exact cross-multiplication inequality.",
+    "This mis-ordering changes which bids get filled first and can reduce the seller's realized quote proceeds, as demonstrated by the PoC where the seller receives K instead of K+1."
+  ],
+  "metadata": {
+    "solodit_id": "5824",
+    "source_link": "https://code4rena.com/reports/2022-11-size",
+    "quality_score": 5,
+    "tags": [
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T17:56:37.176793+00:00",
+    "title": "[M-03] The sorting logic is not strict enough",
+    "impact": "MEDIUM"
+  }
+}

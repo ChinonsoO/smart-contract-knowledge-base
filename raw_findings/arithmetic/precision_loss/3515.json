@@ -1,0 +1,99 @@
+{
+  "assignment": {
+    "category": "arithmetic",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "arithmetic.precision_loss"
+    ],
+    "subcategory": "precision_loss"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2022-10-rage-trade-judging/issues/55 \n\n## Found by \n0x52\n\n## Summary\n\nWithdrawPeriphery allows the user to redeem junior share vaults to any token available on GMX, applying a fixed slippage threshold to all redeems. The slippage calculation always returns the number of tokens to 6 decimals. This works fine for USDC but for other tokens like WETH or WBTC that are 18 decimals the slippage protection is completely ineffective and can lead to loss of funds for users that are withdrawing.\n\n## Vulnerability Detail\n\n    function _convertToToken(address token, address receiver) internal returns (uint256 amountOut) {\n        // this value should be whatever glp is received by calling withdraw/redeem to junior vault\n        uint256 outputGlp = fsGlp.balanceOf(address(this));\n\n        // using min price of glp because giving in glp\n        uint256 glpPrice = _getGlpPrice(false);\n\n        // using max price of token because taking token out of gmx\n        uint256 tokenPrice = gmxVault.getMaxPrice(token);\n\n        // apply slippage threshold on top of estimated output amount\n        uint256 minTokenOut = outputGlp.mulDiv(glpPrice * (MAX_BPS - slippageThreshold), tokenPrice * MAX_BPS);\n\n        // will revert if atleast minTokenOut is not received\n        amountOut = rewardRouter.unstakeAndRedeemGlp(address(token), outputGlp, minTokenOut, receiver);\n    }\n\nWithdrawPeriphery allows the user to redeem junior share vaults to any token available on GMX. To prevent users from losing large amounts of value to MEV the contract applies a fixed percentage slippage. minToken out is returned to 6 decimals regardless of the token being requested. This works for tokens with 6 decimals like USDC, but is completely ineffective for the majority of tokens that aren't.  \n\n## Impact\n\nUsers withdrawing tokens other than USDC can suffer huge loss of funds due to virtually no slippage protection\n\n## Code Snippet\n\nhttps://github.com/sherlock-audit/2022-10-rage-trade/blob/main/dn-gmx-vaults/contracts/periphery/WithdrawPeriphery.sol#L147-L161\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nAdjust minTokenOut to match the decimals of the token:\n\n        uint256 minTokenOut = outputGlp.mulDiv(glpPrice * (MAX_BPS - slippageThreshold), tokenPrice * MAX_BPS);\n    +   minTokenOut = minTokenOut * 10 ** (token.decimals() - 6);\n\n## Discussion\n\n**0xDosa**\n\nAgreed on the issue but the severity level should be medium since loss of funds is not possible. While swapping on GMX, there is min-max spread and fees but no slippage due to them using chainlink oracles for pricing the tokens, so a direct sandwich attack would not work.\n\n**Evert0x**\n\nDowngrading to medium",
+    "contest_id": "16",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/16",
+    "contest_prize_txt": "50000 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 5,
+    "github_link": "https://github.com/sherlock-audit/2022-10-rage-trade-judging/issues/55",
+    "id": "3515",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "0x52"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "USDC"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Decimals"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "104",
+    "protocol_name": "Rage Trade",
+    "protocols_protocol": {
+      "name": "Rage Trade",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Staking Pool"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "m-3-withdrawperiphery_converttotoken-slippage-control-is-broken-for-any-token-other-than-usdc-sherlock-rage-trade-rage-trade-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Rage Trade",
+    "summary": "\nThis bug report is about an issue found in WithdrawPeriphery, a contract that allows users to redeem junior share vaults to any token available on GMX. A fixed percentage slippage is applied to prevent users from losing large amounts of value to MEV, but this slippage calculation always returns the number of tokens to 6 decimals regardless of the token being requested. This works for tokens with 6 decimals like USDC, but is ineffective for tokens with more than 6 decimals. This means users withdrawing tokens other than USDC can suffer huge loss of funds due to virtually no slippage protection.\n\nThe recommended solution is to adjust minTokenOut to match the decimals of the token, by adding a line of code to the existing code snippet. The severity level of this issue was discussed and ultimately downgraded from high to medium, since loss of funds is not possible due to chainlink oracles being used for pricing the tokens.",
+    "title": "M-3: WithdrawPeriphery#_convertToToken slippage control is broken for any token other than USDC"
+  }
+}

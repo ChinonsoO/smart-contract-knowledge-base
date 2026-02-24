@@ -1,0 +1,57 @@
+{
+  "entry_id": "business_logic/incorrect_accounting#2997",
+  "category": "business_logic",
+  "subcategory": "incorrect_accounting",
+  "vulnerability_pattern": "Missing one-time claim accounting in a distribution/migration function allows repeated claims, over-minting/over-withdrawal, and depletion of a shared pool that should be allocated across multiple users.",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Attacker can repeatedly claim migration/distribution output (new vault tokens) beyond their entitlement, draining the contract-held pool and preventing other users from receiving their owed tokens (denial of claims / loss of tokens for others).",
+    "date": "2022",
+    "severity": "HIGH",
+    "entry_function": "migrateFractions",
+    "steps": [
+      "A user participates in a migration proposal and becomes entitled to receive a calculated amount of new vault tokens based on contributed ETH and fractions.",
+      "The user calls the migration/claim function once and receives the correct amount of new vault tokens, but the contract does not mark the user as already migrated/claimed.",
+      "The same user calls the migration/claim function again (and potentially repeatedly) to receive the same payout multiple times, reducing the remaining pool of new vault tokens held by the contract.",
+      "A later user attempts to migrate/claim but the contract no longer has enough tokens, causing the transaction to revert or resulting in an underpayment, leaving the later user unable to obtain their rightful allocation."
+    ],
+    "code_snippet": "alice.migrationModule.migrateFractions(vault, 1);\n// ... receives tokens ...\nalice.migrationModule.migrateFractions(vault, 1);\n// ... receives the same tokens again, draining the module ...\nvm.expectRevert(stdError.arithmeticError);\nbob.migrationModule.migrateFractions(vault, 1);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Per-user claim state is not updated (e.g., user entitlement variables are not zeroed or no 'claimed' flag is set) after a successful migration/claim, enabling multiple payouts for the same recorded entitlement.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "The payout is sourced from a finite shared pool of tokens held by the contract; repeated claims by one user can deplete this pool before other users claim.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "The attacker must execute repeated claims before other users claim, so the pool is drained ahead of subsequent claim attempts.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The migration/claim function computes a user's payout from stored contribution accounting (ETH and fractions) and transfers tokens from a shared contract balance.",
+    "The function lacks a one-time-claim guard, so the same stored accounting can be used as input multiple times by the same user.",
+    "Each repeated call transfers additional tokens without reducing the recorded entitlement, creating an overpayment to the repeat caller.",
+    "Because tokens come from a limited pool intended for all participants, overpaying one participant reduces availability for others and can cause later users' calls to revert due to insufficient balance or arithmetic underflow."
+  ],
+  "metadata": {
+    "solodit_id": "2997",
+    "source_link": "https://code4rena.com/reports/2022-07-fractional",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T18:18:31.089017+00:00",
+    "title": "[H-16] ```migrateFractions``` may be called more than once by the same user which may lead to loss of tokens for other users",
+    "impact": "HIGH"
+  }
+}

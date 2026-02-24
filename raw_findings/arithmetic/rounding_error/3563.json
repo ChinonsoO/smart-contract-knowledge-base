@@ -1,0 +1,99 @@
+{
+  "assignment": {
+    "category": "arithmetic",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "arithmetic.rounding_error"
+    ],
+    "subcategory": "rounding_error"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2022-11-sense-judging/issues/30 \n\n## Found by \nctf\\_sec\n\n## Summary\n\nMath rounding in AutoRoller.sol is not ERC4626-complicant: previewWithdraw should round up.\n\n## Vulnerability Detail\n\nPer EIP 4626's Security Considerations (https://eips.ethereum.org/EIPS/eip-4626)\n\n> Finally, ERC-4626 Vault implementers should be aware of the need for specific, opposing rounding directions across the different mutable and view methods, as it is considered most secure to favor the Vault itself during calculations over its users:\n\n> If (1) it\u2019s calculating how many shares to issue to a user for a certain amount of the underlying tokens they provide or (2) it\u2019s determining the amount of the underlying tokens to transfer to them for returning a certain amount of shares, it should round down.\nIf (1) it\u2019s calculating the amount of shares a user has to supply to receive a given amount of the underlying tokens or (2) it\u2019s calculating the amount of underlying tokens a user has to provide to receive a certain amount of shares, it should round up.\n\nThen previewWithdraw in AutoRoller.sol should round up.\n\nThe original implementation for previewWithdraw in Solmate ERC4626 is:\n\n```solidity\n    function previewWithdraw(uint256 assets) public view virtual returns (uint256) {\n        uint256 supply = totalSupply; // Saves an extra SLOAD if totalSupply is non-zero.\n\n        return supply == 0 ? assets : assets.mulDivUp(supply, totalAssets());\n    }\n```\n\nIt is rounding up, however in the implementation of the AutoRoller.sol#previewWith is not round up.\n\n```solidity\nfor (uint256 i = 0; i < 20;) { // 20 chosen as a safe bound for convergence from practical trials.\n    if (guess > supply) {\n        guess = supply;\n    }\n\n    int256 answer = previewRedeem(guess.safeCastToUint()).safeCastToInt() - assets.safeCastToInt();\n\n    if (answer >= 0 && answer <= assets.mulWadDown(0.001e18).safeCastToInt() || (prevAnswer == answer)) { // Err on the side of overestimating shares needed. Could reduce precision for gas efficiency.\n        break;\n    }\n\n    if (guess == supply && answer < 0) revert InsufficientLiquidity();\n\n    int256 nextGuess = guess - (answer * (guess - prevGuess) / (answer - prevAnswer));\n    prevGuess  = guess;\n    prevAnswer = answer;\n    guess      = nextGuess;\n\n    unchecked { ++i; }\n}\n\nreturn guess.safeCastToUint() + maxError; // Buffer for pow discrepancies.\n```\n\nnote the line:\n\n```solidity\n  int256 answer = previewRedeem(guess.safeCastToUint()).safeCastToInt() - assets.safeCastToInt();\n```\n\npreviewRedeem is round down.\n\nand later we update guess and return guess\n\n```solidity\n    int256 nextGuess = guess - (answer * (guess - prevGuess) / (answer - prevAnswer));\n    prevGuess  = guess;\n    prevAnswer = answer;\n    guess      = nextGuess;\n```\n\nand\n\n```solidity\n return guess.safeCastToUint() + maxError; // Buffer for pow discrepancies.\n```\n\nwhen calculating the the nextGuess, the code does not round up.\n\n```solidity\nint256 nextGuess = guess - (answer * (guess - prevGuess) / (answer - prevAnswer));\n```\n\n## Impact\n\nOther protocols that integrate with Sense finance AutoRoller.sol might wrongly assume that the functions handle rounding as per ERC4626 expectation. Thus, it might cause some intergration problem in the future that can lead to wide range of issues for both parties.\n\n## Code Snippet\n\nhttps://github.com/sherlock-audit/2022-11-sense/blob/main/contracts/src/AutoRoller.sol#L528-L567\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nRound up in previewWithdraw using mulDivUp and divWadUp\n\n## Discussion\n\n**jparklev**\n\nOur understanding is that `nextGuess` does not need to be rounded up since it's just a \"guess\" that is confirmed or denied in how close the \"answer\" is to what we're looking for. So the rounding needs to be in the answer assessment stage.\n\nIn addition, as our comment in the answer inequality says, we do overestimate the shares needed, which is equivalent to rounding up. Perhaps one could make the case that the inequality should be `> 0` rather than `>= 0` so that exact matches from the rounded down `previewRedeem` don't make it through\n\nGiven the above, we're ok accepting this issue, but disagree with the severity\n\n**jparklev**\n\nFix: https://github.com/sense-finance/auto-roller/pull/22\n\n**Evert0x**\n\n@jparklev What severity are you suggesting?\n\n**jparklev**\n\n> @jparklev What severity are you suggesting?\n\n`medium` would be our suggestion\n\n**aktech297**\n\nVerified the fix. As @jparklev mentioned, `rounding needs to be in the answer assessment stage`, the fix is not related to rounding up. It is related to inequality. so, the fix is to check for `> 0` rather than `>= 0` so that exact matches from the rounded down `previewRedeem` don't make it through.",
+    "contest_id": "19",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/19",
+    "contest_prize_txt": "25333 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 5,
+    "github_link": "https://github.com/sherlock-audit/2022-11-sense-judging/issues/30",
+    "id": "3563",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "ctf\\_sec"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Rounding"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "ERC4626"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "109",
+    "protocol_name": "Sense",
+    "protocols_protocol": {
+      "name": "Sense",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Synthetics"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "m-5-math-rounding-in-autorollersol-is-not-erc4626-complicant-previewwithdraw-should-round-up-sherlock-sense-sense-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Sense",
+    "summary": "\nThis bug report is about an issue found in the AutoRoller.sol of the Sense Finance project. The issue is that the math rounding implemented in the previewWithdraw function is not compliant with ERC4626. According to the Ethereum Improvement Proposal (EIP) 4626, when calculating how many shares to issue to a user for a certain amount of the underlying tokens they provide, or when determining the amount of the underlying tokens to transfer to them for returning a certain amount of shares, it should round down. However, when calculating the amount of shares a user has to supply to receive a given amount of the underlying tokens, or when calculating the amount of underlying tokens a user has to provide to receive a certain amount of shares, it should round up.\n\nThe bug was found by ctf\\_sec and the code snippet can be found at https://github.com/sherlock-audit/2022-11-sense/blob/main/contracts/src/AutoRoller.sol#L528-L567. The impact of this bug is that other protocols that integrate with Sense finance AutoRoller.sol might wrongly assume that the functions handle rounding as per ERC4626 expectation, which can lead to a wide range of issues for both parties.\n\nThe recommendation is to round up in previewWithdraw using mulDivUp and divWadUp. The fix was implemented and verified and can be found at https://github.com/sense-finance/auto-roller/pull/22. The severity of the issue was suggested to be medium.",
+    "title": "M-5: Math rounding in AutoRoller.sol is not ERC4626-complicant: previewWithdraw should round up."
+  }
+}

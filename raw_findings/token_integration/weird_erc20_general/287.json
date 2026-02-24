@@ -1,0 +1,134 @@
+{
+  "assignment": {
+    "category": "token_integration",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "token_integration.weird_erc20_general"
+    ],
+    "subcategory": "weird_erc20_general"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "_Submitted by [axic](https://twitter.com/alexberegszaszi), also found by [gpersoon](https://twitter.com/gpersoon), [pauliax](https://twitter.com/SolidityDev), [Jmukesh](https://twitter.com/MukeshJ_eth), [a_delamo](https://twitter.com/a_delamo), [s1m0](https://twitter.com/_smonica_), [cmichel](https://twitter.com/cmichelio), and [shw](https://github.com/x9453)_\n\nSome major tokens went live before ERC20 was finalized, resulting in a discrepancy whether the transfer functions should (A) return a boolean or (B) revert/fail on error. The current best practice is that they should revert, but return \u201ctrue\u201d on success. However, not every token claiming ERC20-compatibility is doing this \u2014 some only return true/false; some revert, but do not return anything on success. This is a well known issue, heavily discussed since mid-2018.\n\nToday many tools, including OpenZeppelin, offer [a wrapper for \u201csafe ERC20 transfer\u201d](https://github.com/OpenZeppelin/openzeppelin-contracts/blob/master/contracts/token/ERC20/utils/SafeERC20.sol):\n\nRealityCards is not using such a wrapper, but instead tries to ensure successful transfers via the `balancedBooks` modifier:\n\n```solidity\nmodifier balancedBooks {\n    _;\n    // using >= not == in case anyone sends tokens direct to contract\n    require(\n        erc20.balanceOf(address(this)) >=\n            totalDeposits + marketBalance + totalMarketPots,\n        \"Books are unbalanced!\"\n    );\n}\n```\n\nThis modifier is present on most functions, but is missing on `topupMarketBalance`:\n```solidity\nfunction topupMarketBalance(uint256 _amount) external override {\n    erc20.transferFrom(msgSender(), address(this), _amount);\n    if (_amount > marketBalanceDiscrepancy) {\n        marketBalanceDiscrepancy = 0;\n    } else {\n        marketBalanceDiscrepancy -= _amount;\n    }\n    marketBalance += _amount;\n}\n```\n\nIn the case where an ERC20 token which is not reverting on failures is used, a malicious actor could call `topupMarketBalance` with a failing transfer, but also move the value of `marketBalance` above the actual holdings. After this, `deposit`, `withdrawDeposit`, `payRent`, `payout`, `sponsor`, etc. could be locked up and always failing with \u201cBooks are unbalanced\u201d.\n\nAnyone can call `topupMarketBalance` with some unrealistically large number, so that `marketBalance` does not overflow, but is above the actually helping balances. This is only possible if the underlying ERC20 used is not reverting on failures, but is returning \u201cfalse\u201d instead.\n\n**Recommended Steps**:\n1. Use something like OpenZeppelin\u2019s `SafeERC20`\n2. Set up an allow list for tokens, which are knowingly safe\n3. Consider a different approach to the `balancedBooks` modifier\n\n**[Splidge (Reality Cards) confirmed](https://github.com/code-423n4/2021-06-realitycards-findings/issues/2#issuecomment-860518142):**\n > The particular ERC20 contracts we are using don't have this issue. However for futureproofing in the event we change ERC20 tokens we will implement the recommended mitigation 1 and start using OpenZeppelin\u2019s SafeERC20.\n\n**[Splidge (Reality Cards) resolved](https://github.com/code-423n4/2021-06-realitycards-findings/issues/2#issuecomment-863130135):**\n > Fix implemented [here](https://github.com/RealityCards/RealityCards-Contracts/commit/6b2c25bea664efe0f573d8d1b8118ecad19a47ff)\n\n",
+    "contest_id": "13",
+    "contest_link": "https://code4rena.com/contests/2021-06-reality-cards-contest",
+    "contest_prize_txt": "$45,000 USDC (plus tokens)",
+    "finders_count": 8,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 5,
+    "github_link": "https://github.com/code-423n4/2021-06-realitycards-findings/issues/2",
+    "id": "287",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "a_delamo"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "s1m0"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "gpersoon"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "pauliax"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "cmichel"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "axic"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "shw_"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "[Jmukesh](https://twitter.com/MukeshJeth)"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "SafeTransfer"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "ERC20"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "398",
+    "protocol_name": "Reality Cards",
+    "protocols_protocol": {
+      "name": "Reality Cards",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Synthetics"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "NFT Marketplace"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "h-01-unchecked-erc20-transfers-can-cause-lock-up-code4rena-reality-cards-reality-cards-contest-git",
+    "source_link": "https://code4rena.com/reports/2021-06-realitycards",
+    "sponsor_link": "https://twitter.com/realitycards",
+    "sponsor_name": "Reality Cards",
+    "summary": "\nA bug report has been filed regarding the discrepancy of whether the transfer functions of the ERC20 token should return a boolean or revert/fail on error. It has been discussed since mid-2018 that the best practice is to revert but return true on success. However, some tokens are not following this protocol, and this has caused a vulnerability in RealityCards. The `balancedBooks` modifier is present on most functions, but is missing on `topupMarketBalance`. This means that a malicious actor can call `topupMarketBalance` with a failing transfer, but also move the value of `marketBalance` above the actual holdings, resulting in the \u201cBooks are unbalanced\u201d error. To mitigate this issue, OpenZeppelin\u2019s SafeERC20 should be used, an allow list for tokens should be set up, and a different approach to the `balancedBooks` modifier should be considered.",
+    "title": "[H-01] Unchecked ERC20 transfers can cause lock up"
+  }
+}

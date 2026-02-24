@@ -1,0 +1,61 @@
+{
+  "entry_id": "randomness/predictable_seed#33501",
+  "category": "randomness",
+  "subcategory": "predictable_seed",
+  "vulnerability_pattern": "Cross-layer timestamp validation assumption",
+  "exploit_instance": {
+    "protocol": "Renzo",
+    "loss": "Denial of service on price feed updates",
+    "date": "2024-04",
+    "severity": "MEDIUM",
+    "entry_function": "xRenzoBridge::_updatePrice",
+    "steps": [
+      "L1 bridge encodes block.timestamp into cross-chain message payload via sendPrice()",
+      "Message is relayed to L2 where _updatePrice() receives the L1 timestamp",
+      "Function validates timestamp against L2 block.timestamp to prevent future dates",
+      "Due to sequencer clock drift (up to 24h on Arbitrum), L2 timestamp lags behind L1",
+      "Validation fails with InvalidTimestamp revert, blocking legitimate price updates"
+    ],
+    "code_snippet": "if (_timestamp > block.timestamp) {\n            revert InvalidTimestamp(_timestamp);\n        }"
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "L1 and L2 block timestamps are not synchronized and may diverge significantly",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "L2 sequencer clock may lag up to 24 hours behind during batch posting delays",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "STATE",
+      "condition": "Price update message contains encoded L1 block.timestamp",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Cross-chain protocols often use L1 timestamps to ensure freshness of data on L2",
+    "The _updatePrice function implements a safety check rejecting timestamps greater than block.timestamp to prevent oracle manipulation",
+    "Arbitrum and similar L2s use sequencer clocks that can drift within configurable bounds (24h past, 1h future) independent of L1 time",
+    "During sequencer downtime or delayed finality, L2 timestamps may freeze or progress slower than L1",
+    "Consequently, a recent L1 timestamp appears to be from the future when compared to a stale L2 timestamp",
+    "This causes the future-timestamp validation to revert, breaking the price update mechanism"
+  ],
+  "metadata": {
+    "solodit_id": "33501",
+    "source_link": "https://code4rena.com/reports/2024-04-renzo",
+    "quality_score": 5,
+    "tags": [
+      "Timing",
+      "block.number vs block.timestamp"
+    ],
+    "ingested_at": "2026-02-19T02:12:14.522422+00:00",
+    "title": "[M-06] `L1::xRenzoBridge` and `L2::xRenzoBridge` uses the `block.timestamp` as dependency, which can cause issues",
+    "impact": "MEDIUM"
+  }
+}

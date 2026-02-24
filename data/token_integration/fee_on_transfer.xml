@@ -1,0 +1,329 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="token_integration" subcategory="fee_on_transfer">
+  <vulnerability category="token_integration" subcategory="fee_on_transfer">
+    <pattern>inaccurate_balance_tracking_fee_on_transfer</pattern>
+    <exploit>
+      <protocol>Harpie</protocol>
+      <loss>Vault insolvency preventing subsequent users from withdrawing funds</loss>
+      <date>2022-09</date>
+      <severity>MEDIUM</severity>
+      <entry_function>Transfer.transferERC20()</entry_function>
+      <steps>
+        <step index="1">User deposits fee-on-transfer tokens (e.g., with 10% transfer fee) into the Vault</step>
+        <step index="2">Contract executes safeTransferFrom() but logs the pre-fee amount via logIncomingERC20() instead of actual received amount</step>
+        <step index="3">Vault balance reflects net amount (after fees) while internal accounting records gross amount</step>
+        <step index="4">First user withdraws the full logged amount, receiving more than their proportional share of actual vault reserves</step>
+        <step index="5">Vault balance is depleted below required levels, causing subsequent withdrawal attempts to fail</step>
+      </steps>
+      <code_snippet>safeTransferFrom(token, from, address(this), amount);
+logIncomingERC20(token, from, amount); // Logs gross amount, not actual received</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Token must implement fee-on-transfer or deflationary mechanics</precondition>
+      <precondition type="state" level="REQUIRED">Vault must aggregate deposits from multiple users for the same token</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">Withdrawal must occur before discrepancy between logged and actual balance is reconciled</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Fee-on-transfer tokens deduct a percentage fee from every transfer, meaning the recipient receives less than the amount specified in the transfer call</step>
+      <step index="2">The contract logs the pre-transfer amount parameter as the deposit value without verifying the actual balance change in the vault</step>
+      <step index="3">This creates a liability mismatch where the sum of recorded user balances exceeds the actual token balance held by the vault contract</step>
+      <step index="4">When withdrawals occur, the contract transfers the full logged amount to the user, drawing down the actual vault balance faster than the recorded liabilities decrease</step>
+      <step index="5">The resulting shortfall leaves the vault unable to satisfy remaining withdrawal obligations, effectively stealing from later withdrawers to pay earlier ones</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3375</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-09-harpie-judging/tree/main/005-M</source_link>
+      <quality_score>5</quality_score>
+      <tags>Fee On Transfer, Weird ERC20</tags>
+      <ingested_at>2026-02-19T03:32:56.548276+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="token_integration" subcategory="fee_on_transfer">
+    <pattern>fee_on_transfer_accounting_mismatch</pattern>
+    <exploit>
+      <protocol>SIZE</protocol>
+      <loss>denial_of_service_on_withdrawal_and_funds_permanently_locked</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>bid</entry_function>
+      <steps>
+        <step index="1">Auction creator initializes auction accepting quote tokens with fee-on-transfer or rebasing mechanics</step>
+        <step index="2">Bidder invokes bid() transferring quote tokens where fees reduce actual contract receipt</step>
+        <step index="3">Contract stores intended quoteAmount parameter as state without verifying actual received balance</step>
+        <step index="4">Withdrawal or refund attempts fail due to contract holding less balance than recorded obligations</step>
+      </steps>
+      <code_snippet>SafeTransferLib.safeTransferFrom(ERC20(a.params.quoteToken), msg.sender, address(this), quoteAmount);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Contract maintains quoteAmount state variable for subsequent refund calculations</precondition>
+      <precondition type="economic" level="REQUIRED">Quote token implements fee-on-transfer mechanics deducting from transfer amounts</precondition>
+      <precondition type="access" level="AMPLIFYING">Auction mechanism allows bidding with non-standard ERC20 tokens</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Standard ERC20 assumption that transfer amount equals balance increase is violated by fee-on-transfer and rebasing tokens</step>
+      <step index="2">Contract omits post-transfer balance verification for quote tokens while performing it for base tokens</step>
+      <step index="3">State variable records theoretical transfer amount rather than actual received quantity creating accounting discrepancy</step>
+      <step index="4">Withdrawal operations attempt to transfer stored liability amounts exceeding actual contract holdings</step>
+      <step index="5">Resulting in revert on withdrawal or permanent locking of rebasing token yield within the contract</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5822</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-11-size</source_link>
+      <quality_score>5</quality_score>
+      <tags>Fee On Transfer, Weird ERC20</tags>
+      <ingested_at>2026-02-19T03:33:32.804691+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="token_integration" subcategory="fee_on_transfer">
+    <pattern>Fee-on-Transfer Balance Accounting Mismatch</pattern>
+    <exploit>
+      <protocol>Redacted Cartel</protocol>
+      <loss>Denial of service; deposit transactions revert</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>depositGlp</entry_function>
+      <steps>
+        <step index="1">User approves and initiates depositGlp transaction with a fee-on-transfer token</step>
+        <step index="2">Contract executes safeTransferFrom for the full tokenAmount but receives less due to transfer fees</step>
+        <step index="3">Contract forwards the original tokenAmount parameter to external GMX router</step>
+        <step index="4">Router attempts to pull the full tokenAmount from contract balance</step>
+        <step index="5">Transaction reverts due to insufficient balance, preventing pxGlp minting</step>
+      </steps>
+      <code_snippet>t.safeTransferFrom(msg.sender, address(this), tokenAmount);
+
+deposited = gmxRewardRouterV2.mintAndStakeGlp(
+    token,
+    tokenAmount,
+    minUsdg,
+    minGlp
+);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Underlying token implements fee-on-transfer mechanics deducting percentage from transfers</precondition>
+      <precondition type="access" level="REQUIRED">User invokes deposit function with affected fee-bearing token</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Contract balance after transfer is less than the user-specified amount parameter</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Protocol design assumes ERC20 transfers move exact amounts specified in parameters</step>
+      <step index="2">Fee-on-transfer tokens break this invariant by deducting fees during the transfer execution</step>
+      <step index="3">Contract records the user-specified input amount rather than measuring the actual balance received</step>
+      <step index="4">External integration attempts to pull the recorded amount from the contract's token balance</step>
+      <step index="5">Balance deficit causes revert, permanently breaking deposit functionality for any token with transfer fees</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6045</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-11-redactedcartel</source_link>
+      <quality_score>5</quality_score>
+      <tags>Fee On Transfer</tags>
+      <ingested_at>2026-02-19T03:34:09.780564+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="token_integration" subcategory="fee_on_transfer">
+    <pattern>fee_on_transfer_amount_discrepancy</pattern>
+    <exploit>
+      <protocol>prePO</protocol>
+      <loss>recipient receives excess collateral tokens; treasury receives reduced fees; incorrect deposit accounting state</loss>
+      <date>2022-12</date>
+      <severity>MEDIUM</severity>
+      <entry_function>deposit</entry_function>
+      <steps>
+        <step index="1">User calls deposit() specifying amount X of a fee-on-transfer baseToken</step>
+        <step index="2">Contract receives X - fee but uses input parameter X for subsequent collateral calculations</step>
+        <step index="3">Collateral minting formula over-calculates based on X, granting user more collateral tokens than entitled</step>
+        <step index="4">DepositRecord and treasury fee calculations use inflated amount X instead of actual received amount</step>
+      </steps>
+      <code_snippet>baseToken.transferFrom(msg.sender, address(this), _amount);
+uint256 collateralMintAmount = (_amount - treasuryFee).mulDiv(exchangeRate, BASE);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">baseToken implements fee-on-transfer mechanics where transfer amount differs from received amount</precondition>
+      <precondition type="economic" level="REQUIRED">transfer fee percentage is non-zero</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">user has approved sufficient token allowance for the contract</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Standard ERC20 transferFrom does not guarantee that the recipient's balance increases by exactly the amount parameter due to fee-on-transfer implementations</step>
+      <step index="2">The contract calculates collateral minting amounts using the pre-transfer input parameter rather than the actual balance delta</step>
+      <step index="3">This creates a discrepancy where the protocol credits the user for tokens that were deducted as fees and never actually entered the contract</step>
+      <step index="4">The discrepancy propagates to treasury fee calculations and global deposit records, resulting in economic loss to the protocol</step>
+      <step index="5">Mitigation requires measuring balance before and after transfer to determine the actual amount received</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6064</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-12-prepo</source_link>
+      <quality_score>4</quality_score>
+      <tags>Fee On Transfer, Rebasing Tokens</tags>
+      <ingested_at>2026-02-19T03:34:45.854787+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="token_integration" subcategory="fee_on_transfer">
+    <pattern>Incorrect Balance Validation for Fee-on-Transfer Tokens</pattern>
+    <exploit>
+      <protocol>Numoen</protocol>
+      <loss>Functionality denial - minting reverts preventing protocol usage with fee-on-transfer collateral tokens</loss>
+      <date>2023-01</date>
+      <severity>MEDIUM</severity>
+      <entry_function>mint</entry_function>
+      <steps>
+        <step index="1">User initiates mint() with fee-on-transfer token as collateral parameter</step>
+        <step index="2">Protocol records balanceBefore of collateral token prior to transfer</step>
+        <step index="3">Callback mechanism executes transfer of specified collateral amount from user to contract</step>
+        <step index="4">Fee-on-transfer mechanism deducts percentage fee, resulting in actual received amount being less than input parameter</step>
+        <step index="5">Post-transfer validation check compares balanceAfter against balanceBefore + collateral and reverts due to shortfall</step>
+      </steps>
+      <code_snippet>uint256 balanceBefore = Balance.balance(token1);
+IMintCallback(msg.sender).mintCallback(collateral, amount0, amount1, liquidity, data);
+uint256 balanceAfter = Balance.balance(token1);
+if (balanceAfter &lt; balanceBefore + collateral) revert InsufficientInputError();</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Token contract implements fee-on-transfer mechanism (deflationary transfer behavior)</precondition>
+      <precondition type="access" level="REQUIRED">User invokes mint() function utilizing affected token as collateral</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Transfer fee percentage is greater than zero</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The protocol permits arbitrary ERC20 tokens as collateral without whitelist validation or fee-on-transfer detection</step>
+      <step index="2">The mint function validates received collateral using strict inequality: balanceAfter must equal or exceed balanceBefore + input collateral amount</step>
+      <step index="3">Fee-on-transfer tokens deduct a fee percentage during the transfer operation, resulting in the contract receiving less than the specified transfer amount</step>
+      <step index="4">The validation check fails because balanceBefore + collateral overestimates the actual received amount by the fee value</step>
+      <step index="5">Transaction reversion occurs, effectively denying service for all fee-on-transfer tokens despite the protocol architecture not explicitly prohibiting them</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6511</solodit_id>
+      <source_link>https://code4rena.com/reports/2023-01-numoen</source_link>
+      <quality_score>5</quality_score>
+      <tags>Fee On Transfer</tags>
+      <ingested_at>2026-02-19T03:35:29.136897+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="token_integration" subcategory="fee_on_transfer">
+    <pattern>incomplete_debt_settlement_via_max_amount_with_fee_on_transfer</pattern>
+    <exploit>
+      <protocol>Blueberry</protocol>
+      <loss>Accruing interest on unrecognized remaining debt balance due to silent partial repayment</loss>
+      <date>2023-02</date>
+      <severity>MEDIUM</severity>
+      <entry_function>repay</entry_function>
+      <steps>
+        <step index="1">User holds outstanding debt denominated in a fee-on-transfer token</step>
+        <step index="2">User invokes repayment function with type(uint256).max parameter to signal intent to repay full debt</step>
+        <step index="3">Protocol calculates amountCall as the total outstanding oldDebt value</step>
+        <step index="4">Transfer executes but fee-on-transfer mechanism deducts fee, resulting in actual received amount being less than amountCall</step>
+        <step index="5">Protocol credits repayment based on received amount (balanceAfter - balanceBefore), leaving residual debt unpaid</step>
+        <step index="6">Transaction succeeds silently while user incorrectly assumes full debt clearance, allowing interest to continue accruing on the remainder</step>
+      </steps>
+      <code_snippet>if (amountCall == type(uint256).max) {
+    amountCall = oldDebt;
+}
+// ... 
+uint256 balanceBefore = IERC20Upgradeable(token).balanceOf(address(this));
+IERC20Upgradeable(token).safeTransferFrom(msg.sender, address(this), amountCall);
+uint256 balanceAfter = IERC20Upgradeable(token).balanceOf(address(this));
+return balanceAfter - balanceBefore;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">Token implements fee-on-transfer mechanism deducting percentage from transfer amount</precondition>
+      <precondition type="state" level="REQUIRED">User specifies type(uint256).max to trigger full debt repayment calculation</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">Transfer fee amount is greater than zero</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Protocol implements balance-difference measurement to support fee-on-transfer tokens correctly accounting for net received amounts</step>
+      <step index="2">Protocol provides convenience feature allowing full debt repayment via type(uint256).max input, setting repayment amount equal to total debt</step>
+      <step index="3">When fee-on-transfer token is used with max repayment, the contract attempts to transfer the full debt amount but receives less due to fees</step>
+      <step index="4">The received amount is credited against debt, creating a discrepancy where the recorded payment is less than the debt extinguishment requirement</step>
+      <step index="5">Absence of post-transfer debt validation allows transaction to succeed while leaving a non-zero balance, causing silent failure and continued interest accrual</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6655</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/153</source_link>
+      <quality_score>5</quality_score>
+      <tags>Fee On Transfer</tags>
+      <ingested_at>2026-02-19T03:35:57.953163+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="token_integration" subcategory="fee_on_transfer">
+    <pattern>Balance-Amount Discrepancy in Fee-on-Transfer Token Integration</pattern>
+    <exploit>
+      <protocol>Morpho</protocol>
+      <loss>Accounting discrepancy leading to protocol insolvency</loss>
+      <date>N/A</date>
+      <severity>Medium</severity>
+      <entry_function>supply</entry_function>
+      <steps>
+        <step index="1">User invokes supply function with fee-on-transfer token specifying amount X</step>
+        <step index="2">Contract receives X - fee due to token transfer mechanics but records X in internal accounting</step>
+        <step index="3">Protocol supplies X - fee to underlying lending pool while liability to user remains X</step>
+        <step index="4">Accumulated discrepancies create bad debt when users withdraw based on recorded amounts exceeding actual reserves</step>
+      </steps>
+      <code_snippet>// Hypothetical vulnerable pattern
+uint256 amount = userSpecifiedAmount;
+token.transferFrom(user, address(this), amount); // Receives amount - fee
+internalBalance[msg.sender] += amount; // Records full amount
+pool.supply(token, amount); // May fail or create mismatch</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Token contract implements fee-on-transfer mechanism deducting percentage from transfer amount</precondition>
+      <precondition type="state" level="REQUIRED">Protocol maintains internal accounting ledger separate from ERC20 balanceOf checks</precondition>
+      <precondition type="economic" level="REQUIRED">Transfer fee percentage is greater than zero</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">ERC20 standard permits implementations to deduct fees during transfer operations</step>
+      <step index="2">Standard integration pattern assumes balance increase equals transfer amount parameter without verification</step>
+      <step index="3">Fee-on-transfer tokens result in actual balance increase less than specified transfer amount</step>
+      <step index="4">Failure to measure pre/post transfer balance difference leads to internal accounting recording higher balance than contract holds</step>
+      <step index="5">When protocol interacts with external pools using recorded amounts rather than actual balances, asset shortfalls occur creating insolvency risk</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6908</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/MorphoV1-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Fee On Transfer</tags>
+      <ingested_at>2026-02-19T03:36:45.036730+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="token_integration" subcategory="fee_on_transfer">
+    <pattern>Inadequate Balance Validation for Fee-On-Transfer Tokens</pattern>
+    <exploit>
+      <protocol>Gauntlet AeraVaultV1</protocol>
+      <loss>Denial of Service (DoS) - withdrawal function blocking</loss>
+      <date>N/A</date>
+      <severity>MEDIUM</severity>
+      <entry_function>withdraw</entry_function>
+      <steps>
+        <step index="1">User calls withdraw() specifying exact token amounts to retrieve from Balancer pool</step>
+        <step index="2">withdrawFromPool() receives fewer tokens than requested due to fee-on-transfer deduction</step>
+        <step index="3">Contract attempts safeTransfer() of the original requested amount to the owner</step>
+        <step index="4">Transaction reverts due to insufficient contract balance to cover the fee deficit</step>
+      </steps>
+      <code_snippet>function withdraw(uint256[] calldata amounts) ... {
+    ...
+    withdrawFromPool(amounts); // could get slightly less than amount with a fee on transfer
+    ...
+    for (uint256 i = 0; i &lt; amounts.length; i++) {
+        if (amounts[i] &gt; 0) {
+            tokens[i].safeTransfer(owner(), amounts[i]); // could revert if the full amounts[i] isn't available
+        }
+    }
+    ...
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Target token has fee-on-transfer mechanism enabled (e.g., USDT)</precondition>
+      <precondition type="economic" level="REQUIRED">Transfer fee reduces actual received amount below the requested amount</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">Contract balance is insufficient to cover the originally requested amount after fees</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The contract logic assumes that tokens received from external pools match the requested amounts exactly</step>
+      <step index="2">Fee-on-transfer tokens deduct a percentage during transfer(), causing balanceOf(address(this)) to be less than the amount parameter</step>
+      <step index="3">The withdraw() function uses the original amounts array for subsequent safeTransfer() calls without verifying actual received balances</step>
+      <step index="4">This creates a shortfall where the contract attempts to transfer more tokens than it possesses</step>
+      <step index="5">The resulting revert blocks legitimate withdrawals until external compensation is provided</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7099</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Gauntlet-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Fee On Transfer</tags>
+      <ingested_at>2026-02-19T03:37:29.376152+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

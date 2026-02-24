@@ -1,0 +1,70 @@
+{
+  "assignment": {
+    "category": "frontrunning_mev",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "frontrunning_mev.sandwich_attack"
+    ],
+    "subcategory": "sandwich_attack"
+  },
+  "finding": {
+    "auditfirm_id": "16",
+    "auditfirms_auditfirm": {
+      "logo_square": "Pashov_square.png",
+      "name": "Pashov Audit Group"
+    },
+    "bookmarked": false,
+    "content": "## Severity\n\n**Impact:** Medium\n\n**Likelihood:** Medium\n\n## Description\n\nInside `withdraw` operation of `StrategyPassiveManagerHyperswap` and `StrategyPassiveManagerKittenswap`, `_onlyCalmPeriods` will be checked only when `calmAction` is false and `lastDeposit` is equal to `block.timestamp`.\n\n```solidity\n    function withdraw(uint256 _amount0, uint256 _amount1) external {\n        _onlyVault();\n\n>>>     if (block.timestamp == lastDeposit && !calmAction) _onlyCalmPeriods();\n\n        if (_amount0 > 0) IERC20Metadata(lpToken0).safeTransfer(vault, _amount0);\n        if (_amount1 > 0) IERC20Metadata(lpToken1).safeTransfer(vault, _amount1);\n\n        if (!_isPaused()) _addLiquidity();\n    \n        (uint256 bal0, uint256 bal1) = balances();\n        calmAction = false;\n\n        emit TVL(bal0, bal1);\n    }\n```\n\nAn attacker can exploit this by depositing dust amount, waiting for the next block, then performing a swap to manipulate the price. After that, they can call `withdraw` to trigger `_removeLiquidity` and `_addLiquidity`, causing the strategy to add liquidity using the manipulated price.\n\n```solidity\n    function _addLiquidity() private {\n        _whenStrategyNotPaused();\n\n        (uint256 bal0, uint256 bal1) = balancesOfThis();\n\n        uint160 sqrtprice = sqrtPrice();\n        uint128 liquidity = LiquidityAmounts.getLiquidityForAmounts(\n            sqrtprice,\n            TickMath.getSqrtRatioAtTick(positionMain.tickLower),\n            TickMath.getSqrtRatioAtTick(positionMain.tickUpper),\n            bal0,\n            bal1\n        );\n\n        bool amountsOk = _checkAmounts(liquidity, positionMain.tickLower, positionMain.tickUpper);\n\n>>>     if (liquidity > 0 && amountsOk) {\n            minting = true;\n            IKittenswapV3Pool(pool).mint(address(this), positionMain.tickLower, positionMain.tickUpper, liquidity, \"Beefy Main\");\n        } else {\n            if(!calmAction) _onlyCalmPeriods();\n        }\n\n        (bal0, bal1) = balancesOfThis();\n\n        liquidity = LiquidityAmounts.getLiquidityForAmounts(\n            sqrtprice,\n            TickMath.getSqrtRatioAtTick(positionAlt.tickLower),\n            TickMath.getSqrtRatioAtTick(positionAlt.tickUpper),\n            bal0,\n            bal1\n        );\n\n        // Flip minting to true and call the pool to mint the liquidity.\n        if (liquidity > 0) {\n            minting = true;\n            IKittenswapV3Pool(pool).mint(address(this), positionAlt.tickLower, positionAlt.tickUpper, liquidity, \"Beefy Alt\");\n        }\n    }\n```\n\nThis can happen because, inside `_addLiquidity`, the `_onlyCalmPeriods` check is skipped as long as the price remains within the `positionMain` ticks.\n\n## Recommendations\n\nAdd `onlyCalmPeriods` modifier to `_addLiquidity`.",
+    "contest_id": "",
+    "contest_link": "",
+    "contest_prize_txt": "",
+    "finders_count": 1,
+    "firm_logo_square": "Pashov_square.png",
+    "firm_name": "Pashov Audit Group",
+    "general_score": 5,
+    "github_link": "",
+    "id": "58277",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Pashov Audit Group"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Sandwich Attack"
+        }
+      }
+    ],
+    "kind": "MARKDOWN",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "3115",
+    "protocol_name": "Hyperbloom_2025-06-24",
+    "protocols_protocol": {
+      "name": "Hyperbloom_2025-06-24",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4.5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-01-withdraw-operation-is-prone-to-sandwich-attacks-pashov-audit-group-none-hyperbloom_2025-06-24-markdown",
+    "source_link": "https://github.com/pashov/audits/blob/master/team/md/Hyperbloom-security-review_2025-06-24.md",
+    "sponsor_link": "",
+    "sponsor_name": null,
+    "summary": "\nThe bug report discusses a potential issue in the `withdraw` operation of two strategies, `StrategyPassiveManagerHyperswap` and `StrategyPassiveManagerKittenswap`. The issue occurs when the `_onlyCalmPeriods` check is skipped, allowing an attacker to manipulate the price and exploit the strategy. This can happen if the attacker deposits a small amount, waits for the next block, performs a swap to manipulate the price, and then calls `withdraw` to trigger `_removeLiquidity` and `_addLiquidity`. To fix this, the report recommends adding the `onlyCalmPeriods` modifier to the `_addLiquidity` function.",
+    "title": "[M-01] `withdraw` operation is prone to sandwich attacks"
+  }
+}

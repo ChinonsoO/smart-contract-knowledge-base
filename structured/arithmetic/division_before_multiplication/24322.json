@@ -1,0 +1,56 @@
+{
+  "entry_id": "arithmetic/division_before_multiplication#24322",
+  "category": "arithmetic",
+  "subcategory": "division_before_multiplication",
+  "vulnerability_pattern": "Using the wrong supply denominator in arithmetic pricing (selecting a nominal token total supply instead of an adjusted/virtual/actual supply), causing systematic mispricing due to division before subsequent multiplications/assumptions",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Incorrect USD price for LP token leading to wrong valuations and downstream decisions (no direct on-chain loss quantified in finding)",
+    "date": "2023-07",
+    "severity": "MEDIUM",
+    "entry_function": "getPrice",
+    "steps": [
+      "A pricing oracle computes LP token price by deriving pool invariant/value and dividing by a supply figure.",
+      "The implementation always uses `totalSupply` as the divisor, even for pool types where effective supply should be `getActualSupply` or `getVirtualSupply` due to pre-minted tokens/protocol fees.",
+      "Because `totalSupply` does not reflect the adjusted supply, the division produces an incorrect per-token price, which is then used as the final quoted USD value and can mislead integrations relying on it."
+    ],
+    "code_snippet": "WeightedBPTOracle.getPrice uses `totalSupply` at https://github.com/sherlock-audit/2023-07-blueberry/blob/main/blueberry-core/contracts/oracle/WeightedBPTOracle.sol#L71-L73"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The LP/pool token has pre-minted BPT and/or accrued protocol fees such that adjusted supply differs from `totalSupply` (i.e., `getActualSupply`/`getVirtualSupply` would return a different value).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Consumers must rely on the oracle's `getPrice` output for valuation decisions (e.g., collateral checks, accounting, UI quotes).",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Material impact occurs only if the price discrepancy is large enough to change thresholds/decisions (e.g., risk parameters, perceived value).",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The oracle computes a per-LP price by dividing some pool value measure by a supply figure, so choosing the correct denominator is critical.",
+    "Balancer pool types expose different supply functions because `totalSupply` may not represent the economically relevant circulating/adjusted supply.",
+    "Always using `totalSupply` in cases with pre-minted tokens/protocol fees makes the division yield a systematically wrong per-token result.",
+    "This wrong arithmetic output propagates to downstream systems as an incorrect USD price, causing incorrect assumptions/valuations."
+  ],
+  "metadata": {
+    "solodit_id": "24322",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 4,
+    "tags": [
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T17:52:58.210746+00:00",
+    "title": "M-2: `getPrice` in `WeightedBPTOracle.sol`  uses `totalSupply` for price calculations which can lead to wrong results",
+    "impact": "MEDIUM"
+  }
+}

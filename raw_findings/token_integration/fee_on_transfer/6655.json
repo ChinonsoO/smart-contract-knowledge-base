@@ -1,0 +1,124 @@
+{
+  "assignment": {
+    "category": "token_integration",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "token_integration.fee_on_transfer"
+    ],
+    "subcategory": "fee_on_transfer"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/153 \n\n## Found by \ntsvetanovv, rvierdiiev, Avci, obront, chaduke, berndartmueller, Breeje\n\n## Summary\n\nThe protocol seems to be intentionally catering to fee on transfer tokens by measuring token balances before and after transfers to determine the value received. However, the mechanism to pay the full debt will not succeed in paying off the debt if it is used with a fee on transfer token.\n\n## Vulnerability Detail\n\nThe protocol is clearly designed to ensure it is compatible with fee on transfer tokens. For example, all functions that receive tokens check the balance before and after, and calculate the difference between these values to measure tokens received:\n```solidity\nfunction doERC20TransferIn(address token, uint256 amountCall)\n    internal\n    returns (uint256)\n{\n    uint256 balanceBefore = IERC20Upgradeable(token).balanceOf(\n        address(this)\n    );\n    IERC20Upgradeable(token).safeTransferFrom(\n        msg.sender,\n        address(this),\n        amountCall\n    );\n    uint256 balanceAfter = IERC20Upgradeable(token).balanceOf(\n        address(this)\n    );\n    return balanceAfter - balanceBefore;\n}\n```\n\nThere is another feature of the protocol, which is that when loans are being repaid, the protocol gives the option of passing `type(uint256).max` to pay your debt in full:\n```solidity\nif (amountCall == type(uint256).max) {\n    amountCall = oldDebt;\n}\n```\nHowever, these two features are not compatible. If a user paying off fee on transfer tokens passes in `type(uint256).max` to pay their debt in full, the full amount of their debt will be calculated. But when that amount is transferred to the contract, the amount that the result increases will be slightly less. As a result, the user will retain some balance that is not paid off.\n\n## Impact\n\nThe feature to allow loans to be paid in full will silently fail when used with fee on transfer tokens, which may trick users into thinking they have completely paid off their loans, and accidentally maintaining a balance.\n\n## Code Snippet\n\nhttps://github.com/sherlock-audit/2023-02-blueberry/blob/main/contracts/BlueBerryBank.sol#L760-L775\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nI understand that it would be difficult to implement a mechanism to pay fee on transfer tokens off in full. That adds a lot of complexity that is somewhat fragile.\n\nThe issue here is that the failure is silent, so that users request to pay off their loan in full, get confirmation, and may not realize that the loan still has an outstanding balance with interest accruing.\n\nTo solve this, there should be a confirmation that any user who passes `type(uint256).max` has paid off their debt in full. Otherwise, the function should revert, so that users paying fee on transfer tokens know that they cannot use the \"pay in full\" feature and must specify the correct amount to get their outstanding balance down to zero.",
+    "contest_id": "41",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/41",
+    "contest_prize_txt": "50000 USDC",
+    "finders_count": 7,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 4,
+    "github_link": "https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/153",
+    "id": "6655",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Avci"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "tsvetanovv"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "berndartmueller"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "chaduke"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Breeje"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "rvierdiiev"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "obront"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Fee On Transfer"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "32",
+    "protocol_name": "Blueberry",
+    "protocols_protocol": {
+      "name": "Blueberry",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Leveraged Farming"
+          },
+          "score": 1
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-8-complete-debt-size-is-not-paid-off-for-fee-on-transfer-tokens-but-users-arent-warned-sherlock-blueberry-blueberry-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Blueberry",
+    "summary": "\nThis bug report is about the protocol of a loan repayment system that is not compatible with fee on transfer tokens. When users pass the maximum value to pay off their loan in full, the protocol does not warn them that the debt will not be paid off completely. This could lead to users mistakenly thinking that their debt is paid off, when in fact, there is still an outstanding balance with interest accruing. The bug was found by tsvetanovv, rvierdiiev, Avci, obront, chaduke, berndartmueller, and Breeje, and was manually reviewed. To solve this issue, the protocol should provide a confirmation that any user who passes the maximum value has paid off their debt in full, or the function should revert so that users paying fee on transfer tokens know that they cannot use the \"pay in full\" feature and must specify the correct amount to get their outstanding balance down to zero.",
+    "title": "M-8: Complete debt size is not paid off for fee on transfer tokens, but users aren't warned"
+  }
+}

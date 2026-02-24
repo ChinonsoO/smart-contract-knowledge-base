@@ -1,0 +1,67 @@
+{
+  "entry_id": "dos/griefing#7286",
+  "category": "dos",
+  "subcategory": "griefing",
+  "vulnerability_pattern": "Unrestricted identifier minting leading to griefing through primary key collision",
+  "exploit_instance": {
+    "protocol": "Astaria",
+    "loss": "Denial of service of vault buyout operations, theft of interest payments, unauthorized protocol participation",
+    "date": "N/A",
+    "severity": "HIGH",
+    "entry_function": "LienToken.buyoutLien",
+    "steps": [
+      "Vault prepares buyout transaction with specific refinance parameters to replace an existing lien with improved terms",
+      "Attacker monitors mempool for pending buyouts or independently constructs valid refinance parameters satisfying protocol constraints",
+      "Attacker calls buyoutLien with vault's intended lien terms but substitutes their own address as the receiver parameter",
+      "Protocol mints new lien ID to attacker, consuming the deterministic identifier derived from the parameter hash",
+      "Vault's legitimate buyout transaction reverts upon attempting to mint the already-existing identifier, blocking the refinance"
+    ],
+    "code_snippet": "LienActionBuyout({\n    incoming: incomingTerms,\n    position: position,\n    encumber: ILienToken.LienActionEncumber({\n        collateralId: collateralId,\n        amount: incomingTerms.lienRequest.amount,\n        receiver: msg.sender, // attacker address\n        lien: ILienToken.Lien({\n            token: address(s.WETH),\n            vault: incomingTerms.lienRequest.strategy.vault,\n            strategyRoot: incomingTerms.lienRequest.merkle.root,\n            collateralId: collateralId,\n            details: details\n        }),\n        stack: stack\n    })\n})"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "No caller authorization or vault registration check on buyoutLien function",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must possess and transfer sufficient WETH to cover the buyout amount bi",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Refinance parameters must satisfy isValidRefinance checks (rate reduction or duration extension)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attacker must execute before legitimate vault transaction when frontrunning",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The buyoutLien function is externally callable without vault registration or signature validation on params.incoming",
+    "New lien identifiers are deterministically generated from keccak256 hashes of encoded parameters including receiver address",
+    "An attacker can satisfy refinance validation constraints (interest rate, duration, collateral state) independently with sufficient capital",
+    "Minting a lien ID with specific parameters prevents any subsequent minting of the same deterministic identifier",
+    "This creates a griefing vector where attackers block legitimate vault operations while capturing payment rights and protocol participation"
+  ],
+  "metadata": {
+    "solodit_id": "7286",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Astaria-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Access Control",
+      "Business Logic",
+      "DOS"
+    ],
+    "ingested_at": "2026-02-18T23:45:58.789863+00:00",
+    "title": "VaultImplementation.buyoutLien can be DoSed by calls to LienToken.buyoutLien",
+    "impact": "HIGH"
+  }
+}

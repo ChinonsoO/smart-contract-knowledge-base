@@ -1,0 +1,237 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="governance" subcategory="veto_bypass">
+  <vulnerability category="governance" subcategory="veto_bypass">
+    <pattern>Double Counting in Delegation Accounting</pattern>
+    <exploit>
+      <protocol>FrankenDAO</protocol>
+      <loss>None reported</loss>
+      <date>2022-11</date>
+      <severity>HIGH</severity>
+      <entry_function>delegate</entry_function>
+      <steps>
+        <step index="1">User delegates voting power to an external address, triggering removal of their community voting power from the total</step>
+        <step index="2">User retains partial token voting power or the delegatee already possesses voting power</step>
+        <step index="3">User subsequently delegates back to themselves, triggering addition of community voting power without checking if already counted</step>
+        <step index="4">Total community voting power becomes corrupted through double-counting or incorrect subtraction</step>
+      </steps>
+      <code_snippet>    tokenVotingPower[currentDelegate] -= amount;
+    tokenVotingPower[_delegatee] += amount; 
+
+    // If a user is delegating back to themselves, they regain their community voting power, so adjust totals up
+    if (_delegator == _delegatee) {
+      _updateTotalCommunityVotingPower(_delegator, true);
+
+    // If a user delegates away their votes, they forfeit their community voting power, so adjust totals down
+    } else if (currentDelegate == _delegator) {
+      _updateTotalCommunityVotingPower(_delegator, false);
+    }</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Delegator must possess non-zero token voting power</precondition>
+      <precondition type="state" level="REQUIRED">Delegation operation transitions between self-delegation and external delegation</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Any address can invoke the delegation function</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The contract tracks global totalCommunityVotingPower separately from individual tokenVotingPower balances</step>
+      <step index="2">When delegation occurs, the logic updates individual balances but applies global total updates based solely on delegation direction</step>
+      <step index="3">The conditional checks only verify if delegator equals delegatee or if currentDelegate equals delegator, without checking existing balance states</step>
+      <step index="4">This permits double-counting when adding power that was never removed, or removing power that still exists due to partial delegations</step>
+      <step index="5">The corrupted total affects governance mechanisms relying on accurate voting power calculations</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3589</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-11-frankendao-judging/issues/91</source_link>
+      <quality_score>4</quality_score>
+      <tags>DAO</tags>
+      <ingested_at>2026-02-19T00:53:34.334246+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="governance" subcategory="veto_bypass">
+    <pattern>Mutable Parameter-Dependent Add/Subtract Mismatch</pattern>
+    <exploit>
+      <protocol>FrankenDAO</protocol>
+      <loss>Permanent denial of service on unstaking (locked NFTs) or residual voting power inflation</loss>
+      <date>2022-11</date>
+      <severity>HIGH</severity>
+      <entry_function>Staking.unstake()</entry_function>
+      <steps>
+        <step index="1">Admin configures mutable parameters (baseVotes=20, monsterMultiplier=50) that dynamically determine NFT voting power</step>
+        <step index="2">User stakes NFT (tokenId &gt;= 10000), contract calculates voting power as 10 using current parameters and increases user's voting balance</step>
+        <step index="3">Admin updates monsterMultiplier to 60, increasing the calculated voting power for the same NFT to 12</step>
+        <step index="4">User attempts to unstake NFT, contract recalculates voting power using new parameters (12) and attempts to decrease user's balance</step>
+        <step index="5">Transaction reverts due to uint underflow because subtraction amount (12) exceeds original addition amount (10), permanently locking the staked asset</step>
+      </steps>
+      <code_snippet>function getTokenVotingPower(uint _tokenId) public view returns (uint) {
+  uint multiplier = _tokenId &lt; 10_000 ? PERCENT : monsterMultiplier;
+  return ((baseVotes * multiplier) / PERCENT) + stakedTimeBonus[_tokenId] + evilBonus(_tokenId);
+}
+// In _unstake():
+_decreaseVotingPower(getTokenVotingPower(_tokenId));</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Mutable governance parameters affecting voting power calculations must be modified between stake and unstake operations</precondition>
+      <precondition type="state" level="REQUIRED">User must hold an NFT whose voting power calculation depends on the modified parameters (e.g., non-genesis tokens subject to multiplier changes)</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Privileged admin capability to update baseVotes or monsterMultiplier must be available</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Identify that voting power is calculated dynamically using mutable storage variables (monsterMultiplier, baseVotes) rather than cached values</step>
+      <step index="2">Observe that staking adds voting power based on real-time calculation of getTokenVotingPower()</step>
+      <step index="3">Observe that unstaking subtracts voting power using a fresh real-time calculation of getTokenVotingPower() with potentially different parameters</step>
+      <step index="4">Deduce that if configuration parameters increase between stake and unstake, the subtraction amount exceeds the original addition amount</step>
+      <step index="5">Conclude this mismatch causes uint underflow revert in _decreaseVotingPower, resulting in permanent asset lock or accounting corruption</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3590</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-11-frankendao-judging/issues/70</source_link>
+      <quality_score>5</quality_score>
+      <tags>Add/Subtract Match, DAO</tags>
+      <ingested_at>2026-02-19T00:54:37.485324+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="governance" subcategory="veto_bypass">
+    <pattern>Unvalidated Zero-Weight Vote Enabling Economic Drain</pattern>
+    <exploit>
+      <protocol>FrankenDAO</protocol>
+      <loss>Drain of gas refund vault</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>Governance._castVote</entry_function>
+      <steps>
+        <step index="1">Attacker identifies a proposal in Active state</step>
+        <step index="2">Attacker calls castVote from an address with zero voting power (staking.getVotes returns 0)</step>
+        <step index="3">Contract processes vote, updates state (receipts, community scores), and issues gas refund</step>
+        <step index="4">Attacker repeats with numerous addresses to exhaust the refund pool</step>
+      </steps>
+      <code_snippet>function _castVote(address _voter, uint256 _proposalId, uint8 _support) internal returns (uint) {
+    if (state(_proposalId) != ProposalState.Active) revert InvalidStatus();
+    if (_support &gt; 2) revert InvalidInput();
+    Proposal storage proposal = proposals[_proposalId];
+    Receipt storage receipt = proposal.receipts[_voter];
+    if (receipt.hasVoted) revert AlreadyVoted();
+    uint24 votes = (staking.getVotes(_voter)).toUint24();
+    // Missing check: if (votes == 0) revert NoVotes();
+    if (_support == 0) {
+        proposal.againstVotes = proposal.againstVotes + votes;
+    } else if (_support == 1) {
+        proposal.forVotes = proposal.forVotes + votes;
+    } else if (_support == 2) {
+        proposal.abstainVotes = proposal.abstainVotes + votes;
+    }
+    receipt.hasVoted = true;
+    ++totalCommunityScoreData.votes;
+    ++userCommunityScoreData[_voter].votes;
+    return votes;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Proposal must be in Active state</precondition>
+      <precondition type="state" level="REQUIRED">Caller has not already voted on the target proposal</precondition>
+      <precondition type="economic" level="REQUIRED">Caller has zero voting power</precondition>
+      <precondition type="economic" level="REQUIRED">Gas refund vault contains sufficient funds</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The _castVote function retrieves voter weight via staking.getVotes() but fails to validate that votes &gt; 0 before proceeding</step>
+      <step index="2">State updates (marking receipt.hasVoted, incrementing community scores) execute regardless of vote weight being zero</step>
+      <step index="3">Gas refund mechanism triggers per transaction without checking if the vote carried actual governance weight</step>
+      <step index="4">Attacker exploits this by creating Sybil addresses to claim repeated refunds, draining the vault without contributing meaningful votes</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3597</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-11-frankendao-judging/issues/25</source_link>
+      <quality_score>5</quality_score>
+      <tags>DAO, Vote</tags>
+      <ingested_at>2026-02-19T00:55:25.892612+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="governance" subcategory="veto_bypass">
+    <pattern>delegation_lock_via_continuous_proposals</pattern>
+    <exploit>
+      <protocol>FrankenDAO</protocol>
+      <loss>DoS - permanent locking of user funds and voting rights, preventing unstaking or redelegation</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>lockedWhileVotesCast modifier (applied to unstake and delegate functions)</entry_function>
+      <steps>
+        <step index="1">Victim delegates their voting power to a malicious attacker-controlled address</step>
+        <step index="2">Attacker creates a governance proposal or casts a vote on an existing active proposal, triggering the lock condition</step>
+        <step index="3">Victim attempts to unstake tokens or delegate to a different address, but the transaction reverts due to the active proposal check</step>
+        <step index="4">Attacker maintains a continuous stream of active proposals (using secondary accounts to alternate) to ensure the lock never expires</step>
+        <step index="5">Victim remains indefinitely trapped, unable to exit the staking contract or change their delegation</step>
+      </steps>
+      <code_snippet>modifier lockedWhileVotesCast() {
+  uint[] memory activeProposals = governance.getActiveProposals();
+  for (uint i = 0; i &lt; activeProposals.length; i++) {
+    if (governance.getReceipt(activeProposals[i], getDelegate(msg.sender)).hasVoted) revert TokenLocked();
+    (, address proposer,) = governance.getProposalData(activeProposals[i]);
+    if (proposer == getDelegate(msg.sender)) revert TokenLocked();
+  }
+  _;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">At least one proposal must be active in the governance system at all times</precondition>
+      <precondition type="state" level="REQUIRED">The delegate (attacker) must be the proposer of an active proposal OR must have voted on an active proposal</precondition>
+      <precondition type="timing" level="REQUIRED">Attacker must ensure no time gaps exist between active proposals to maintain perpetual lock</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Attacker must possess sufficient delegated voting power to meet proposal creation threshold</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The protocol implements vote delegation without checkpointing, allowing users to delegate staking power to other addresses</step>
+      <step index="2">A protective modifier prevents unstaking and redelegation when the delegate has participated in any active proposal (as voter or proposer)</step>
+      <step index="3">This creates a conditional lock on delegatee assets that is controlled entirely by the delegate's governance actions</step>
+      <step index="4">A malicious delegate can exploit this by ensuring continuous active participation to maintain the lock state indefinitely</step>
+      <step index="5">This results in a griefing attack where delegatees lose sovereignty over their tokens and cannot exit the system</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3598</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-11-frankendao-judging/issues/23</source_link>
+      <quality_score>5</quality_score>
+      <tags>DAO, Delegate</tags>
+      <ingested_at>2026-02-19T00:56:05.368574+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="governance" subcategory="veto_bypass">
+    <pattern>Incomplete State Rollback on Governance Veto</pattern>
+    <exploit>
+      <protocol>FrankenDAO</protocol>
+      <loss>Reputation score inflation; malicious proposer retains undeserved community voting power bonuses after veto</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>veto(uint256 _proposalId)</entry_function>
+      <steps>
+        <step index="1">Attacker submits proposal to governance contract, triggering increment of proposalsCreated counter in userCommunityScoreData</step>
+        <step index="2">Proposal accumulates sufficient votes and transitions to Queued state, triggering increment of proposalsPassed counter</step>
+        <step index="3">Guardian identifies proposal as malicious and invokes veto() to nullify the proposal</step>
+        <step index="4">Veto function updates proposal state to vetoed but omits decrement operations for proposalsCreated and proposalsPassed counters</step>
+        <step index="5">Attacker retains permanent reputation bonuses despite the proposal being vetoed, enabling reputation farming</step>
+      </steps>
+      <code_snippet>function veto(uint256 _proposalId) external onlyGuardian {
+    Proposal storage proposal = proposals[_proposalId];
+    require(state(_proposalId) != ProposalState.Executed, &quot;Already executed&quot;);
+    proposal.vetoed = true;
+    emit ProposalVetoed(_proposalId);
+    // Missing: decrement userCommunityScoreData[proposal.proposer].proposalsCreated
+    // Missing: decrement userCommunityScoreData[proposal.proposer].proposalsPassed
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Proposal must have reached Queued state to have incremented proposalsPassed counter</precondition>
+      <precondition type="state" level="REQUIRED">Proposal must have been created and verified to have incremented proposalsCreated counter</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Caller must possess Guardian or veto authority role to execute veto function</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Proposal must have passed voting threshold to accrue proposalsPassed bonuses</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Governance protocols incentivize participation by tracking proposer reputation through metrics like proposalsCreated and proposalsPassed, which contribute to community voting power calculations</step>
+      <step index="2">The veto mechanism serves as an emergency brake to nullify malicious or dangerous proposals that have successfully passed through the standard governance process</step>
+      <step index="3">When a proposal is vetoed, the protocol intention is to completely neutralize all effects of that proposal, including any benefits or reputation gains accrued by the malicious proposer</step>
+      <step index="4">The vulnerability arises from a state synchronization error where the veto function updates the proposal's vetoed flag but fails to reverse the accounting operations that incremented the proposer's reputation scores</step>
+      <step index="5">This incomplete state transition allows attackers to farm reputation scores by submitting proposals that will be vetoed, undermining the integrity of the governance reputation system and potentially gaining undue influence in future votes</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5670</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-11-frankendao-judging/issues/9</source_link>
+      <quality_score>4</quality_score>
+      <tags>Veto</tags>
+      <ingested_at>2026-02-19T00:56:58.443271+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

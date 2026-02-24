@@ -1,0 +1,224 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="price_manipulation" subcategory="l2_sequencer_downtime">
+  <vulnerability category="price_manipulation" subcategory="l2_sequencer_downtime">
+    <pattern>Missing Sequencer Uptime Validation in L2 Price Oracles</pattern>
+    <exploit>
+      <protocol>Sentiment</protocol>
+      <loss>Potential bad debt from undercollateralized positions</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>getPrice(address)</entry_function>
+      <steps>
+        <step index="1">L2 sequencer enters downtime, preventing oracle updates while L1→L2 message ingestion continues</step>
+        <step index="2">Collateral asset price decreases significantly while oracle retains stale (higher) value</step>
+        <step index="3">Attacker submits transaction directly to L1 optimistic rollup contract to force L2 execution</step>
+        <step index="4">Oracle returns stale price due to missing sequencer status validation</step>
+        <step index="5">Protocol calculates borrowing capacity using inflated collateral value, issuing excessive debt</step>
+      </steps>
+      <code_snippet>function getPrice(address token) external view override returns (uint) {
+    // Missing check: if (!isSequencerActive()) revert Errors.L2SequencerUnavailable();
+    uint stEthPrice = stEthPriceFeed.latestAnswer();
+    return convertToEth(stEthPrice);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">L2 sequencer is inactive or down (answer == 1 or within grace period)</precondition>
+      <precondition type="access" level="REQUIRED">User can submit transactions via L1 optimistic rollup contract bypassing L2 downtime</precondition>
+      <precondition type="economic" level="REQUIRED">Price deviation between stale oracle value and actual market price exceeds liquidation threshold</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Chainlink price feeds on L2 networks rely on the centralized sequencer to post aggregated price updates</step>
+      <step index="2">When the sequencer halts, oracle contracts retain the last posted price indefinitely, creating stale data</step>
+      <step index="3">Optimistic rollup architectures permit users to enqueue transactions through L1 contracts that are executed when L2 resumes, or force inclusion via message passing</step>
+      <step index="4">Without validating sequencer uptime before consuming oracle data, the protocol treats stale prices as current market rates</step>
+      <step index="5">This temporal arbitrage allows borrowers to collateralize at outdated high valuations or liquidators to profit from outdated low valuations, destabilizing the lending pool</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3545</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-11-sentiment-judging/issues/3</source_link>
+      <quality_score>5</quality_score>
+      <tags>Arbitrum, Chainlink, L2 Sequencer</tags>
+      <ingested_at>2026-02-19T01:37:37.896944+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="l2_sequencer_downtime">
+    <pattern>Missing L2 sequencer uptime validation when consuming Chainlink price feeds</pattern>
+    <exploit>
+      <protocol>Yieldfi</protocol>
+      <loss>N/A (Potential stale price exploitation)</loss>
+      <date>N/A</date>
+      <severity>MEDIUM</severity>
+      <entry_function>fetchExchangeRate</entry_function>
+      <steps>
+        <step index="1">L2 sequencer (Arbitrum/Optimism) goes down, halting block production and preventing oracle price updates</step>
+        <step index="2">OracleAdapter queries latestRoundData which returns stale price data with a recent timestamp, passing standard staleness checks</step>
+        <step index="3">Attacker submits transaction via L1 delayed inbox or exploits price discrepancy upon sequencer restart</step>
+        <step index="4">Protocol executes financial operations using stale exchange rate, enabling unfair liquidations or borrowing at incorrect prices</step>
+      </steps>
+      <code_snippet>function fetchExchangeRate(address token) external view override returns (uint256) {
+    address oracle = oracles[token];
+    require(oracle != address(0), &quot;Oracle not set&quot;);
+
+    (, /* uint80 roundId */ int256 answer, , /* uint256 startedAt */ uint256 updatedAt /* uint80 answeredInRound */, ) = IOracle(oracle).latestRoundData();
+
+    require(answer &gt; 0, &quot;Invalid price&quot;);
+    require(updatedAt &gt; 0, &quot;Round not complete&quot;);
+    require(block.timestamp - updatedAt &lt; staleThreshold, &quot;Stale price&quot;);
+
+    // Get decimals and normalize to 1e18 (PINT)
+    uint8 decimals = IOracle(oracle).decimals();
+
+    if (decimals &lt; 18) {
+        return uint256(answer) * (10 ** (18 - decimals));
+    } else if (decimals &gt; 18) {
+        return uint256(answer) / (10 ** (decimals - 18));
+    } else {
+        return uint256(answer);
+    }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">L2 sequencer is offline or experiencing downtime</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">Significant price movement occurs during sequencer downtime creating arbitrage opportunity</precondition>
+      <precondition type="access" level="REQUIRED">Attacker can submit transactions from L1 via delayed inbox or interact immediately upon sequencer restart</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">L2 networks rely on centralized sequencers to order transactions and trigger Chainlink oracle updates on L2</step>
+      <step index="2">When the sequencer is down, oracle heartbeat updates cease but the last reported price remains accessible via latestRoundData</step>
+      <step index="3">Standard staleness checks comparing block.timestamp against updatedAt fail to detect sequencer downtime because L2 block time stops advancing or the difference remains within threshold</step>
+      <step index="4">The Chainlink sequencer uptime feed provides explicit status of the sequencer health, which must be validated before trusting oracle data</step>
+      <step index="5">Without this validation, protocols cannot distinguish between genuinely fresh prices and stale prices frozen during an outage, leading to potential exploitation during market volatility</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>55542</solodit_id>
+      <source_link>https://github.com/solodit/solodit_content/blob/main/reports/Cyfrin/2025-04-24-cyfrin-yieldfi-v2.0.md</source_link>
+      <quality_score>4</quality_score>
+      <tags>L2 Sequencer</tags>
+      <ingested_at>2026-02-19T01:38:19.397332+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="l2_sequencer_downtime">
+    <pattern>State-commitment-bound withdrawal proving with same-index replay restriction causing permanent lockup on output root replacement</pattern>
+    <exploit>
+      <protocol>Optimism</protocol>
+      <loss>Permanent lock of withdrawal funds; inability to finalize withdrawals leading to stuck tokens on L2</loss>
+      <date>2023-01</date>
+      <severity>MEDIUM</severity>
+      <entry_function>proveWithdrawalTransaction</entry_function>
+      <steps>
+        <step index="1">User initiates withdrawal transaction on L2 and waits for it to be included in an L2 block</step>
+        <step index="2">Proposer submits output root to L1 oracle containing the L2 block with the withdrawal transaction</step>
+        <step index="3">User calls proveWithdrawalTransaction on L1, creating a provenWithdrawals entry bound to a specific l2OutputIndex</step>
+        <step index="4">Challenger successfully challenges and deletes the faulty or malicious output root from L2OutputOracle</step>
+        <step index="5">Proposer submits a replacement output root at the same index containing different L2 state without the withdrawal transaction</step>
+        <step index="6">User attempts to reprove the withdrawal against the new output root but transaction reverts due to l2OutputIndex mismatch check</step>
+        <step index="7">Withdrawal becomes permanently unfinalizable as the proof cannot be migrated to a new output index, locking funds indefinitely</step>
+      </steps>
+      <code_snippet>require(
+    provenWithdrawal.timestamp == 0 ||
+        (_l2OutputIndex == provenWithdrawal.l2OutputIndex &amp;&amp;
+            outputRoot != provenWithdrawal.outputRoot),
+    &quot;OptimismPortal: withdrawal hash has already been proven&quot;
+);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">provenWithdrawals mapping must contain an existing proof entry with non-zero timestamp for the withdrawal hash</precondition>
+      <precondition type="access" level="REQUIRED">Proposer role must be capable of submitting arbitrary output roots or compromised to propose replacement blocks excluding the withdrawal</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">Challenge period must allow output root replacement to occur before the withdrawal finalize cooldown completes</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">L2 withdrawal proving requires binding to a specific L2 output index to prevent malicious users from infinitely resetting the withdrawal countdown timer</step>
+      <step index="2">The contract restricts reproving to only the same output index when the output root changes, preventing migration of proofs to different indices</step>
+      <step index="3">When an output root is challenged and replaced, the proposer may submit a new root representing different L2 state that excludes the withdrawal transaction</step>
+      <step index="4">The reproving restriction prevents the user from re-proving the withdrawal against a future output index where the transaction legitimately exists</step>
+      <step index="5">This creates an irreversible denial of service where the specific withdrawal hash can never be finalized and the associated funds remain permanently locked in the bridge</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6509</solodit_id>
+      <source_link>https://app.sherlock.xyz/audits/contests/38</source_link>
+      <quality_score>5</quality_score>
+      <tags>Optimism</tags>
+      <ingested_at>2026-02-19T01:39:07.107460+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="l2_sequencer_downtime">
+    <pattern>Missing L2 Sequencer Uptime Validation in Oracle Price Feeds</pattern>
+    <exploit>
+      <protocol>Bond Protocol</protocol>
+      <loss>Price manipulation leading to unfair trading advantage and potential protocol insolvency</loss>
+      <date>2023-02</date>
+      <severity>MEDIUM</severity>
+      <entry_function>_validateAndGetPrice</entry_function>
+      <steps>
+        <step index="1">L2 sequencer enters downtime state, halting state updates while allowing L1-to-L2 transaction queueing</step>
+        <step index="2">Real market price of the referenced asset diverges significantly from the last Chainlink price reported on L2</step>
+        <step index="3">Attacker submits transaction via L1 delayed inbox or executes immediately upon sequencer recovery</step>
+        <step index="4">Oracle validation accepts stale price because the updatedAt timestamp remains within the updateThreshold window</step>
+        <step index="5">Attacker executes trade, loan, or redemption at the stale price to extract value from the protocol</step>
+      </steps>
+      <code_snippet>(uint80 roundId, int256 priceInt, , uint256 updatedAt, uint80 answeredInRound) = feed_.latestRoundData();</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">L2 sequencer must be offline or experiencing downtime</precondition>
+      <precondition type="timing" level="REQUIRED">Sequencer downtime duration must be shorter than the price feed updateThreshold to pass timestamp validation</precondition>
+      <precondition type="economic" level="REQUIRED">Real market price must deviate sufficiently from the stale oracle price to create exploitable arbitrage</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Chainlink price feeds on Layer 2 networks require the sequencer to be online to relay price updates from L1 to L2</step>
+      <step index="2">During sequencer downtime, the price feed contract returns the last known price value but the timestamp stops updating</step>
+      <step index="3">The existing validation logic only verifies that updatedAt is within a threshold of block.timestamp, which erroneously passes if the downtime is brief</step>
+      <step index="4">Without an explicit check of the sequencer uptime feed, the contract cannot distinguish between legitimately fresh prices and stale prices frozen during downtime</step>
+      <step index="5">This validation gap allows malicious actors to exploit price discrepancies that exist during the sequencer downtime window</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6689</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-02-bond-judging/issues/1</source_link>
+      <quality_score>4</quality_score>
+      <tags>Chainlink, L2 Sequencer, Oracle</tags>
+      <ingested_at>2026-02-19T01:39:51.114195+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="price_manipulation" subcategory="l2_sequencer_downtime">
+    <pattern>Unrestricted Multiple State Transitions Per Block</pattern>
+    <exploit>
+      <protocol>Optimism Drippie</protocol>
+      <loss>Frontrunning of administrative actions (archive/withdraw), potential multiple unauthorized value extractions</loss>
+      <date>N/A</date>
+      <severity>Medium</severity>
+      <entry_function>drip()</entry_function>
+      <steps>
+        <step index="1">Attacker identifies a drip configuration where state.config.interval is set to 0</step>
+        <step index="2">Attacker executes multiple drip calls within a single block via reentrancy or Flashbots bundles</step>
+        <step index="3">Attacker frontruns the owner's archive or withdraw transaction, blocking administrative intervention or extracting value multiple times before the owner can react</step>
+      </steps>
+      <code_snippet>function create(string memory _name, DripConfig memory _config) external onlyOwner {
+    require(
+        drips[_name].status == DripStatus.NONE,
+        &quot;Drippie: drip with that name already exists&quot;
+    );
+    // Vulnerable: Missing check for interval == 0 allows multiple drips per block
+    DripState storage state = drips[_name];
+    state.config.interval = _config.interval;
+    // ...
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">drip configuration interval equals 0</precondition>
+      <precondition type="access" level="REQUIRED">ability to submit multiple transactions or reenter within a single block</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">owner administrative transaction is pending in mempool</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The drip execution logic permits multiple calls per block when the interval configuration is set to zero</step>
+      <step index="2">Zero interval removes temporal restrictions, enabling both reentrant calls and Flashbots bundle packing of multiple transactions</step>
+      <step index="3">Attackers can exploit this concurrent execution capability to frontrun owner attempts to archive drips or withdraw assets</step>
+      <step index="4">The default allowance of this behavior without explicit opt-in creates misconfiguration risks, particularly via JavaScript type coercion</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6888</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/OptimismDrippie-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Optimism</tags>
+      <ingested_at>2026-02-19T01:40:31.700807+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

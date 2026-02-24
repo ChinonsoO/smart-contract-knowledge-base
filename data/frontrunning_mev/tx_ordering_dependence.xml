@@ -1,0 +1,1264 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="frontrunning_mev" subcategory="tx_ordering_dependence">
+  <vulnerability category="frontrunning_mev" subcategory="tx_ordering_dependence">
+    <pattern>Frontrunning of Vault Rebalancing Operations for Yield Extraction</pattern>
+    <exploit>
+      <protocol>Rubicon</protocol>
+      <loss>Partial theft of pending rebalancing yields (50% of rebalancing amount in demonstrated case)</loss>
+      <date>2022-05</date>
+      <severity>HIGH</severity>
+      <entry_function>rebalancePair()</entry_function>
+      <steps>
+        <step index="1">Monitor mempool for pending rebalancePair() transaction from strategist</step>
+        <step index="2">Frontrun with deposit() to acquire vault shares at pre-rebalance price</step>
+        <step index="3">Allow rebalancePair() to execute, transferring pending assets into vault and increasing share value</step>
+        <step index="4">Backrun with withdraw() to redeem shares at inflated post-rebalance price</step>
+      </steps>
+      <code_snippet>function underlyingBalance() public view returns (uint256) {
+    uint256 _pool = IERC20(underlyingToken).balanceOf(address(this));
+    return _pool.add(outstandingAmount);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault must hold pending assets awaiting rebalancing that are excluded from share price calculation</precondition>
+      <precondition type="timing" level="REQUIRED">Rebalance transaction must be visible in mempool before execution</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker must possess sufficient capital to deposit meaningful percentage of total shares</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Vault permits deposit and withdrawal operations within the same block</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The underlyingBalance() function calculates share price using only current token balance and outstandingAmount, omitting pending rebalancing assets</step>
+      <step index="2">When rebalancePair() executes, it transfers pending assets to the vault without minting corresponding shares, causing a sudden price-per-share increase</step>
+      <step index="3">Depositing immediately before the rebalance allows acquisition of shares at the lower pre-rebalance valuation</step>
+      <step index="4">Withdrawing immediately after the rebalance permits redemption at the higher post-rebalance valuation, extracting a proportional share of the rebalanced assets</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>2496</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-05-rubicon</source_link>
+      <quality_score>5</quality_score>
+      <tags>Front-Running</tags>
+      <ingested_at>2026-02-19T00:25:32.132186+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="tx_ordering_dependence">
+    <pattern>Frontrunning Reward Distribution</pattern>
+    <exploit>
+      <protocol>Backd</protocol>
+      <loss>Newly deposited reward tokens (fees)</loss>
+      <date>2022-05</date>
+      <severity>MEDIUM</severity>
+      <entry_function>depositFees</entry_function>
+      <steps>
+        <step index="1">Monitor mempool for depositFees transaction with substantial rewardToken amount</step>
+        <step index="2">Frontrun by executing lock() to deposit governance tokens and acquire large share of totalLockedBoosted</step>
+        <step index="3">Allow depositFees to execute, which immediately increases feeIntegral for all current stakers proportional to their holdings</step>
+        <step index="4">Execute claimFees() to withdraw proportional share of newly deposited rewards</step>
+        <step index="5">Exit position after withdrawal delay period expires (if configured to be short)</step>
+      </steps>
+      <code_snippet>function depositFees(uint256 amount) external override {
+    require(amount &gt; 0, Error.INVALID_AMOUNT);
+    require(totalLockedBoosted &gt; 0, Error.NOT_ENOUGH_FUNDS);
+    IERC20(rewardToken).safeTransferFrom(msg.sender, address(this), amount);
+
+    RewardTokenData storage curRewardTokenData = rewardTokenData[rewardToken];
+
+    curRewardTokenData.feeIntegral += amount.scaledDiv(totalLockedBoosted);
+    curRewardTokenData.feeBalance += amount;
+    emit FeesDeposited(amount);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">totalLockedBoosted must be greater than 0</precondition>
+      <precondition type="access" level="REQUIRED">Attacker can observe and frontrun depositFees transaction in public mempool</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Attacker has sufficient capital to acquire meaningful share of total pool</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">Withdrawal delay configuration allows timely exit or attacker accepts lock duration</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The depositFees function calculates reward distribution by immediately increasing feeIntegral proportional to the deposited amount divided by totalLockedBoosted</step>
+      <step index="2">This design creates an instantaneous surge in claimable rewards per token for all addresses currently holding locked positions</step>
+      <step index="3">An attacker can observe the pending depositFees transaction and frontrun it to acquire a significant share of the totalLockedBoosted before the reward distribution occurs</step>
+      <step index="4">By becoming a staker prior to the reward deposit, the attacker gains immediate entitlement to a proportional share of rewards that were generated by the protocol before the attacker joined</step>
+      <step index="5">This effectively allows the attacker to steal rewards from legitimate long-term stakers who were locked during the actual fee generation period</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>2600</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-05-backd</source_link>
+      <quality_score>5</quality_score>
+      <tags>Front-Running</tags>
+      <ingested_at>2026-02-19T00:26:12.299258+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="tx_ordering_dependence">
+    <pattern>frontrunning_position_transfer_preventing_liquidation</pattern>
+    <exploit>
+      <protocol>DittoETH</protocol>
+      <loss>Prevention of liquidation leading to protocol bad debt accumulation</loss>
+      <date>2023-09</date>
+      <severity>HIGH</severity>
+      <entry_function>ERC721Facet.transferFrom</entry_function>
+      <steps>
+        <step index="1">Attacker monitors mempool for flagShort or liquidateSecondary transactions targeting their underwater short position</step>
+        <step index="2">Attacker frontruns the liquidation transaction by transferring the position NFT to another controlled address</step>
+        <step index="3">The transfer deletes the original ShortRecord (setting status to Cancelled) and creates a new identical ShortRecord at the recipient address</step>
+        <step index="4">The liquidation transaction executes and reverts because the targeted ShortRecord is now marked as Cancelled and fails the onlyValidShortRecord check</step>
+      </steps>
+      <code_snippet>function transferShortRecord(address asset, address from, address to, uint40 tokenId, STypes.NFT memory nft) internal {
+    STypes.ShortRecord storage short = s.shortRecords[asset][from][nft.shortRecordId];
+    if (short.status == SR.Cancelled) revert Errors.OriginalShortRecordCancelled();
+    if (short.flaggerId != 0) revert Errors.CannotTransferFlaggedShort();
+    // Missing collateral ratio check here
+    deleteShortRecord(asset, from, nft.shortRecordId); // Sets status to Cancelled
+    // Create new record for recipient...
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Short position must have collateral ratio below primary liquidation threshold (unhealthy)</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must be the owner of the ShortRecord or its representing NFT</precondition>
+      <precondition type="timing" level="REQUIRED">Attacker must be able to observe and frontrun liquidation transactions in the public mempool</precondition>
+      <precondition type="state" level="REQUIRED">Position must be tokenized as an NFT (minted) to enable transfer functionality</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Short positions in the protocol can be tokenized as ERC721 NFTs, making them transferable between addresses</step>
+      <step index="2">When an NFT representing a short position is transferred, the original ShortRecord is deleted (marked as Cancelled) and a new ShortRecord with identical parameters is created for the recipient</step>
+      <step index="3">Liquidation functions (flagShort and liquidateSecondary) validate that the target ShortRecord exists and is not in Cancelled status before proceeding with liquidation logic</step>
+      <step index="4">By frontrunning a liquidation transaction with an NFT transfer to another owned address, the attacker invalidates the original ShortRecord identifier being targeted by the liquidator</step>
+      <step index="5">This causes the liquidation transaction to revert with InvalidShortId or similar errors, allowing the attacker to indefinitely prevent liquidation of an underwater position</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>27454</solodit_id>
+      <source_link>https://github.com/Cyfrin/2023-09-ditto</source_link>
+      <quality_score>5</quality_score>
+      <tags>Front-Running, Liquidation</tags>
+      <ingested_at>2026-02-19T00:26:46.486261+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="tx_ordering_dependence">
+    <pattern>Mutable Order Parameter Front-Running</pattern>
+    <exploit>
+      <protocol>Init Capital</protocol>
+      <loss>Executor asset theft</loss>
+      <date>2024-01</date>
+      <severity>HIGH</severity>
+      <entry_function>fillOrder</entry_function>
+      <steps>
+        <step index="1">Executor submits fillOrder transaction to execute an existing order based on current limitPrice_e36</step>
+        <step index="2">Order creator monitors mempool and front-runs the fill transaction by updating limitPrice_e36 to an extreme value</step>
+        <step index="3">fillOrder executes with the manipulated limit price, calculating an inflated amtOut using _calculateFillOrderInfo</step>
+        <step index="4">Executor transfers excessive output tokens to the order creator, resulting in direct asset loss</step>
+      </steps>
+      <code_snippet>if (_marginPos.isLongBaseAsset) {
+    amtOut = collTokenAmt - repayAmt * ONE_E36 / _order.limitPrice_e36;
+} else {
+    amtOut = collTokenAmt - (repayAmt * _order.limitPrice_e36 / ONE_E36);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Order storage parameters (limitPrice_e36) must be mutable after order creation</precondition>
+      <precondition type="timing" level="REQUIRED">Order creator must be able to execute update transaction before fillOrder executes (front-running capability)</precondition>
+      <precondition type="access" level="REQUIRED">Order creator must retain authorization to modify order parameters until execution</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The fillOrder function calculates the output token amount (amtOut) based on the current value of limitPrice_e36 stored in contract state</step>
+      <step index="2">This limit price is not validated against the executor's expected slippage bounds or original value at execution time</step>
+      <step index="3">The order creator can modify this state variable via updateOrder between the executor's transaction submission and block inclusion</step>
+      <step index="4">By manipulating limitPrice_e36 higher or lower depending on the long/short position type, the creator maximizes the amtOut calculation</step>
+      <step index="5">This forces the executor to transfer more tokens than economically anticipated, resulting in direct loss of executor assets</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>30259</solodit_id>
+      <source_link>https://code4rena.com/reports/2024-01-init-capital-invitational</source_link>
+      <quality_score>4</quality_score>
+      <tags>Front-Running</tags>
+      <ingested_at>2026-02-19T00:27:27.677241+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="tx_ordering_dependence">
+    <pattern>Front-running of Permissionless Reward Claims to Bypass Fee Distribution</pattern>
+    <exploit>
+      <protocol>Notional</protocol>
+      <loss>Protocol fee loss (treasury receives zero fees instead of percentage of rewards)</loss>
+      <date>2022-09</date>
+      <severity>MEDIUM</severity>
+      <entry_function>claimRewardTokens</entry_function>
+      <steps>
+        <step index="1">Attacker monitors mempool for claimRewardTokens transaction targeting the vault</step>
+        <step index="2">Attacker front-runs by directly calling auraPool.getReward(vaultAddress, true) to harvest rewards on behalf of the vault</step>
+        <step index="3">Rewards are transferred to the vault before the legitimate transaction executes, inflating the pre-balance</step>
+        <step index="4">claimRewardTokens executes and records pre-balance which already includes the harvested rewards</step>
+        <step index="5">Post-balance minus pre-balance yields zero or minimal value, resulting in zero fees sent to FEE_RECEIVER</step>
+      </steps>
+      <code_snippet>function claimRewardTokens() external returns (uint256[] memory claimedBalances) {
+    uint16 feePercentage = BalancerVaultStorage.getStrategyVaultSettings().feePercentage;
+    IERC20[] memory rewardTokens = _rewardTokens();
+    uint256 numRewardTokens = rewardTokens.length;
+    claimedBalances = new uint256[](numRewardTokens);
+    for (uint256 i; i &lt; numRewardTokens; i++) {
+        claimedBalances[i] = rewardTokens[i].balanceOf(address(this));
+    }
+    AURA_REWARD_POOL.getReward(address(this), true);
+    for (uint256 i; i &lt; numRewardTokens; i++) {
+        claimedBalances[i] = rewardTokens[i].balanceOf(address(this)) - claimedBalances[i];
+        if (claimedBalances[i] &gt; 0 &amp;&amp; feePercentage != 0 &amp;&amp; FEE_RECEIVER != address(0)) {
+            uint256 feeAmount = claimedBalances[i] * feePercentage / BalancerConstants.VAULT_PERCENT_BASIS;
+            rewardTokens[i].checkTransfer(FEE_RECEIVER, feeAmount);
+            claimedBalances[i] -= feeAmount;
+        }
+    }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Reward pool contract permits any address to call getReward on behalf of any other address</precondition>
+      <precondition type="state" level="REQUIRED">Fee calculation relies on difference between pre-transaction and post-transaction token balances rather than internal accounting of claimed amounts</precondition>
+      <precondition type="timing" level="REQUIRED">Attacker transaction must be mined before the legitimate claimRewardTokens transaction</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The vault calculates protocol fees based on the delta between pre-transaction and post-transaction token balances when harvesting rewards</step>
+      <step index="2">External reward pools like Aura allow permissionless claiming, enabling any address to trigger reward transfers to arbitrary addresses including the vault</step>
+      <step index="3">An attacker can front-run the legitimate fee collection by claiming rewards directly to the vault address before the vault's claimRewardTokens executes</step>
+      <step index="4">This manipulation inflates the pre-balance measurement, causing the delta calculation to return zero and completely bypassing the fee transfer to the treasury</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3333</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-09-notional-judging/issues/82</source_link>
+      <quality_score>5</quality_score>
+      <tags>Front-Running</tags>
+      <ingested_at>2026-02-19T00:28:02.163722+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="tx_ordering_dependence">
+    <pattern>Instant Reward Distribution Frontrunning</pattern>
+    <exploit>
+      <protocol>Merit Circle</protocol>
+      <loss>Theft of majority of newly added rewards from legitimate stakers</loss>
+      <date>2022-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>distributeRewards()</entry_function>
+      <steps>
+        <step index="1">Attacker monitors mempool for pending distributeRewards() transaction from protocol or reward distributor</step>
+        <step index="2">Attacker frontruns by depositing large amount of underlying tokens to acquire disproportionate share of total supply</step>
+        <step index="3">distributeRewards() executes, causing instantaneous surge in pointsPerShare that allocates majority of new rewards to attacker</step>
+        <step index="4">Attacker withdraws immediately after reward distribution, extracting stolen rewards plus principal</step>
+      </steps>
+      <code_snippet>AbstractRewards.sol#L89-L99: _addRewards() calculates pointsPerShare += amount * PRECISION / totalSupply, instantly crediting all current depositors proportionally</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">Attacker must successfully order deposit transaction before distributeRewards() execution in the same block or preceding block</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker must possess sufficient capital to acquire meaningful pool share percentage, as flashloan attacks are mitigated by MIN_LOCK_DURATION</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">Pool must contain existing stakers whose rewards will be diluted by the attacker's temporary share inflation</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The protocol implements an instant reward distribution mechanism where distributeRewards() immediately increases the global pointsPerShare variable</step>
+      <step index="2">This creates a step-function increase in reward accrual that benefits all current depositors proportionally to their share of totalSupply at that exact moment</step>
+      <step index="3">An attacker can exploit this MEV opportunity by acquiring a large temporary position immediately before the reward distribution surge occurs</step>
+      <step index="4">Because rewards are credited instantly rather than streamed over time, the attacker can deposit, capture the reward inflation, and withdraw within the minimum lock duration</step>
+      <step index="5">The vulnerability effectively allows sophisticated actors to steal rewards intended for long-term liquidity providers through strategic transaction ordering</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3473</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-10-merit-circle-judging/issues/106</source_link>
+      <quality_score>5</quality_score>
+      <tags>Front-Running, Share Inflation</tags>
+      <ingested_at>2026-02-19T00:28:52.548944+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="tx_ordering_dependence">
+    <pattern>Arbitrary source address parameter in withdrawal functions enabling approval frontrunning</pattern>
+    <exploit>
+      <protocol>Rage Trade</protocol>
+      <loss>User vault tokens (unlimited up to approved balance)</loss>
+      <date>2022-10</date>
+      <severity>HIGH</severity>
+      <entry_function>withdrawToken or redeemToken</entry_function>
+      <steps>
+        <step index="1">User approves vault tokens to the periphery contract via standard ERC20 approval (often max uint256 via UI patterns)</step>
+        <step index="2">User broadcasts transaction to withdraw/redeem tokens intended for their own address</step>
+        <step index="3">Attacker frontruns the transaction by calling the same function with the victim's address as the source parameter and the attacker's address as the receiver, consuming the approval and stealing the tokens</step>
+      </steps>
+      <code_snippet>function withdrawToken(
+    address from,
+    address token,
+    address receiver,
+    uint256 sGlpAmount
+) external returns (uint256 amountOut) {
+    // user has approved periphery to use junior vault shares
+    dnGmxJuniorVault.withdraw(sGlpAmount, address(this), from);
+    ...
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Target user must have approved the contract to spend their vault tokens (allowance &gt; 0)</precondition>
+      <precondition type="timing" level="REQUIRED">Attacker must execute the malicious withdrawal before the user revokes approval or completes their intended withdrawal</precondition>
+      <precondition type="access" level="REQUIRED">Withdrawal function must be externally callable without verifying that msg.sender matches the source address parameter</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The withdrawal functions accept an arbitrary 'from' parameter that specifies whose tokens to withdraw, without validating that msg.sender equals the from address</step>
+      <step index="2">ERC20 token approvals grant spending rights to the periphery contract, allowing it to transfer tokens on behalf of the approver via the vault's internal accounting</step>
+      <step index="3">Since anyone can invoke the withdrawal function with any from address, an attacker can specify a victim who has approved the contract as the source of funds and redirect the output to themselves</step>
+      <step index="4">This creates a frontrunning opportunity where attackers monitor the mempool for pending withdrawals or existing approvals and steal tokens by executing the withdrawal first with their own receiver address</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3511</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-10-rage-trade-judging/issues/79</source_link>
+      <quality_score>4</quality_score>
+      <tags>Approve, Front-Running</tags>
+      <ingested_at>2026-02-19T00:29:29.715326+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="tx_ordering_dependence">
+    <pattern>Selective Liquidity Participation via Transaction Ordering Dependence</pattern>
+    <exploit>
+      <protocol>Buffer Finance</protocol>
+      <loss>Redistribution of ITM option losses from fleeing LPs to remaining LPs; unfair yield capture by JIT depositors</loss>
+      <date>2022-11</date>
+      <severity>HIGH</severity>
+      <entry_function>withdraw</entry_function>
+      <steps>
+        <step index="1">Monitor public option state to identify imminent ITM expiries that would cause pool losses</step>
+        <step index="2">Submit withdrawal transaction with priority gas pricing before expiry timestamp</step>
+        <step index="3">Ensure transaction executes before expiry to remove liquidity and avoid loss allocation</step>
+        <step index="4">Alternatively, deposit before OTM expiries to capture premium with minimal lockup exposure</step>
+      </steps>
+      <code_snippet>https://github.com/sherlock-audit/2022-11-buffer/blob/main/contracts/contracts/core/BufferBinaryPool.sol#L124-L126</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Option must be pending expiry with locked collateral covering potential payout</precondition>
+      <precondition type="timing" level="REQUIRED">LP must not be in active lockup period (10 minutes elapsed since deposit)</precondition>
+      <precondition type="timing" level="REQUIRED">Withdrawal transaction must be mined before option expiry timestamp</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Gas costs for front-running must be less than expected loss avoided or profit gained</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Pool socializes losses from ITM options among all current LPs at expiry</step>
+      <step index="2">Lockup period of only 10 minutes allows LPs to exit before expiry if they monitor mempool/block time</step>
+      <step index="3">Public option state reveals deterministic outcomes before expiry, enabling selective participation</step>
+      <step index="4">First movers avoid losses while slow movers bear disproportionate risk, breaking the risk-sharing model</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3625</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-11-buffer-judging/issues/82</source_link>
+      <quality_score>5</quality_score>
+      <tags>Front-Running</tags>
+      <ingested_at>2026-02-19T00:30:18.632549+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="tx_ordering_dependence">
+    <pattern>Frontrunnable Context Parameter Substitution in Authorization Flow</pattern>
+    <exploit>
+      <protocol>Biconomy SmartSession</protocol>
+      <loss>Unauthorized policy installation on attacker-controlled permissionID leading to privilege escalation</loss>
+      <date/>
+      <severity>HIGH</severity>
+      <entry_function>_enablePolicies()</entry_function>
+      <steps>
+        <step index="1">User submits UserOperation containing an enable-signature to install policies for permissionID X</step>
+        <step index="2">Attacker monitors the mempool and extracts the enableData and signature components from the pending transaction</step>
+        <step index="3">Attacker frontruns by replacing the permissionID in userOp.signature with their own permissionID Y while keeping the valid enable-signature</step>
+        <step index="4">Contract validates the signature against enableData (which does not bind the permissionID) and incorrectly installs the policies on permissionID Y</step>
+      </steps>
+      <code_snippet>function _enablePolicies(PermissionId permissionId, EnableData memory enableData, bytes memory signature) internal {
+  // permissionId is decoded from userOp.signature but NOT included in the digest
+  if (!getAndVerifyDigest(enableData).isValidSignature(signature)) {
+    revert InvalidSignature();
+  }
+  // Policies are installed on the potentially manipulated permissionId
+  $sessionStates[permissionId].policies = enableData.policies;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Attacker's target permissionID must be installed or installable for the victim smart account</precondition>
+      <precondition type="state" level="REQUIRED">Nonce value for attacker's permissionID must match the nonce of the original intended permissionID</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">Both permissionIDs must utilize compatible sessionValidator implementations</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The enable-signature cryptographically validates the enableData but critically omits the target permissionID from the signed digest</step>
+      <step index="2">The permissionID is parsed from userOp.signature which is not incorporated into the userOpHash, allowing malleability without invalidating the signature</step>
+      <step index="3">_enablePolicies() utilizes the decoded permissionID to determine the target session without verifying it corresponds to the validated enableData context</step>
+      <step index="4">Consequently, a frontrunner can atomically substitute the permissionID to redirect policy installation from the intended high-privilege session to an attacker-controlled session</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>42062</solodit_id>
+      <source_link>https://cdn.cantina.xyz/reports/cantina_rhinestone_smartsessions_core_aug2024.pdf</source_link>
+      <quality_score>4</quality_score>
+      <tags>Front-Running</tags>
+      <ingested_at>2026-02-19T00:31:09.367216+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="tx_ordering_dependence">
+    <pattern>Atomic initialization-and-deposit operation susceptible to frontrunning where attacker initializes shared resource with malicious parameters before legitimate user's transaction executes</pattern>
+    <exploit>
+      <protocol>Maverick</protocol>
+      <loss>Price manipulation causing partial loss of liquidity provider funds</loss>
+      <date>2022-12</date>
+      <severity>Medium</severity>
+      <entry_function>getOrCreatePoolAndAddLiquidity</entry_function>
+      <steps>
+        <step index="1">User submits transaction intending to create new pool with specific initial price parameters and deposit liquidity atomically</step>
+        <step index="2">Attacker observes pending transaction in mempool and frontruns with pool creation using manipulated initial price parameters</step>
+        <step index="3">User's transaction executes, detects pool already exists, and deposits liquidity into attacker's pool at the manipulated price</step>
+        <step index="4">Attacker swaps tokens at favorable rate exploiting the distorted price, extracting value from the user's deposit</step>
+      </steps>
+      <code_snippet>function getOrCreatePoolAndAddLiquidity(
+    PoolParams calldata poolParams,
+    uint256 tokenId,
+    IPool.AddLiquidityParams[] calldata addParams,
+    uint256 minTokenAAmount,
+    uint256 minTokenBAmount,
+    uint256 deadline
+) external payable checkDeadline(deadline) returns (uint256 receivingTokenId, uint256 tokenAAmount, uint256 tokenBAmount, IPool.BinDelta[] memory binDeltas) {
+    IPool pool = getOrCreatePool(poolParams);
+    return addLiquidity(pool, tokenId, addParams, minTokenAAmount, minTokenBAmount);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Target pool does not exist at time of legitimate user's transaction submission</precondition>
+      <precondition type="timing" level="REQUIRED">Attacker can observe and frontrun transaction in public mempool</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">User's liquidity addition relies on relative positioning (delta) rather than absolute price bounds</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Identify that the vulnerable function combines conditional resource creation with value deposition in a single atomic transaction</step>
+      <step index="2">Recognize that initialization parameters are only applied if creation occurs, otherwise ignored in favor of existing state</step>
+      <step index="3">Understand that transaction ordering allows attacker to establish resource with malicious parameters before legitimate deposit executes</step>
+      <step index="4">Conclude that deposit executes against attacker-controlled state causing financial loss through price manipulation</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>43091</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-12-Stealth-Project</source_link>
+      <quality_score>5</quality_score>
+      <tags>Front-Running</tags>
+      <ingested_at>2026-02-19T00:31:53.277862+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="tx_ordering_dependence">
+    <pattern>Frontrunning of Token Approval State</pattern>
+    <exploit>
+      <protocol>Isomorph</protocol>
+      <loss>User's underlying deposit tokens</loss>
+      <date>2022-11</date>
+      <severity>HIGH</severity>
+      <entry_function>withdrawFromGauge</entry_function>
+      <steps>
+        <step index="1">User obtains an NFT representing their deposited position in the vault</step>
+        <step index="2">User approves the vault contract to spend their NFT in a separate transaction to prepare for withdrawal</step>
+        <step index="3">Attacker monitors the mempool for Approval events targeting the vault contract</step>
+        <step index="4">Attacker frontruns the user's withdrawal transaction by calling withdrawFromGauge with the approved NFT ID</step>
+        <step index="5">Vault burns the user's NFT and transfers the underlying assets to the attacker (msg.sender) instead of the NFT owner</step>
+      </steps>
+      <code_snippet>function withdrawFromGauge(uint256 _NFTId, address[] memory _tokens)  public  {
+    uint256 amount = depositReceipt.pooledTokens(_NFTId);
+    depositReceipt.burn(_NFTId);
+    gauge.getReward(address(this), _tokens);
+    gauge.withdraw(amount);
+    //AMMToken adheres to ERC20 spec meaning it reverts on failure, no need to check return
+    //slither-disable-next-line unchecked-transfer
+    AMMToken.transfer(msg.sender, amount);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Target NFT must be approved to the vulnerable contract or owned by it</precondition>
+      <precondition type="access" level="REQUIRED">Withdrawal function must be publicly callable by any external address without authorization checks</precondition>
+      <precondition type="timing" level="REQUIRED">There must exist a temporal window between the approval transaction and the legitimate owner's withdrawal transaction</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The withdrawal function fails to validate that msg.sender is the owner of the NFT being withdrawn, relying only on the burn function's approval check</step>
+      <step index="2">The function transfers withdrawn assets directly to msg.sender rather than to the rightful NFT owner, creating an incentive for attackers</step>
+      <step index="3">When a user approves the contract to manage their NFT, this creates a transient state where the contract is authorized to burn the token on behalf of any caller</step>
+      <step index="4">Attackers can exploit the transaction ordering by monitoring for approval events and submitting a competing withdrawal transaction with higher gas price to extract the assets before the legitimate owner</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5691</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-11-isomorph-judging/issues/47</source_link>
+      <quality_score>5</quality_score>
+      <tags>Front-Running</tags>
+      <ingested_at>2026-02-19T00:32:28.966488+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="tx_ordering_dependence">
+    <pattern>Uninitialized Access Control Hook Frontrunning</pattern>
+    <exploit>
+      <protocol>prePO</protocol>
+      <loss>Unauthorized minting of position tokens</loss>
+      <date>2022-12</date>
+      <severity>MEDIUM</severity>
+      <entry_function>mint</entry_function>
+      <steps>
+        <step index="1">Protocol deploys market contract without initializing the access control hook in the constructor</step>
+        <step index="2">Governance submits transaction to set the mint hook address to enable access controls</step>
+        <step index="3">Attacker monitors the mempool and detects the pending setMintHook transaction</step>
+        <step index="4">Attacker frontruns the governance transaction with higher gas to call mint() before the hook is set</step>
+        <step index="5">Attacker successfully mints Long and Short tokens while the access control check is bypassed</step>
+      </steps>
+      <code_snippet>describe('# mint front run attack', () =&gt; {
+  it('user can frontrun the set setMintHook to mint long and short tokens', async () =&gt; {
+    mintHook = await fakeMintHookFixture();
+    await collateralToken.connect(deployer).transfer(user.address, TEST_MINT_AMOUNT.mul(2));
+    await collateralToken.connect(user).approve(prePOMarket.address, TEST_MINT_AMOUNT.mul(2));
+    mintHook.hook.reverts();
+    // Attacker frontruns the setMintHook
+    await prePOMarket.connect(user).mint(TEST_MINT_AMOUNT);
+    // Governance sets the mintHook after frontrun
+    await prePOMarket.connect(treasury).setMintHook(mintHook.address);
+    expect(await longToken.balanceOf(user.address)).to.eq(TEST_MINT_AMOUNT);
+  });
+});</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Access control hook address is not initialized in constructor (address(0))</precondition>
+      <precondition type="access" level="REQUIRED">Minting function is publicly callable and skips validation when hook is unset</precondition>
+      <precondition type="timing" level="REQUIRED">Hook initialization transaction is pending in mempool and observable</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Attacker can pay sufficient gas fees to frontrun the initialization transaction</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Contract delegates access control validation to an external hook contract that is not set during deployment</step>
+      <step index="2">The uninitialized state creates a window where minting functions lack access control enforcement</step>
+      <step index="3">Governance must manually initialize the hook via separate transaction after contract deployment</step>
+      <step index="4">Attacker can monitor the blockchain mempool for the initialization transaction</step>
+      <step index="5">By frontrunning the hook setup with a mint call, the attacker bypasses the intended access controls</step>
+      <step index="6">The attacker obtains position tokens without authorization before the security mechanism becomes active</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6065</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-12-prepo</source_link>
+      <quality_score>5</quality_score>
+      <tags>Front-Running</tags>
+      <ingested_at>2026-02-19T00:33:15.977158+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="tx_ordering_dependence">
+    <pattern>Front-running exact debt repayment with minimal partial payment causing arithmetic underflow</pattern>
+    <exploit>
+      <protocol>Backed Protocol</protocol>
+      <loss>Denial of service / Griefing (users blocked from repaying debt)</loss>
+      <date>N/A</date>
+      <severity>MEDIUM</severity>
+      <entry_function>reduceDebt</entry_function>
+      <steps>
+        <step index="1">User submits transaction to repay exact full debt amount calculated from current on-chain state</step>
+        <step index="2">Attacker observes transaction in mempool and front-runs with minimal repayment (1 wei) on behalf of the user</step>
+        <step index="3">User's debt balance is reduced by the minimal amount, making the original repayment amount exceed the new balance</step>
+        <step index="4">User's transaction executes, subtracting the stale full amount from the reduced balance, triggering an underflow revert</step>
+      </steps>
+      <code_snippet>_vaultInfo[account][asset].debt = uint200(_vaultInfo[account][asset].debt - amount);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Any address can invoke debt repayment on behalf of any account (permissive payer)</precondition>
+      <precondition type="state" level="REQUIRED">User's repayment amount equals their current exact debt balance (full repayment)</precondition>
+      <precondition type="economic" level="REQUIRED">Cost of minimal repayment (1 wei) is negligible compared to attack impact</precondition>
+      <precondition type="timing" level="REQUIRED">Attacker can observe and front-run victim's transaction in the mempool</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The protocol permits permissionless repayment of debt on behalf of arbitrary accounts, allowing third parties to modify a user's debt balance</step>
+      <step index="2">Debt reduction uses strict arithmetic subtraction without validating that the requested amount does not exceed the current balance</step>
+      <step index="3">When a user calculates an exact repayment amount based on pre-transaction state, that value becomes stale if any intermediate repayment occurs</step>
+      <step index="4">An attacker can front-run the user's transaction with a minimal repayment, reducing the balance below the user's intended repayment amount</step>
+      <step index="5">The subsequent execution of the user's transaction attempts to subtract the original (now excessive) amount from the reduced balance, causing an underflow revert and griefing the user</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6208</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-12-backed</source_link>
+      <quality_score>5</quality_score>
+      <tags>Front-Running</tags>
+      <ingested_at>2026-02-19T00:34:02.161225+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="tx_ordering_dependence">
+    <pattern>Strict equality validation on mutable financial state vulnerable to dust-based front-running</pattern>
+    <exploit>
+      <protocol>Cooler</protocol>
+      <loss>Collateral seizure (full loan collateral)</loss>
+      <date>2023-01</date>
+      <severity>MEDIUM</severity>
+      <entry_function>repay</entry_function>
+      <steps>
+        <step index="1">Attacker monitors mempool for full loan repayment transactions targeting loans nearing expiry</step>
+        <step index="2">Attacker front-runs borrower with minimal dust repayment (1 wei) to reduce the outstanding loan.amount</step>
+        <step index="3">Borrower's full repayment transaction reverts due to arithmetic underflow when executing loan.amount -= repaid (where repaid &gt; remaining amount)</step>
+        <step index="4">Loan expires before borrower can resubmit transaction, triggering default and allowing collateral liquidation</step>
+      </steps>
+      <code_snippet>function repay (uint256 loanID, uint256 repaid) external {
+    Loan storage loan = loans[loanID];
+    if (block.timestamp &gt; loan.expiry) revert Default();
+    uint256 decollateralized = loan.collateral * repaid / loan.amount;
+    if (repaid == loan.amount) delete loans[loanID];
+    else {
+        loan.amount -= repaid; // Underflows if repaid &gt; remaining amount
+        loan.collateral -= decollateralized;
+    }
+    debt.transferFrom(msg.sender, loan.lender, repaid);
+    collateral.transfer(owner, decollateralized);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Contract maintains outstanding debt in a mutable state variable decrementable by external repayment calls</precondition>
+      <precondition type="timing" level="REQUIRED">Attack must execute immediately before victim's transaction in the final block before loan expiry</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Repayment function is permissionless (callable by any address possessing the debt token)</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Cost of dust amount is negligible compared to value of collateral at risk</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Identify that the repay function permits partial repayments from any caller, directly mutating the loan.amount state variable</step>
+      <step index="2">Observe that full loan closure requires exact equality between repaid parameter and remaining loan.amount, with any excess causing underflow in the subtraction operation</step>
+      <step index="3">Recognize that front-running a full repayment with an infinitesimal dust payment reduces loan.amount, causing the victim's exact-full-repayment to exceed the new balance and revert</step>
+      <step index="4">Conclude that the resulting revert prevents timely repayment, forcing default and collateral seizure by the lender</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6285</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-01-cooler-judging/issues/218</source_link>
+      <quality_score>4</quality_score>
+      <tags>Business Logic, Dust, Front-Running, Revert By Sending Dust</tags>
+      <ingested_at>2026-02-19T00:34:47.959416+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="tx_ordering_dependence">
+    <pattern>Unprotected External Token Acquisition with Missing Caller Validation</pattern>
+    <exploit>
+      <protocol>Ajna</protocol>
+      <loss>Theft of NFT collateral</loss>
+      <date>2023-01</date>
+      <severity>HIGH</severity>
+      <entry_function>addCollateral</entry_function>
+      <steps>
+        <step index="1">Victim offers non-standard NFT for sale to pool contract via custom mechanism</step>
+        <step index="2">Attacker monitors mempool for pending deposit transactions targeting the offered NFT</step>
+        <step index="3">Attacker front-runs the victim by calling addCollateral with identical parameters</step>
+        <step index="4">Pool executes external buy function, receiving NFT but crediting deposit to attacker's account</step>
+        <step index="5">Attacker withdraws the NFT from the pool, completing the theft</step>
+      </steps>
+      <code_snippet>else{
+    ICryptoPunks(_getArgAddress(COLLATERAL_ADDRESS)).buyPunk(tokenId);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Target NFT must be actively offered for sale to the pool contract address</precondition>
+      <precondition type="timing" level="REQUIRED">Attacker transaction must be mined before the legitimate owner's deposit transaction</precondition>
+      <precondition type="access" level="REQUIRED">Deposit function permits arbitrary callers to trigger purchase of tokens not owned by them</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The protocol integrates with a non-standard NFT collection that utilizes a custom sale mechanism instead of ERC721 transfer standards</step>
+      <step index="2">The deposit function initiates an external purchase via buyPunk() without verifying that msg.sender is the current owner of the specified token</step>
+      <step index="3">When the external purchase executes, the NFT transfers to the pool contract while the pool internally credits the collateral deposit to the transaction initiator</step>
+      <step index="4">An attacker can monitor the mempool for pending deposit transactions and front-run them to become the credited owner of the collateral</step>
+      <step index="5">The attacker can subsequently withdraw the NFT from their credited position, resulting in permanent loss of the asset for the legitimate owner</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6289</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-01-ajna-judging/issues/140</source_link>
+      <quality_score>5</quality_score>
+      <tags>Allowance, CryptoPunks, Front-Running</tags>
+      <ingested_at>2026-02-19T00:35:39.726247+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="tx_ordering_dependence">
+    <pattern>Strict Equality Validation Against Mutable State Enabling Frontrunning DOS</pattern>
+    <exploit>
+      <protocol>Ajna</protocol>
+      <loss>DOS (Denial of Service)</loss>
+      <date>2023-01</date>
+      <severity>MEDIUM</severity>
+      <entry_function>transferLPs</entry_function>
+      <steps>
+        <step index="1">Victim approves allowance equal to their current LP token balance</step>
+        <step index="2">Victim submits transferLPs transaction to transfer ownership to new address</step>
+        <step index="3">Attacker monitors mempool and frontruns with dust amount transfer to victim</step>
+        <step index="4">Victim's balance increases by dust amount, breaking strict equality with approved allowance</step>
+        <step index="5">Victim's transaction reverts due to allowance != balance check, preventing transfer</step>
+      </steps>
+      <code_snippet>if (transferAmount == 0 || transferAmount != lenderLpBalance) revert NoAllowance();</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Target balance must be mutable via external transfers</precondition>
+      <precondition type="timing" level="REQUIRED">Attacker must frontrun victim's transaction in the same block</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must be able to transfer dust amounts to victim address</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The function uses strict equality (==) to validate that allowance equals current balance rather than allowance &gt;= transferAmount</step>
+      <step index="2">Since token balances are mutable state that can change between approval and execution, this creates a race condition</step>
+      <step index="3">An attacker can exploit the mempool visibility to frontrun with minimal cost (dust transfer) to modify the victim's balance</step>
+      <step index="4">The strict equality check fails after the dust transfer, causing the legitimate operation to revert</step>
+      <step index="5">This enables persistent denial of service against specific transfer operations without economic cost to the attacker</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6306</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-01-ajna-judging/issues/116</source_link>
+      <quality_score>4</quality_score>
+      <tags>DOS, Denial-Of-Service, Front-Running, Revert By Sending Dust</tags>
+      <ingested_at>2026-02-19T00:36:18.822476+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="tx_ordering_dependence">
+    <pattern>Transaction-ordering-dependent manipulation of economic averaging calculations</pattern>
+    <exploit>
+      <protocol>Ajna</protocol>
+      <loss>Economic griefing of liquidators through reduced rewards/increased penalties</loss>
+      <date>2023</date>
+      <severity>Medium</severity>
+      <entry_function>kickAuction</entry_function>
+      <steps>
+        <step index="1">Adversary monitors mempool for kickAuction transactions targeting undercollateralized loans</step>
+        <step index="2">Adversary frontruns with a large borrow transaction to inflate the pool's average debt size</step>
+        <step index="3">kickAuction executes with manipulated state, calculating a lower MOMP and Neutral Price</step>
+        <step index="4">Liquidator (kicker) suffers reduced rewards or penalties due to artificially lowered Neutral Price</step>
+      </steps>
+      <code_snippet>uint256 momp = _priceAt(Deposits.findIndexOfSum(deposits_, Maths.wdiv(poolState_.debt, noOfLoans * 1e18)));</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">Ability to frontrun kickAuction transaction in the same block</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Pool must have sufficient unutilized deposits to support the large borrow amount needed to move the average</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Attacker must pay origination fees on the borrowed amount, requiring cost/benefit viability</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The Neutral Price (NP) calculation depends on MOMP, which is derived from average pool debt</step>
+      <step index="2">Average debt is computed as total debt divided by number of loans, making it sensitive to large debt injections</step>
+      <step index="3">An adversary can temporarily inflate average debt by frontrunning with a substantial borrow</step>
+      <step index="4">This manipulation lowers MOMP and consequently NP, reducing liquidation incentives for kickers</step>
+      <step index="5">The griefing attack disincentivizes liquidations, potentially leaving bad debt in the protocol</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6307</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-01-ajna-judging/issues/111</source_link>
+      <quality_score>4</quality_score>
+      <tags>Front-Running</tags>
+      <ingested_at>2026-02-19T00:36:52.601316+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="tx_ordering_dependence">
+    <pattern>Exchange Rate Front-running in Interest-Bearing Token Contracts</pattern>
+    <exploit>
+      <protocol>Union Finance</protocol>
+      <loss>Profit extraction from interest payments without duration exposure</loss>
+      <date>2023-02</date>
+      <severity>MEDIUM</severity>
+      <entry_function>mint</entry_function>
+      <steps>
+        <step index="1">Monitor mempool for pending borrower repayment transactions</step>
+        <step index="2">Front-run repayment by minting interest-bearing tokens to acquire shares at lower exchange rate</step>
+        <step index="3">Allow repayment to execute, which increases totalRedeemable and inflates the exchange rate</step>
+        <step index="4">Back-run by redeeming tokens immediately at the higher exchange rate to capture risk-free profit</step>
+      </steps>
+      <code_snippet>function exchangeRateStored() public view returns (uint256) {
+    uint256 totalSupply_ = totalSupply();
+    return totalSupply_ == 0 ? initialExchangeRateMantissa : (totalRedeemable * WAD) / totalSupply_;
+}
+
+// In _repayBorrowFresh:
+totalRedeemable += toRedeemableAmount;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">totalRedeemable increases upon repayment execution</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">reserveFactor &lt; 100% allowing yield accrual to token minters</precondition>
+      <precondition type="timing" level="REQUIRED">attacker can observe and frontrun pending repayment transactions in mempool</precondition>
+      <precondition type="access" level="REQUIRED">mint and redeem functions are permissionless and allow instant entry/exit</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Exchange rate calculation divides totalRedeemable by totalSupply, making it sensitive to changes in redeemable assets</step>
+      <step index="2">Repayment operations increase totalRedeemable by distributing borrower interest to the pool</step>
+      <step index="3">This creates a predictable discrete jump in exchange rate at the moment of repayment</step>
+      <step index="4">Attacker can sandwich the repayment transaction to mint at the pre-jump rate and redeem at the post-jump rate</step>
+      <step index="5">The extracted value represents a portion of the borrower's interest payment captured without providing capital during the loan duration</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6392</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-02-union-judging/issues/8</source_link>
+      <quality_score>5</quality_score>
+      <tags>Front-Running</tags>
+      <ingested_at>2026-02-19T00:37:29.618269+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="tx_ordering_dependence">
+    <pattern>delegated_approval_hijacking_with_slippage_manipulation</pattern>
+    <exploit>
+      <protocol>UXD Protocol</protocol>
+      <loss>User value extracted via sandwich attack due to zero slippage protection</loss>
+      <date>2023-01</date>
+      <severity>HIGH</severity>
+      <entry_function>rebalance</entry_function>
+      <steps>
+        <step index="1">Attacker monitors mempool for pending rebalance transactions targeting accounts with existing token approvals</step>
+        <step index="2">Attacker frontruns by submitting identical transaction with higher gas price, setting amountOutMinimum to zero while targeting the same victim account</step>
+        <step index="3">Attacker executes a sandwich attack on the Uniswap swap within the rebalance function to extract profit from price manipulation</step>
+        <step index="4">Victim's original transaction executes with no slippage protection, resulting in significant value loss due to price impact</step>
+      </steps>
+      <code_snippet>https://github.com/sherlock-audit/2023-01-uxd/blob/main/contracts/integrations/perp/PerpDepository.sol#L446</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Target account has granted non-zero token approval to the vulnerable contract</precondition>
+      <precondition type="state" level="REQUIRED">Function accepts arbitrary account address parameter instead of restricting to msg.sender</precondition>
+      <precondition type="timing" level="REQUIRED">Target transaction is visible in public mempool before block inclusion</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Swap value must be sufficient to cover gas costs and generate profitable sandwich attack</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The rebalance function allows any caller to specify an arbitrary account address as the source of funds, bypassing standard msg.sender validation</step>
+      <step index="2">An attacker can exploit existing token approvals to execute rebalancing operations on behalf of unsuspecting users without their direct involvement</step>
+      <step index="3">By modifying the slippage parameter (amountOutMinimum) to zero, the attacker removes price protection from the swap operation</step>
+      <step index="4">The attacker frontruns and sandwiches the resulting unprotected swap to extract value through price manipulation, causing losses to the targeted account</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6593</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-01-uxd-judging/issues/192</source_link>
+      <quality_score>4</quality_score>
+      <tags>Front-Running, Slippage</tags>
+      <ingested_at>2026-02-19T00:38:01.725119+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="tx_ordering_dependence">
+    <pattern>missing_slippage_protection_dex_swap</pattern>
+    <exploit>
+      <protocol>Blueberry</protocol>
+      <loss>Majority of user withdrawal funds stolen via sandwich attack</loss>
+      <date>2023-02</date>
+      <severity>MEDIUM</severity>
+      <entry_function>closePosition() / closePositionFarm() -&gt; withdrawInternal()</entry_function>
+      <steps>
+        <step index="1">User initiates position withdrawal triggering token swap on Uniswap V3</step>
+        <step index="2">Contract executes swap with sqrtPriceLimitX96 set to extreme values (MIN/MAX) providing zero slippage protection</step>
+        <step index="3">MEV bot detects transaction in mempool and executes sandwich attack (front-run trade to push price, back-run to profit)</step>
+        <step index="4">User receives drastically reduced output tokens while attacker captures the price difference as profit</step>
+      </steps>
+      <code_snippet>swapPool.swap(
+    address(this),
+    !isTokenA,
+    int256(amountToSwap),
+    isTokenA
+        ? UniV3WrappedLibMockup.MAX_SQRT_RATIO - 1 
+        : UniV3WrappedLibMockup.MIN_SQRT_RATIO + 1, 
+    abi.encode(address(this))
+);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">Transaction must be pending in public mempool visible to block builders</precondition>
+      <precondition type="economic" level="REQUIRED">Swap amount must be large enough relative to pool liquidity to create profitable price manipulation</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">User must not be repaying full debt amount (amountRepay parameter insufficient)</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Identified that Uniswap V3 swap function is called with sqrtPriceLimitX96 hardcoded to MIN_SQRT_RATIO+1 or MAX_SQRT_RATIO-1, which are the absolute price boundaries</step>
+      <step index="2">Recognized that setting price limits to extremes effectively disables slippage protection, accepting any output amount</step>
+      <step index="3">Observed that the swap callback function transfers exact delta amounts requested by the pool without validating minimum return expectations</step>
+      <step index="4">Concluded that transaction ordering dependence allows MEV bots to sandwich the unprotected swap, extracting value through price manipulation before and after execution</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6658</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/130</source_link>
+      <quality_score>5</quality_score>
+      <tags>Front-Running, Slippage</tags>
+      <ingested_at>2026-02-19T00:38:38.718787+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="tx_ordering_dependence">
+    <pattern>Transaction Ordering Dependence for Priority Position in Sorted Matching Structures</pattern>
+    <exploit>
+      <protocol>Morpho</protocol>
+      <loss>Manipulation of P2P matching priority and extraction of preferential interest rates via supplier displacement</loss>
+      <date>N/A</date>
+      <severity>MEDIUM</severity>
+      <entry_function>insertSorted</entry_function>
+      <steps>
+        <step index="1">Monitor mempool for pending borrow transactions targeting specific asset</step>
+        <step index="2">Frontrun with supply transaction using high gas price and amount exceeding current head supplier</step>
+        <step index="3">Ensure insertion at head of doubly linked list via gas-intensive traversal to front position</step>
+        <step index="4">Borrower transaction executes and matches with attacker (new head) in P2P instead of original supplier</step>
+        <step index="5">Attacker withdraws unmatched portion of supply from underlying pool after P2P match completion</step>
+      </steps>
+      <code_snippet/>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">Gas fees must be relatively low and block gas limit high enough to accommodate expensive list traversal</precondition>
+      <precondition type="state" level="REQUIRED">Length of doubly linked list must be traversable within remaining block gas to reach head position</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker must possess capital exceeding current head supplier amount to guarantee head insertion</precondition>
+      <precondition type="timing" level="REQUIRED">Non-atomic execution requires attacker to maintain supplied capital for at least one block duration</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Matching engine uses sorted doubly linked list to prioritize suppliers for P2P matching based on insertion order</step>
+      <step index="2">insertSorted function traverses list based on transaction gas ordering, allowing frontrunning to determine position</step>
+      <step index="3">Borrowers always match with head of supplier list, creating MEV incentive to occupy head position during borrow events</step>
+      <step index="4">Attacker can exploit transaction ordering by supplying high gas to reach head and intercept intended P2P matches</step>
+      <step index="5">Attacker withdraws unused liquidity after matching, resulting in DOS of original suppliers and preferential rate extraction</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6905</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/MorphoV1-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>DOS, Front-Running</tags>
+      <ingested_at>2026-02-19T00:39:02.485374+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="tx_ordering_dependence">
+    <pattern>Dual-Rate Share Pricing with Asynchronous Loss Realization</pattern>
+    <exploit>
+      <protocol>Maple Finance</protocol>
+      <loss>Deposited capital devaluation due to entry at inflated share price before loss realization</loss>
+      <date/>
+      <severity>MEDIUM</severity>
+      <entry_function>deposit</entry_function>
+      <steps>
+        <step index="1">Pool enters state with unrealizedLosses &gt; 0 due to loan impairment or liquidation trigger, creating discrepancy between deposit and redemption pricing</step>
+        <step index="2">User submits deposit transaction which calculates shares using totalAssets/totalSupply (ignoring unrealized losses)</step>
+        <step index="3">Deposit executes minting shares at inflated price before losses are realized in totalAssets</step>
+        <step index="4">Losses are subsequently realized via removeLoanImpairment or finishCollateralLiquidation, reducing totalAssets</step>
+        <step index="5">Depositor's shares are now worth less than deposited assets, effectively absorbing the unrealized losses</step>
+      </steps>
+      <code_snippet>Deposit pricing: totalAssets() / totalSupply; Redemption pricing: (totalAssets() - unrealizedLosses()) / totalSupply</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Pool has outstanding unrealizedLosses that have not yet been deducted from totalAssets</precondition>
+      <precondition type="timing" level="REQUIRED">Deposit transaction executes after unrealizedLosses increase but before loss realization updates totalAssets</precondition>
+      <precondition type="access" level="REQUIRED">Deposit function is publicly callable without restrictions during loss states</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The deposit function calculates shares using totalAssets/totalSupply while redemption uses (totalAssets-unrealizedLosses)/totalSupply</step>
+      <step index="2">When unrealizedLosses exist, there is a pricing discrepancy where deposits value shares higher than redemptions</step>
+      <step index="3">This creates a window where new depositors enter at an inflated share price before losses are realized in totalAssets</step>
+      <step index="4">If a deposit is front-run by an impairment transaction, the depositor receives shares based on pre-loss totalAssets but immediately holds shares worth post-loss value</step>
+      <step index="5">This results in immediate unrealized loss for the depositor upon entry, violating the expectation of fair share pricing</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6950</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/MapleV2.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Business Logic, Front-Running, Vault</tags>
+      <ingested_at>2026-02-19T00:39:59.322898+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="tx_ordering_dependence">
+    <pattern>Exchange Rate Manipulation via Direct Balance Inflation and Front-running</pattern>
+    <exploit>
+      <protocol>Liquid Collective</protocol>
+      <loss>Deposited underlying assets extracted without receiving shares (zero shares minted)</loss>
+      <date>N/A</date>
+      <severity>MEDIUM</severity>
+      <entry_function>UserDepositManagerV1._deposit</entry_function>
+      <steps>
+        <step index="1">Attacker monitors mempool for pending deposit transactions with specific underlyingAssetValue</step>
+        <step index="2">Attacker calculates donation amount: totalSupplyBefore * (underlyingAssetValue - 1) + 1 wei</step>
+        <step index="3">Attacker front-runs victim by self-destructing a contract to send calculated wei directly to the vault</step>
+        <step index="4">Victim's deposit transaction executes with inflated oldTotalAssetBalance, causing shares formula to round to zero</step>
+        <step index="5">Victim receives zero shares while underlyingAssetValue is transferred from their account to the vault</step>
+      </steps>
+      <code_snippet>shares = (underlyingAssetValue * totalSupply()) / oldTotalAssetBalance</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Contract's asset balance can be increased via direct transfer (self-destruct) without minting corresponding shares</precondition>
+      <precondition type="timing" level="REQUIRED">Attacker can observe pending transactions in mempool and front-run with higher gas price</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker possesses liquidity ≥ totalSupplyBefore * (depositAmount - 1) + 1 wei to donate</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Deposit function is callable by target victim (whitelisting may mitigate but not eliminate risk)</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The share calculation formula divides deposit value multiplied by total supply by the current asset balance</step>
+      <step index="2">Direct transfers increase the denominator (asset balance) without increasing the numerator (total supply), diluting the exchange rate</step>
+      <step index="3">By calculating a specific donation amount, the attacker can force the integer division to result in zero shares for the victim</step>
+      <step index="4">The victim's assets are still pulled from their balance and added to the vault, but they receive no representation (shares) in return</step>
+      <step index="5">The attacker indirectly benefits as their existing shares (if any) increase in value due to the donated assets, or they simply cause grief</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7029</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/LiquidCollective-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Front-Running, Share Inflation, Validation</tags>
+      <ingested_at>2026-02-19T00:40:52.042066+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="tx_ordering_dependence">
+    <pattern>Missing Minimum Output Validation on AMM Liquidity Withdrawal</pattern>
+    <exploit>
+      <protocol>Gauntlet</protocol>
+      <loss>Forced suboptimal token distribution; Treasury receives manipulated token amounts (e.g., 0.5 WETH and 6000 DAI instead of 1 WETH and 3000 DAI) without total value loss but potential operational incapacity</loss>
+      <date/>
+      <severity>MEDIUM</severity>
+      <entry_function>finalize()</entry_function>
+      <steps>
+        <step index="1">Attacker monitors public mempool for Treasury's finalize() transaction targeting the Aera vault</step>
+        <step index="2">Attacker front-runs with a swap transaction exchanging 3000 DAI for 0.5 WETH in the Balancer pool, altering token ratios</step>
+        <step index="3">Treasury's finalize() executes, invoking returnFunds() which exits the entire pool position based on the manipulated 0.5 WETH / 6000 DAI state</step>
+        <step index="4">Treasury receives the skewed token distribution, forcing them to accept the attacker's implied trade terms</step>
+      </steps>
+      <code_snippet>AeraVaultV1.sol#L539, L899-L910: returnFunds() performs balancerPool.exitPool() without specifying minimum amounts for received tokens</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Trading must be enabled in the vault (setSwapEnabled == true) allowing pool manipulation</precondition>
+      <precondition type="timing" level="REQUIRED">finalize() transaction must be pending and visible in public mempool</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must possess sufficient capital to execute the manipulating swap</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Attacker's swap cost must be economically feasible relative to the damage caused to Treasury</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The finalize() function calls returnFunds() which withdraws the vault's entire holdings from a Balancer AMM pool</step>
+      <step index="2">The exitPool operation does not accept or enforce minimum output amounts for the specific tokens received</step>
+      <step index="3">AMM pool exit ratios are determined by current token balances, which can be manipulated via swaps that change the pool state</step>
+      <step index="4">An attacker observing the pending finalize() transaction can front-run it with a large swap to force the pool into an unfavorable state</step>
+      <step index="5">Consequently, the vault receives a token distribution that matches the manipulated pool state rather than the expected balanced ratio, potentially causing operational issues if the Treasury requires specific token proportions</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7096</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Gauntlet-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Front-Running</tags>
+      <ingested_at>2026-02-19T00:41:35.283924+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="tx_ordering_dependence">
+    <pattern>permissionless_out_of_order_execution</pattern>
+    <exploit>
+      <protocol>Connext</protocol>
+      <loss>MEV extraction via transaction reordering</loss>
+      <date>N/A</date>
+      <severity>MEDIUM</severity>
+      <entry_function>proveAndProcess</entry_function>
+      <steps>
+        <step index="1">Multiple cross-chain messages accumulate in the destination bridge contract awaiting processing in a permissionless queue</step>
+        <step index="2">Attacker monitors pending messages and identifies profitable ordering opportunities (e.g., front-running a large swap or time-sensitive bridge transfer)</step>
+        <step index="3">Attacker calls the permissionless proveAndProcess function with a specific later message ID to process it before earlier messages in the sequence</step>
+        <step index="4">Attacker extracts MEV by forcing message execution in an order beneficial to them, potentially sandwiching or front-running victim transactions without being the sequencer</step>
+      </steps>
+      <code_snippet>SpokeConnector.sol#L330-L376</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Message processing function must be permissionless (callable by any external address without authorization)</precondition>
+      <precondition type="state" level="REQUIRED">Multiple messages must exist in a processable state (verified/proven but not yet executed) simultaneously</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Potential MEV opportunity must exceed the gas cost of the processing transaction</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The bridge architecture implements permissionless message execution without enforcing strict nonce-based or FIFO sequencing constraints</step>
+      <step index="2">Any actor can invoke the processing function and arbitrarily select which specific message to execute from the available pending queue</step>
+      <step index="3">This creates transaction ordering dependence where execution outcomes vary based on the sequence of message processing rather than arrival time</step>
+      <step index="4">Malicious actors can exploit this to front-run or reorder cross-chain messages for MEV extraction, replicating block-level frontrunning risks at the application layer</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7159</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/ConnextNxtp-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Front-Running</tags>
+      <ingested_at>2026-02-19T00:42:17.894652+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="tx_ordering_dependence">
+    <pattern>Unvalidated Cross-Chain Transfer Identifier Binding</pattern>
+    <exploit>
+      <protocol>Connext</protocol>
+      <loss>Alice loses her full bridged amount, receiving only the attacker's 1 wei deposit instead</loss>
+      <date>N/A</date>
+      <severity>HIGH</severity>
+      <entry_function>sendToHook()</entry_function>
+      <steps>
+        <step index="1">Alice initiates a legitimate bridge transfer with amount X, which generates a unique transferId embedded in _extraData</step>
+        <step index="2">Attacker observes Alice's transferId and calls sendToHook() with the same _extraData but only 1 wei as _amount</step>
+        <step index="3">Both transfers are optimistically verified by the bridge protocol and replicated to the destination chain</step>
+        <step index="4">Attacker processes their message first on the destination chain, triggering onReceive() which marks the transferId as reconciled with 1 wei</step>
+        <step index="5">When Alice's message is processed, the transferId is already marked as reconciled, causing her to receive only 1 wei or lose access to her full amount</step>
+      </steps>
+      <code_snippet>function onReceive(
+  uint32, // _origin, not used
+  uint32, // _tokenDomain, not used
+  bytes32, // _tokenAddress, of canonical token, not used
+  address _localToken,
+  uint256 _amount,
+  bytes memory _extraData
+) external onlyBridgeRouter {
+  bytes32 transferId = bytes32(_extraData);
+  
+  // Ensure the transaction has not already been handled (i.e. previously reconciled).
+  if (s.reconciledTransfers[transferId]) {
+    revert NomadFacet__reconcile_alreadyReconciled();
+  }
+  
+  // Mark the transfer as reconciled.
+  s.reconciledTransfers[transferId] = true;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">The transferId must not already be marked as reconciled in the storage mapping</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must be able to initiate transfers with arbitrary _extraData containing spoofed transferIds</precondition>
+      <precondition type="timing" level="REQUIRED">Attacker's cross-chain message must be processed before the victim's message on the destination chain</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Attacker must possess the minimum deposit amount (1 wei) to execute the front-running transaction</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Identify that the transferId is extracted directly from user-controlled _extraData without cryptographic verification against critical transfer parameters like _amount or _localToken</step>
+      <step index="2">Recognize that the reconciliation mechanism only validates transferId uniqueness via a boolean mapping, failing to verify that the provided parameters match the original transfer intent</step>
+      <step index="3">Observe that in optimistic cross-chain bridges, message execution order on the destination chain is susceptible to front-running or racing conditions</step>
+      <step index="4">Deduce that an attacker can replay the same transferId with a minimal amount to occupy the reconciliation slot before the honest user's larger transfer arrives</step>
+      <step index="5">Conclude that this causes the honest user's transfer to be invalidated or reduced to the attacker's minimal amount, resulting in irreversible fund loss</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7211</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Connext-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Front-Running, Validation</tags>
+      <ingested_at>2026-02-19T00:42:52.465388+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="tx_ordering_dependence">
+    <pattern>frontrunning_to_invalidate_liquidation_parameters</pattern>
+    <exploit>
+      <protocol>Taurus</protocol>
+      <loss>Temporary prevention of liquidation, potential accumulation of bad debt</loss>
+      <date>2023-03</date>
+      <severity>MEDIUM</severity>
+      <entry_function>liquidate</entry_function>
+      <steps>
+        <step index="1">Liquidator identifies an underwater position and calculates the maximum liquidatable debt amount based on current collateralization ratio</step>
+        <step index="2">Liquidator submits a liquidation transaction specifying a debt amount parameter intended to maximize liquidation proceeds</step>
+        <step index="3">Borrower observes the pending liquidation transaction in the mempool and frontruns it by adding a small amount of collateral or repaying a small amount of debt</step>
+        <step index="4">The liquidator's transaction executes, but the _calcLiquidation function reverts because the specified debt amount now exceeds the newly calculated maximum allowed liquidation amount</step>
+        <step index="5">Liquidation is temporarily prevented, allowing the borrower to remain in a risky position without being fully liquidated</step>
+      </steps>
+      <code_snippet>function _calcLiquidation(
+    uint256 _accountCollateral,
+    uint256 _accountDebt,
+    uint256 _debtToLiquidate
+) internal view returns (uint256 collateralToLiquidate, uint256 liquidationSurcharge) {
+    // ...
+    if (
+        _debtToLiquidate &gt;
+        _getMaxLiquidation(_accountCollateral, _accountDebt, price, decimals, totalLiquidationDiscount)
+    ) revert wrongLiquidationAmount();
+    // ...
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Target position must be liquidatable (undercollateralized)</precondition>
+      <precondition type="timing" level="REQUIRED">Liquidation transaction must be visible in the mempool before execution</precondition>
+      <precondition type="access" level="REQUIRED">Borrower must retain ability to modify position state (add collateral or repay debt)</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Cost of collateral addition or debt repayment must be less than the liquidation penalty avoided</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Liquidation mechanisms often require the caller to specify an exact debt amount to liquidate, which is validated against the maximum allowed based on the current collateralization ratio</step>
+      <step index="2">The maximum liquidatable amount is calculated dynamically using state variables (collateral balance and debt) that can be modified by the borrower through standard protocol interactions</step>
+      <step index="3">Liquidators typically calculate and submit the maximum possible liquidation amount to maximize profit, creating a precise target value</step>
+      <step index="4">By frontrunning the liquidation transaction with a minimal collateral deposit or debt repayment, the borrower slightly improves their collateralization ratio</step>
+      <step index="5">This state change reduces the mathematical maximum allowed liquidation amount below the specific value encoded in the liquidator's pending transaction</step>
+      <step index="6">When the liquidator's transaction executes, the validation check fails (debt amount &gt; max allowed), causing a revert and temporarily preventing liquidation without requiring the position to return to a healthy state</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7364</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-03-taurus-judging/issues/12</source_link>
+      <quality_score>4</quality_score>
+      <tags>Front-Running</tags>
+      <ingested_at>2026-02-19T00:43:56.938144+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="tx_ordering_dependence">
+    <pattern>multi_asset_withdrawal_frontrunning</pattern>
+    <exploit>
+      <protocol>yAxis</protocol>
+      <loss>Victim burns vault tokens without receiving underlying assets; value extraction by attacker through asset depletion</loss>
+      <date>2021-09</date>
+      <severity>MEDIUM</severity>
+      <entry_function>withdraw(uint256 _shares, address _output)</entry_function>
+      <steps>
+        <step index="1">Victim initiates withdrawal transaction specifying a desired underlying asset (e.g., USDC) from a multi-asset vault</step>
+        <step index="2">Attacker monitors mempool and frontruns transaction to withdraw all liquidity of the specific asset victim requested</step>
+        <step index="3">Victim's withdrawal executes successfully in terms of burning vault tokens but receives zero (or reduced) funds because the targeted asset balance is depleted</step>
+        <step index="4">Attacker retains the withdrawn specific asset while victim's share of the vault value is effectively destroyed or converted to less liquid/undesired assets</step>
+      </steps>
+      <code_snippet>Not provided in audit text</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault must hold multiple distinct asset types (e.g., different stablecoins) in a single liquidity pool</precondition>
+      <precondition type="state" level="REQUIRED">Withdrawal function must allow users to specify which underlying asset to receive rather than proportional shares of all assets</precondition>
+      <precondition type="economic" level="REQUIRED">Vault share pricing mechanism must treat all underlying assets as fungible with equal value (1:1 parity regardless of asset type)</precondition>
+      <precondition type="timing" level="REQUIRED">Transactions must be visible in public mempool allowing frontrunning by MEV searchers or malicious actors</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Multi-asset vaults aggregate different token types (e.g., USDC, USDT, DAI) but issue fungible vault shares representing proportional ownership of the total pool</step>
+      <step index="2">When users withdraw, they can select which specific asset to receive, creating discrete liquidity positions for each token type within the shared pool</step>
+      <step index="3">An attacker can monitor pending transactions to identify when a user targets a specific asset that has limited liquidity relative to the withdrawal size</step>
+      <step index="4">By frontrunning the withdrawal and exhausting the specific asset's liquidity, the attacker forces the victim's transaction to complete with zero output while still burning their vault shares</step>
+      <step index="5">The attacker effectively steals the victim's claim to value because the vault's pricing mechanism values shares based on total assets, not per-asset availability, leaving the victim with burned shares and no economic return</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>778</solodit_id>
+      <source_link>https://code4rena.com/reports/2021-09-yaxis</source_link>
+      <quality_score>5</quality_score>
+      <tags>Front-Running</tags>
+      <ingested_at>2026-02-19T00:44:39.401718+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="tx_ordering_dependence">
+    <pattern>first_depositor_share_inflation_via_direct_transfer</pattern>
+    <exploit>
+      <protocol>GoGoPool</protocol>
+      <loss>Theft of deposited assets (500 AVAX demonstrated) and griefing via share dilution causing deposit reverts for smaller amounts</loss>
+      <date>2022-12</date>
+      <severity>HIGH</severity>
+      <entry_function>depositAVAX, syncRewards</entry_function>
+      <steps>
+        <step index="1">Attacker front-runs vault deployment or initialization to become first depositor</step>
+        <step index="2">Deposits 1 wei of underlying asset to mint 1 share while totalSupply is zero</step>
+        <step index="3">Directly transfers large quantity of underlying assets to vault address (donation)</step>
+        <step index="4">Calls syncRewards to incorporate donated assets into totalAssets calculation</step>
+        <step index="5">Waits minimal time (exploiting timestamp rounding to cycle boundary) to realize full inflation</step>
+        <step index="6">Victim deposits assets at inflated exchange rate, receiving minimal or zero shares due to rounding</step>
+        <step index="7">Attacker withdraws assets proportional to inflated share price, extracting more value than deposited</step>
+      </steps>
+      <code_snippet>function convertToShares(uint256 assets) public view virtual returns (uint256) {
+    uint256 supply = totalSupply;
+    return supply == 0 ? assets : assets.mulDivDown(supply, totalAssets());
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault totalSupply must be 0 or minimal (1 wei) allowing attacker to establish baseline share ratio</precondition>
+      <precondition type="timing" level="REQUIRED">Attacker must execute deposit before any legitimate deposits (front-running transaction ordering)</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker must possess and risk significant capital for direct transfer donation to inflate price</precondition>
+      <precondition type="state" level="REQUIRED">Vault contract must allow direct transfers of underlying asset without minting shares (no validation on received transfers)</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">ERC4626 vaults calculate shares minted as assets * totalSupply / totalAssets, using 1:1 ratio when supply is zero</step>
+      <step index="2">Attacker deposits 1 wei to receive 1 share, establishing minimal totalSupply</step>
+      <step index="3">Direct asset transfer increases totalAssets without minting new shares, artificially inflating the exchange rate</step>
+      <step index="4">Rounding down in integer division causes subsequent deposits below the inflation threshold to calculate to zero shares, reverting transactions</step>
+      <step index="5">Attacker owns 100% of supply and can withdraw the inflated totalAssets, extracting the donated amount plus victim deposits</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>8826</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-12-gogopool</source_link>
+      <quality_score>5</quality_score>
+      <tags>First Depositor Issue, Front-Running, Share Inflation</tags>
+      <ingested_at>2026-02-19T00:45:29.694452+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="frontrunning_mev" subcategory="tx_ordering_dependence">
+    <pattern>Frontrunning of sequential token ID allocation in minting operations with coupled asset attachment</pattern>
+    <exploit>
+      <protocol>Canto Identity Protocol</protocol>
+      <loss>Subprotocol NFT theft</loss>
+      <date>2023-01</date>
+      <severity>HIGH</severity>
+      <entry_function>mint</entry_function>
+      <steps>
+        <step index="1">Victim prepares mint transaction predicting token ID N and includes add() calldata targeting ID N</step>
+        <step index="2">Attacker frontruns victim's transaction with mint() call to acquire token ID N</step>
+        <step index="3">Attacker approves victim for token ID N to satisfy authorization checks in add()</step>
+        <step index="4">Victim's transaction executes, minting token ID N+1 but add() calls still target token ID N</step>
+        <step index="5">Victim's subprotocol NFTs are transferred to the attacker's CidNFT (token ID N)</step>
+        <step index="6">Attacker calls remove() to withdraw victim's subprotocol NFTs to complete theft</step>
+      </steps>
+      <code_snippet>function mint(bytes[] calldata _addList) external {
+    _mint(msg.sender, ++numMinted); 
+    bytes4 addSelector = this.add.selector;
+    for (uint256 i = 0; i &lt; _addList.length; ++i) {
+        (bool success, ) = address(this).delegatecall(abi.encodePacked(addSelector, _addList[i]));
+        if (!success) revert AddCallAfterMintingFailed(i);
+    }
+}
+
+function add(uint256 _cidNFTID, string calldata _subprotocolName, ...) external {
+    if (cidNFTOwner != msg.sender &amp;&amp; getApproved[_cidNFTID] != msg.sender &amp;&amp; !isApprovedForAll[cidNFTOwner][msg.sender]) 
+        revert NotAuthorizedForCIDNFT(msg.sender, _cidNFTID, cidNFTOwner);
+    // ... transfers subprotocol NFT to _cidNFTID
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Token IDs are minted sequentially using a counter that is publicly predictable</precondition>
+      <precondition type="access" level="REQUIRED">Attacker can set approval for the minted token to the victim address</precondition>
+      <precondition type="timing" level="REQUIRED">Network allows transaction frontrunning via mempool observation</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The mint function uses a sequential counter (numMinted) to determine the next token ID, making it predictable</step>
+      <step index="2">Users must specify the target token ID in add() calldata before knowing their actual minted ID within the same atomic transaction</step>
+      <step index="3">An attacker can observe the victim's pending transaction in the mempool and frontrun to claim the expected token ID</step>
+      <step index="4">The attacker approves the victim for the frontrun token, satisfying the authorization check in add() that requires ownership or approval</step>
+      <step index="5">When the victim's transaction executes, they receive a different token ID (N+1) but the add() call references the attacker's ID (N)</step>
+      <step index="6">The victim's subprotocol NFTs are deposited into the attacker's CidNFT, allowing the attacker to remove and steal them</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>8868</solodit_id>
+      <source_link>https://code4rena.com/reports/2023-01-canto-identity</source_link>
+      <quality_score>5</quality_score>
+      <tags>Front-Running</tags>
+      <ingested_at>2026-02-19T00:45:56.633144+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

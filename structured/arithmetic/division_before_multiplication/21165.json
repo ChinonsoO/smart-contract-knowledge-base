@@ -1,0 +1,63 @@
+{
+  "entry_id": "arithmetic/division_before_multiplication#21165",
+  "category": "arithmetic",
+  "subcategory": "division_before_multiplication",
+  "vulnerability_pattern": "Incorrect liquidation incentive math where a fixed percentage reward is applied on seized collateral, causing post-liquidation collateral ratio to decrease for certain undercollateralized ranges due to division computed after subtracting rewarded collateral (division_before_multiplication-style ratio evaluation error/oversight).",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Potential accumulation of bad debt and cascading liquidations because liquidations can make positions less healthy, eventually becoming unprofitable for liquidators and leaving insolvent debt.",
+    "date": "2023-06",
+    "severity": "MEDIUM",
+    "entry_function": "liquidation",
+    "steps": [
+      "Identify a vault position with collateral ratio below the liquidation threshold and specifically at or below ~110% where fixed liquidator reward dominates the ratio effect.",
+      "Liquidate the maximum allowed portion of collateral (e.g., 50% of collateral) and apply the fixed reward percentage on the seized collateral (e.g., 10% extra collateral to liquidator).",
+      "Recompute the position collateral ratio after liquidation using remaining collateral value divided by remaining debt; observe the ratio decreases (position becomes unhealthier).",
+      "Repeat partial liquidations until liquidations become unprofitable, leaving the protocol with persistent bad debt risk."
+    ],
+    "code_snippet": "// Simplified illustration of the problematic math relationship\n// preCR = (collateral * price) / debt\n// liquidation removes seizedCollateral plus fixedReward% extra collateral,\n// while debt is only reduced by repaid amount.\n// postCR = ((collateral - seizedCollateral * (1 + rewardPct)) * price) / (debt - repaidDebt)\n// For sufficiently low preCR (e.g., <= ~110% with 10% reward), postCR can be < preCR."
+  },
+  "constraints": [
+    {
+      "type": "ECONOMIC",
+      "condition": "Liquidator reward is a fixed percentage of collateral seized (e.g., 10%) rather than dynamically adjusted based on collateral ratio or discount.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "A position's collateral ratio must fall to a low band (around <= 110%) such that removing (seized + reward) collateral reduces the ratio more than the debt repayment improves it.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Protocol allows partial liquidation up to a maximum fraction (e.g., 50% of collateral) with reward taken from collateral, enabling repeated cycles.",
+      "required": false,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Price and position parameters make the liquidation still executable and initially profitable (collateral value sufficient to cover repaid debt plus reward), enabling the first iterations.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Liquidations should improve a vault's health by increasing the collateral ratio after debt is repaid and collateral is seized.",
+    "When the liquidator receives a fixed extra percentage of collateral, the liquidation removes more collateral value than the corresponding debt reduction would justify at low collateral ratios.",
+    "Because the collateral ratio is computed as (collateral_value / debt), applying the collateral subtraction with reward before evaluating the division can produce a strictly lower post-liquidation ratio for certain starting ratios (e.g., ~108% in the example).",
+    "This creates a feedback loop where successive liquidations further deteriorate positions, eventually making liquidation unprofitable and risking protocol bad debt/cascading liquidations unless the reward is adjusted dynamically."
+  ],
+  "metadata": {
+    "solodit_id": "21165",
+    "source_link": "https://code4rena.com/reports/2023-06-lybra",
+    "quality_score": 4,
+    "tags": [
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T17:51:59.544134+00:00",
+    "title": "[M-20] Fixed reward percentage for liquidators in the eUSD vault may cause a liquidation crisis",
+    "impact": "MEDIUM"
+  }
+}

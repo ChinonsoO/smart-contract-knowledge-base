@@ -1,0 +1,65 @@
+{
+  "entry_id": "merkle_airdrop/missing_proof_validation#6102",
+  "category": "merkle_airdrop",
+  "subcategory": "missing_proof_validation",
+  "vulnerability_pattern": "Merkle proof validation decoupled from asset withdrawal enabling NFT substitution attacks",
+  "exploit_instance": {
+    "protocol": "Caviar",
+    "loss": "Stolen airdrop tokens and staking rewards from all NFTs held by the liquidity pool contract",
+    "date": "2022-12",
+    "severity": "Medium",
+    "entry_function": "wrap() and unwrap()",
+    "steps": [
+      "Attacker acquires one whitelisted NFT with valid Merkle proof and wraps it to receive fractional tokens",
+      "Attacker iterates through all NFT token IDs held by the Pair contract",
+      "For each NFT ID, attacker unwraps it (burning fractional tokens), claims airdrop or staking rewards by temporarily holding the NFT, then wraps it back to refund fractional tokens",
+      "Attacker unwraps their original NFT to recover it and exits with all stolen airdrops"
+    ],
+    "code_snippet": "function wrap(uint256[] calldata tokenIds, bytes32[][] calldata proofs) public returns (uint256 fractionalTokenAmount) {\n    require(closeTimestamp == 0, \"Wrap: closed\");\n    _validateTokenIds(tokenIds, proofs);\n    fractionalTokenAmount = tokenIds.length * ONE;\n    _mint(msg.sender, fractionalTokenAmount);\n    for (uint256 i = 0; i < tokenIds.length; i++) {\n        ERC721(nft).safeTransferFrom(msg.sender, address(this), tokenIds[i]);\n    }\n}\n\nfunction unwrap(uint256[] calldata tokenIds) public returns (uint256 fractionalTokenAmount) {\n    fractionalTokenAmount = tokenIds.length * ONE;\n    _burn(msg.sender, fractionalTokenAmount);\n    for (uint256 i = 0; i < tokenIds.length; i++) {\n        ERC721(nft).safeTransferFrom(address(this), msg.sender, tokenIds[i]);\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Contract must hold at least one NFT in its balance",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must possess at least one whitelisted NFT with valid Merkle proof",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Target NFT collection must have active airdrop claims or staking rewards available",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attack must execute before legitimate fractional owners unwrap to claim their respective airdrops",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The wrap() function validates token IDs against a Merkle tree but mints fungible fractional tokens not linked to specific NFT IDs",
+    "The unwrap() function burns fractional tokens and transfers arbitrary NFTs from the contract balance without verifying the user originally deposited those specific IDs",
+    "This creates a decoupling between deposit proofs and withdrawal rights, allowing a user to deposit NFT ID A (with proof) and withdraw NFT ID B (without proof)",
+    "By cycling through all contract-held NFTs in a single atomic transaction, an attacker can transiently claim ownership of each ID to steal airdrops while maintaining the same fractional token collateral"
+  ],
+  "metadata": {
+    "solodit_id": "6102",
+    "source_link": "https://code4rena.com/reports/2022-12-caviar",
+    "quality_score": 5,
+    "tags": [
+      "Airdrop",
+      "NFT",
+      "Ownership"
+    ],
+    "ingested_at": "2026-02-19T01:26:16.326883+00:00",
+    "title": "[M-04] It's possible to swap NFT token ids without fee and also attacker can wrap unwrap all the NFT token balance of the Pair contract and steal their air drops for those token ids",
+    "impact": "MEDIUM"
+  }
+}

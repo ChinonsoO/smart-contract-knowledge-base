@@ -1,0 +1,61 @@
+{
+  "entry_id": "vault_yield/share_inflation#3400",
+  "category": "vault_yield",
+  "subcategory": "share_inflation",
+  "vulnerability_pattern": "First Depositor Share Inflation",
+  "exploit_instance": {
+    "protocol": "Mycelium",
+    "loss": "Future depositors lose 100% of deposited funds to precision loss",
+    "date": "2022-10",
+    "severity": "HIGH",
+    "entry_function": "deposit",
+    "steps": [
+      "Attacker deposits minimum amount (1 wei) as first depositor to mint initial shares",
+      "Attacker transfers underlying tokens directly to vault contract to artificially inflate price per share",
+      "Attacker partially withdraws shares to retain balance while maintaining manipulated exchange rate",
+      "Future depositor deposits significant amount but receives 0 shares due to rounding down in conversion calculation",
+      "Attacker redeems remaining shares to claim disproportionate share of vault assets including future deposits"
+    ],
+    "code_snippet": "function convertToShares(uint256 _tokens) public view returns (uint256) {\n    uint256 tokenSupply = totalSupply();\n    if (tokenSupply == 0) {\n        return _tokens * STARTING_SHARES_PER_LINK;\n    }\n    return _tokens.mulDivDown(totalShares, tokenSupply);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Vault total supply must be 0 (first depositor)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker possesses sufficient capital to inflate asset balance significantly relative to initial deposit",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Share conversion uses floor division without minimum share enforcement or dead shares",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Vault share conversion calculates shares as assets multiplied by total supply and divided by total assets using integer arithmetic",
+    "Direct token transfers bypass deposit mechanics to inflate total assets without minting corresponding shares",
+    "With inflated asset-to-supply ratio, subsequent deposit calculations suffer precision loss in integer division",
+    "Rounding down causes deposit amounts to return zero shares when the calculated value is less than 1 unit",
+    "Attacker retains initial shares which represent a claim on the entire inflated asset pool including subsequent deposits"
+  ],
+  "metadata": {
+    "solodit_id": "3400",
+    "source_link": "https://github.com/sherlock-audit/2022-10-mycelium-judging/tree/main/001-H",
+    "quality_score": 5,
+    "tags": [
+      "ERC4626",
+      "First Depositor Issue",
+      "Initial Deposit"
+    ],
+    "ingested_at": "2026-02-19T05:13:31.762843+00:00",
+    "title": "H-1: Attacker can manipulate the pricePerShare to profit from future users' deposits",
+    "impact": "HIGH"
+  }
+}

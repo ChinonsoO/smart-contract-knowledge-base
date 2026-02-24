@@ -1,0 +1,59 @@
+{
+  "entry_id": "governance/quorum_manipulation#7011",
+  "category": "governance",
+  "subcategory": "quorum_manipulation",
+  "vulnerability_pattern": "Array Index Desynchronization During Member Removal in Voting Systems",
+  "exploit_instance": {
+    "protocol": "Liquid Collective",
+    "loss": "Vote suppression for legitimate members and potential double-voting capability, resulting in quorum manipulation",
+    "date": "N/A",
+    "severity": "HIGH",
+    "entry_function": "removeMember",
+    "steps": [
+      "Member at array index 0 votes via reportBeacon(), which sets ReportsPositions[0] = true to record the vote",
+      "Admin invokes removeMember() on the voting member, triggering swap-and-pop that moves member from index 1 to index 0 without updating ReportsPositions",
+      "The displaced member at new index 0 attempts to vote but transaction reverts because ReportsPositions[0] indicates vote already cast",
+      "If the removed member is subsequently re-added to the array, they receive a new index and can vote again while their previous vote may still be counted"
+    ],
+    "code_snippet": "// Removal swaps indices but not state\nOracleMembers.deleteItem(m0); // m0 at idx 0 swapped with m1 at idx 1, m0 popped\n// State desynchronization:\n// members[0] = m1 (new)\n// ReportsPositions[0] = true (old vote from m0)\n\n// Vote check fails for m1\nif (ReportsPositions.get(uint256(memberIndex))) {\n    revert AlreadyReported(_epochId, msg.sender);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Target member must have already submitted a vote in the current epoch prior to removal",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Caller must possess administrative privileges to execute removeMember function",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Removed member must not be the final element in the array to trigger index swapping behavior",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The contract architecture uses array indices as identifiers to track voting participation in separate state mappings (ReportsPositions)",
+    "When deleteItem executes a swap-and-pop operation to remove a member, it modifies array indices for remaining members without updating the corresponding vote tracking state",
+    "This creates a desynchronization where the member moved to the vacated index inherits the voting history of the removed member",
+    "The inherited state causes legitimate voting attempts to revert with AlreadyReported error, effectively silencing the displaced voter",
+    "Conversely, re-adding removed members assigns them new indices with clean state, enabling multiple votes from the same address and degrading the quorum integrity"
+  ],
+  "metadata": {
+    "solodit_id": "7011",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/LiquidCollective-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Don't update state",
+      "Vote"
+    ],
+    "ingested_at": "2026-02-19T00:52:57.507857+00:00",
+    "title": "Oracle.removeMember could, in the same epoch, allow members to vote multiple times and other members to not vote at all",
+    "impact": "HIGH"
+  }
+}

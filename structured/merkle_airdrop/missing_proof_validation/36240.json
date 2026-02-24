@@ -1,0 +1,64 @@
+{
+  "entry_id": "merkle_airdrop/missing_proof_validation#36240",
+  "category": "merkle_airdrop",
+  "subcategory": "missing_proof_validation",
+  "vulnerability_pattern": "Missing redemption state tracking in merkle distribution contracts allowing proof replay attacks",
+  "exploit_instance": {
+    "protocol": "Beanstalk: The Finale",
+    "loss": "Unlimited minting of governance tokens (stalk and roots) via repetitive claims",
+    "date": "N/A",
+    "severity": "HIGH",
+    "entry_function": "redeemDepositsAndInternalBalances",
+    "steps": [
+      "Attacker obtains valid merkle proof and signature authorizing a specific deposit claim",
+      "Attacker calls entry function with valid parameters which passes merkle verification and signature checks",
+      "Contract credits stalk and roots to receiver but does not persist the merkle leaf hash as spent",
+      "Attacker replays transaction with identical calldata to accumulate unlimited additional tokens before deadline expiry"
+    ],
+    "code_snippet": "function verifyDepositsAndInternalBalances(...) internal pure {\n    bytes32 leaf = keccak256(abi.encode(account, deposits, internalBalances, ownerRoots));\n    require(MerkleProof.verify(proof, MERKLE_ROOT, leaf), \"Migration: invalid proof\");\n    // Missing: isRedeemed[leaf] check and storage update\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Contract lacks mapping to track spent merkle leaves (isRedeemed[leaf])",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Token balance updates use additive assignment (+=) allowing value accumulation",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Function callable by any external address without nonce-based replay protection",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Block timestamp is within the signature deadline window",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Merkle proof verification cryptographically validates data inclusion but does not enforce execution uniqueness",
+    "Storage analysis reveals no state variable tracking previously processed leaf hashes or redemption history",
+    "Signature verification relies solely on deadline expiry rather than nonces or spent-signature tracking",
+    "Balance update logic uses additive accumulation (+=) enabling repeated claims to compound token balances indefinitely"
+  ],
+  "metadata": {
+    "solodit_id": "36240",
+    "source_link": "https://github.com/Cyfrin/2024-05-beanstalk-the-finale",
+    "quality_score": 5,
+    "tags": [
+      "Merkle Tree",
+      "Replay Attack"
+    ],
+    "ingested_at": "2026-02-19T01:25:48.025223+00:00",
+    "title": "Successful transactions are not stored, causing a replay attack on ``redeemDepositsAndInternalBalances``",
+    "impact": "HIGH"
+  }
+}

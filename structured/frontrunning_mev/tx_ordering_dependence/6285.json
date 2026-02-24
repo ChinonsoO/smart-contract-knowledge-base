@@ -1,0 +1,66 @@
+{
+  "entry_id": "frontrunning_mev/tx_ordering_dependence#6285",
+  "category": "frontrunning_mev",
+  "subcategory": "tx_ordering_dependence",
+  "vulnerability_pattern": "Strict equality validation on mutable financial state vulnerable to dust-based front-running",
+  "exploit_instance": {
+    "protocol": "Cooler",
+    "loss": "Collateral seizure (full loan collateral)",
+    "date": "2023-01",
+    "severity": "MEDIUM",
+    "entry_function": "repay",
+    "steps": [
+      "Attacker monitors mempool for full loan repayment transactions targeting loans nearing expiry",
+      "Attacker front-runs borrower with minimal dust repayment (1 wei) to reduce the outstanding loan.amount",
+      "Borrower's full repayment transaction reverts due to arithmetic underflow when executing loan.amount -= repaid (where repaid > remaining amount)",
+      "Loan expires before borrower can resubmit transaction, triggering default and allowing collateral liquidation"
+    ],
+    "code_snippet": "function repay (uint256 loanID, uint256 repaid) external {\n    Loan storage loan = loans[loanID];\n    if (block.timestamp > loan.expiry) revert Default();\n    uint256 decollateralized = loan.collateral * repaid / loan.amount;\n    if (repaid == loan.amount) delete loans[loanID];\n    else {\n        loan.amount -= repaid; // Underflows if repaid > remaining amount\n        loan.collateral -= decollateralized;\n    }\n    debt.transferFrom(msg.sender, loan.lender, repaid);\n    collateral.transfer(owner, decollateralized);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Contract maintains outstanding debt in a mutable state variable decrementable by external repayment calls",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attack must execute immediately before victim's transaction in the final block before loan expiry",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Repayment function is permissionless (callable by any address possessing the debt token)",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Cost of dust amount is negligible compared to value of collateral at risk",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Identify that the repay function permits partial repayments from any caller, directly mutating the loan.amount state variable",
+    "Observe that full loan closure requires exact equality between repaid parameter and remaining loan.amount, with any excess causing underflow in the subtraction operation",
+    "Recognize that front-running a full repayment with an infinitesimal dust payment reduces loan.amount, causing the victim's exact-full-repayment to exceed the new balance and revert",
+    "Conclude that the resulting revert prevents timely repayment, forcing default and collateral seizure by the lender"
+  ],
+  "metadata": {
+    "solodit_id": "6285",
+    "source_link": "https://github.com/sherlock-audit/2023-01-cooler-judging/issues/218",
+    "quality_score": 4,
+    "tags": [
+      "Business Logic",
+      "Dust",
+      "Front-Running",
+      "Revert By Sending Dust"
+    ],
+    "ingested_at": "2026-02-19T00:34:47.959416+00:00",
+    "title": "M-4: Dust amounts can cause payments to fail, leading to default",
+    "impact": "MEDIUM"
+  }
+}

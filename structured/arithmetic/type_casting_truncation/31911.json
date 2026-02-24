@@ -1,0 +1,63 @@
+{
+  "entry_id": "arithmetic/type_casting_truncation#31911",
+  "category": "arithmetic",
+  "subcategory": "type_casting_truncation",
+  "vulnerability_pattern": "Arithmetic result is computed at higher precision but then downcast to a smaller unsigned integer type without enforcing an upper bound, causing truncation/overflow and an incorrect payout/value transfer.",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Buyer receives fewer output tokens than expected due to overflow/truncation in payout calculation (potential fund loss to buyer).",
+    "date": "2024-03",
+    "severity": "MEDIUM",
+    "entry_function": "_purchase",
+    "steps": [
+      "Select a market where quote token has low decimals (e.g., 6) and base token has high decimals (e.g., 18), and a sufficiently low fixed price.",
+      "Submit a very large purchase amount (uint96 input) such that `amount * 10^baseTokenDecimals / price` exceeds `uint96.max`.",
+      "During payout computation, the oversized intermediate result is downcast to `uint96`, truncating/overflowing to a smaller number.",
+      "Finalize purchase and receive a falsified (reduced) payout; if `minAmountOut` is unset/too low, the transaction succeeds with the incorrect amount."
+    ],
+    "code_snippet": "FPAM.sol: `_purchase(uint96 amount_, ...)` computes payout as `amount * 10**baseTokenDecimals / price` and then casts/stores the result into `uint96`, allowing overflow/truncation when the computed value exceeds `uint96.max`."
+  },
+  "constraints": [
+    {
+      "type": "ECONOMIC",
+      "condition": "Computed payout `amount * 10^baseTokenDecimals / price` must exceed `uint96.max` for truncation/overflow to occur.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Token decimals/price configuration must amplify the payout (e.g., base decimals high, quote decimals low, and/or price sufficiently low).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Purchase amount must be allowed to be large enough (near uint96 upper range / within auction capacity constraints).",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Buyer sets `minAmountOut` to zero or too low so the truncated payout is not rejected by slippage protection.",
+      "required": false,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The payout formula multiplies a user-supplied amount by a decimals scaling factor and divides by price, which can create a value larger than 96-bit range under certain decimal/price combinations.",
+    "Because the function uses `uint96` for the amount and (per finding) ultimately stores/casts the payout into `uint96`, results above `uint96.max` cannot be represented safely.",
+    "Downcasting an out-of-range value to a smaller unsigned integer causes truncation/overflow, producing an incorrect (typically much smaller) payout amount.",
+    "If the transaction does not enforce a sufficiently high `minAmountOut`, the buyer can unknowingly accept the incorrect payout and suffer a loss versus the expected fixed-price output."
+  ],
+  "metadata": {
+    "solodit_id": "31911",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Type casting"
+    ],
+    "ingested_at": "2026-02-18T18:16:01.389738+00:00",
+    "title": "M-7: Unsafe casting within _purchase function can result in overflow",
+    "impact": "MEDIUM"
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "entry_id": "cross_chain/incomplete_bridge_validation#5922",
+  "category": "cross_chain",
+  "subcategory": "incomplete_bridge_validation",
+  "vulnerability_pattern": "Cross-chain replay due to missing chain-specific domain separation in signed or replayable deployment/initialization data",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Attacker can replay a deployment/creation action on a different chain to recreate an intended address/instance and steal funds sent there (cross-chain replay similar to the Wintermute Gnosis Safe incident).",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "deployLPToken(address,address,string,string)",
+    "steps": [
+      "A user (or relayer) triggers a token deployment flow on the wrong network, producing parameters and an on-chain action that is valid on multiple chains.",
+      "An attacker observes the deployment intent/parameters and replays the same action on the target/correct chain because the data lacks chain-specific binding (no chain id/domain separation).",
+      "The attacker creates the same intended contract instance/address on the target chain before or instead of the user and positions it to receive assets.",
+      "Funds that are later sent/bridged to the expected address on the target chain become controllable by the attacker, resulting in theft."
+    ],
+    "code_snippet": "function deployLPToken(\n    address _deployer,\n    address _transferHookProcessor,\n    string calldata _tokenSymbol,\n    string calldata _tokenName\n) external returns (address) {\n    require(address(_deployer) != address(0), \"Zero address\");\n    require(bytes(_tokenSymbol).length != 0, \"Symbol cannot be zero\");\n    require(bytes(_tokenName).length != 0, \"Name cannot be zero\");\n\n    address newInstance = Clones.clone(lpTokenImplementation);\n    ILPTokenInit(newInstance).init(\n        _deployer,\n        _transferHookProcessor,\n        _tokenSymbol,\n        _tokenName\n    );\n\n    emit LPTokenDeployed(newInstance);\n\n    return newInstance;\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The deployment/initialization intent is not domain-separated by chain identifier (e.g., no inclusion/check of chain id), so the same action/parameters are valid across chains.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attacker must be able to replay/execute the deployment on the target chain before the legitimate user deploys there or before funds are sent to the expected address.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker can observe or learn the deployment parameters/intent (e.g., from public transactions, UI, or off-chain messages) and can submit transactions on the target chain.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The deployment function accepts initialization data that does not include any chain-specific discriminator.",
+    "Without chain id/domain separation, a deployment intent or action can be replayed on another chain while remaining semantically valid.",
+    "A replay on the correct chain can let an attacker instantiate the same intended contract/address (or an equivalent instance) ahead of the victim.",
+    "If users or bridges send funds to the expected address on the target chain, the attacker-controlled instance can receive/control those funds, producing a cross-chain replay theft scenario."
+  ],
+  "metadata": {
+    "solodit_id": "5922",
+    "source_link": "https://code4rena.com/reports/2022-11-stakehouse",
+    "quality_score": 4,
+    "tags": [
+      "Cross Chain"
+    ],
+    "ingested_at": "2026-02-18T18:56:17.750999+00:00",
+    "title": "[M-14] Cross-chain replay attacks are possible with deployLPToken",
+    "impact": "MEDIUM"
+  }
+}

@@ -1,0 +1,64 @@
+{
+  "entry_id": "business_logic/incorrect_state_transition#7235",
+  "category": "business_logic",
+  "subcategory": "incorrect_state_transition",
+  "vulnerability_pattern": "Signed/queued administrative state transitions can be replayed because executions are not marked as consumed and approvals do not expire, enabling incorrect state transitions via re-execution of previously authorized updates.",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Potential reintroduction of previously removed buggy/undesired logic by replaying an old but still-valid authorized upgrade; integrity/governance failure rather than direct asset loss in the described scenario.",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "diamondCut()",
+    "steps": [
+      "Owner queues/signs an upgrade payload (facet/function replacement) and it becomes accepted after the delay, storing a nonzero acceptance time for the payload hash.",
+      "Owner executes the upgrade to move from version_1 to version_2.",
+      "After discovering an issue, owner executes another upgrade to roll back from version_2 to version_1.",
+      "Because the original acceptance record is neither expired nor consumed, owner re-executes the old version_2 upgrade immediately using the same payload hash, causing an unintended re-transition back to version_2."
+    ],
+    "code_snippet": "uint256 time = ds.acceptanceTimes[keccak256(abi.encode(_diamondCut, _init, _calldata))];\nrequire(time != 0 && time < block.timestamp, \"LibDiamond: delay not elapsed\");"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Caller must be the privileged administrator/owner authorized to invoke the upgrade function.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The approval/acceptance record for the exact upgrade payload hash exists (nonzero) and is not cleared/consumed on execution.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "The delay window has elapsed (stored acceptance time is strictly less than the current block timestamp).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The approval remains valid indefinitely (no validity period / no nonce requirement), so the same payload can be replayed after intervening state changes.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The mechanism keys authorization to a hash of the upgrade parameters and checks only that an acceptance time exists and that a delay has elapsed.",
+    "There is no state change shown that marks a given accepted upgrade payload as executed (e.g., clearing the acceptance time or incrementing a nonce), so authorization persists.",
+    "If a previously authorized upgrade becomes undesirable and the system is rolled back, the prior authorization can still be used to reapply the old upgrade without a new approval cycle.",
+    "This enables an incorrect state transition: the contract can transition back into a previously removed/buggy configuration through replay rather than an explicitly re-authorized update."
+  ],
+  "metadata": {
+    "solodit_id": "7235",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Connext-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Admin",
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T18:34:14.837591+00:00",
+    "title": "diamondCut() allows re-execution of old updates",
+    "impact": "MEDIUM"
+  }
+}

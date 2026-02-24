@@ -1,0 +1,58 @@
+{
+  "entry_id": "dos/gas_limit#26107",
+  "category": "dos",
+  "subcategory": "gas_limit",
+  "vulnerability_pattern": "Denial-of-service from casting signed return values to unsigned without handling negativity, causing overflow/revert in downstream safe-casts and blocking execution paths.",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Service disruption: core router/bridge agent functions revert, preventing normal operation (DoS).",
+    "date": "2023-05",
+    "severity": "MEDIUM",
+    "entry_function": "anyExecute() / _manageGasOut()",
+    "steps": [
+      "Trigger a swap path where an external pool returns negative deltas for an exact-input swap (signed int256 amounts).",
+      "The internal gas-management helper returns `uint256(amountX)` without negating the signed negative value, producing a huge uint256 due to two's-complement casting.",
+      "A parent function converts this huge uint256 to uint128 via a safe-cast (e.g., `toUint128()`), which reverts on overflow.",
+      "The revert bubbles up, causing repeated failure of external entrypoints that rely on gas swap logic, resulting in a denial-of-service."
+    ],
+    "code_snippet": "try IUniswapV3Pool(poolAddress).swap(...)\n  returns (int256 amount0, int256 amount1)\n{\n  // missing negation before cast; negative int becomes huge uint\n  return uint256(zeroForOneOnInflow ? amount1 : amount0);\n}\n...\n// later\n_userFeeInfo.depositedGas = _gasSwapIn(...).toUint128();"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The execution path must reach the internal gas swap helper and then safe-cast the returned amount to a smaller unsigned type (e.g., uint128).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The external swap call must return a negative signed delta for the chosen side of the swap (typical exact-input behavior in concentrated-liquidity swaps).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Caller can invoke an affected external entrypoint that performs gas management (e.g., executor-driven message execution or user call-out flows).",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Some AMM swap interfaces return signed token deltas where exact-input swaps yield a negative value for the output leg.",
+    "If a contract casts that negative int256 directly to uint256 without negating, the result becomes a very large unsigned integer (two's-complement reinterpretation).",
+    "Downstream logic that expects a bounded amount (e.g., uint128) uses safe-cast utilities that revert when the value exceeds the destination type range.",
+    "Because the revert occurs inside core execution flows (message execution / gas management), repeated calls fail, effectively denying service for functions depending on these paths."
+  ],
+  "metadata": {
+    "solodit_id": "26107",
+    "source_link": "https://code4rena.com/reports/2023-05-maia",
+    "quality_score": 5,
+    "tags": [
+      "DOS",
+      "Signed/Unsigned"
+    ],
+    "ingested_at": "2026-02-18T19:02:17.984842+00:00",
+    "title": "[M-38] DoS of `RootBridgeAgent` due to missing negation of return values for `UniswapV3Pool.swap()`",
+    "impact": "MEDIUM"
+  }
+}

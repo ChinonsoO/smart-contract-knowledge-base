@@ -1,0 +1,64 @@
+{
+  "entry_id": "arithmetic/rounding_error#3517",
+  "category": "arithmetic",
+  "subcategory": "rounding_error",
+  "vulnerability_pattern": "First-depositor share-price manipulation via donation and rounding-down in share conversion (supply/totalAssets) causing precision loss for later deposits",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Later depositors receive fewer shares than fair value due to manipulated exchange rate and mulDivDown rounding; attacker captures the value via their early-minted shares",
+    "date": "2022-10",
+    "severity": "MEDIUM",
+    "entry_function": "convertToShares(uint256 assets)",
+    "steps": [
+      "Make the first deposit to mint a minimal non-zero share supply (e.g., mint 1 share) when totalSupply() == 0 establishes an initial 1:1 assets-to-shares ratio.",
+      "Donate a large amount of the underlying asset directly to the vault (not via the deposit/mint flow), inflating totalAssets() without increasing totalSupply().",
+      "Wait for later users to deposit amounts below the manipulated assets-per-share scale; their convertToShares calculation uses mulDivDown(assets, supply, totalAssets) and rounds down, minting them fewer shares than fair value.",
+      "Redeem/burn the attacker\u2019s shares after enough victim deposits; because totalAssets is high relative to supply, the attacker\u2019s shares now represent a disproportionate claim on assets, extracting value from the victims."
+    ],
+    "code_snippet": "function convertToShares(uint256 assets) public view virtual returns (uint256) {\n    uint256 supply = totalSupply(); // Saves an extra SLOAD if totalSupply is non-zero.\n\n    return supply == 0 ? assets : assets.mulDivDown(supply, totalAssets());\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Vault share supply must be zero (or near-zero) so the attacker can become the first depositor and set the initial share accounting baseline before others deposit.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must be able to donate underlying assets to the vault in a way that increases totalAssets() without minting additional shares (i.e., bypassing the normal deposit/mint path).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Victim deposits must be small enough relative to the manipulated totalAssets/totalSupply ratio that mulDivDown rounding produces meaningful share-minting shortfall (precision loss).",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attacker\u2019s donation must occur after their initial mint and before subsequent user deposits/mints so victims price in the manipulated exchange rate.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Share conversion uses assets * supply / totalAssets with rounding down (mulDivDown), so increasing totalAssets while keeping supply constant increases assets-per-share and reduces shares minted per deposited asset.",
+    "If the attacker is first depositor, they can mint a minimal share supply, then shift the exchange rate by donating assets directly to the vault, decoupling totalAssets from totalSupply.",
+    "Later depositors receive shares computed from the inflated denominator (totalAssets), and rounding down causes them to lose value whenever the fractional component is truncated.",
+    "Because the attacker holds the existing shares when the exchange rate is manipulated, they capture the value that victims fail to receive in shares and can later redeem a disproportionate amount of the vault\u2019s assets."
+  ],
+  "metadata": {
+    "solodit_id": "3517",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 4,
+    "tags": [
+      "First Depositor Issue",
+      "Rounding"
+    ],
+    "ingested_at": "2026-02-18T18:10:22.727551+00:00",
+    "title": "M-5: Early depositors to DnGmxSeniorVault can manipulate exchange rates to steal funds from later depositors",
+    "impact": "MEDIUM"
+  }
+}

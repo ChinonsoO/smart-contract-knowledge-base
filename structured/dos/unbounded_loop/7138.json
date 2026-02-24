@@ -1,0 +1,57 @@
+{
+  "entry_id": "dos/unbounded_loop#7138",
+  "category": "dos",
+  "subcategory": "unbounded_loop",
+  "vulnerability_pattern": "Unbounded loop over user-inflatable queue exhausting block gas limit",
+  "exploit_instance": {
+    "protocol": "Connext",
+    "loss": "Denial of service preventing root propagation and cross-chain message processing",
+    "date": "",
+    "severity": "HIGH",
+    "entry_function": "GnosisSpokeConnector.send",
+    "steps": [
+      "Attacker invokes permissionless send() repeatedly on spoke chain to generate numerous outbound roots",
+      "Roots accumulate in RootManager.pendingInboundRoots queue on hub chain via aggregate() calls",
+      "propagate() triggers dequeueVerified() which iterates over entire unbounded queue without gas limit checks",
+      "Transaction reverts due to Out-of-Gas error, blocking root propagation and halting cross-chain messaging"
+    ],
+    "code_snippet": "function dequeueVerified(uint256 _count) internal { for (uint256 i = 0; i < _count; i++) { ... } }"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Pending inbound roots queue must contain a large number of items (e.g., >1000) accumulated from spoke chain",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "SpokeConnector send function must be permissionless allowing arbitrary users to enqueue roots",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Gas cost on spoke chain must be significantly cheaper than hub chain to make attack economically viable",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Identify unbounded for-loop in dequeueVerified function that processes pendingInboundRoots queue",
+    "Determine that queue size is controlled by external users through permissionless send() calls on spoke chains",
+    "Analyze gas asymmetry where attacker pays minimal cost on cheap chain to force expensive iteration on mainnet",
+    "Conclude that cumulative gas consumption of processing all queued roots exceeds block gas limit causing DoS"
+  ],
+  "metadata": {
+    "solodit_id": "7138",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/ConnextNxtp-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Broken Loop"
+    ],
+    "ingested_at": "2026-02-19T00:06:38.629426+00:00",
+    "title": "Large number of inbound roots can DOS the RootManager",
+    "impact": "HIGH"
+  }
+}

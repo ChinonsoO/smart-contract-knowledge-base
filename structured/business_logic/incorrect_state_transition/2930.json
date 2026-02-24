@@ -1,0 +1,63 @@
+{
+  "entry_id": "business_logic/incorrect_state_transition#2930",
+  "category": "business_logic",
+  "subcategory": "incorrect_state_transition",
+  "vulnerability_pattern": "Incorrect state transition logic applies a fee in the wrong lifecycle state (on expiration/withdrawal) and omits it in the intended state (on exercise), causing asymmetric value transfer and potential asset loss.",
+  "exploit_instance": {
+    "protocol": "Code4rena (Putty V2)",
+    "loss": "Expired put withdrawals are charged an admin fee (reducing the put writer's returned strike) while exercised puts are not charged a fee (protocol value leakage); can result in unexpected loss of assets for put writers and reduced fee revenue for the protocol.",
+    "date": "2022-06",
+    "severity": "HIGH",
+    "entry_function": "withdraw()",
+    "steps": [
+      "Create/fill a put order such that the position is a put (order.isCall == false) and it later expires without being exercised (isExercised == false).",
+      "Call withdraw() after expiry to reclaim the locked strike as the put writer/position owner.",
+      "The withdraw() path passes the condition for puts and non-exercised positions, computes feeAmount when fee > 0, and transfers (order.strike - feeAmount) to msg.sender while sending feeAmount to the owner, charging a fee on an expired (non-exercised) put.",
+      "Separately, if a holder instead exercises via exercise(), the strike transfer occurs without deducting any fee from order.strike, so exercising does not pay the intended fee."
+    ],
+    "code_snippet": "uint256 feeAmount = 0;\n// withdraw(): fee is deducted for puts when not exercised (including expiry path)\nif (fee > 0 && !order.isCall && !isExercised) {\n    feeAmount = (order.strike * fee) / 1000;\n    ERC20(order.baseAsset).safeTransfer(owner(), feeAmount);\n}\nERC20(order.baseAsset).safeTransfer(msg.sender, order.strike - feeAmount);\n\n// exercise(): strike is transferred without fee deduction\nERC20(order.baseAsset).safeTransfer(msg.sender, order.strike);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Position must be a put (order.isCall == false) and must not be exercised when withdraw() is called (isExercised == false), typically after expiry.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Protocol fee must be set to a positive value (fee > 0) for the unintended deduction to occur.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Caller must be able to invoke withdraw() for the position (e.g., rightful owner/authorized withdrawer) to trigger the fee deduction on expiry.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "Withdrawal occurs after the option has expired without being exercised to reach the expired-put withdrawal path.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The fee is described as being applied on exercise, so the expected transition is: fee charged when moving from open to exercised state, not when moving to expired/withdrawn state.",
+    "In withdraw(), the fee condition is keyed on put + not exercised, which includes the expired/withdrawal state, so it charges a fee even when the option was never exercised.",
+    "In exercise(), the strike is transferred to the exerciser without subtracting any fee, so the intended fee is omitted in the exercised state transition.",
+    "This mismatch creates two consequences: direct unexpected loss to put writers on expiry withdrawals and protocol fee leakage on exercised puts, both stemming from incorrect state-dependent fee application."
+  ],
+  "metadata": {
+    "solodit_id": "2930",
+    "source_link": "https://code4rena.com/reports/2022-06-putty",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T18:27:50.242786+00:00",
+    "title": "[H-01] Fee is being deducted when Put is expired and not when it is exercised.",
+    "impact": "HIGH"
+  }
+}

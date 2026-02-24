@@ -1,0 +1,65 @@
+{
+  "entry_id": "frontrunning_mev/tx_ordering_dependence#27454",
+  "category": "frontrunning_mev",
+  "subcategory": "tx_ordering_dependence",
+  "vulnerability_pattern": "frontrunning_position_transfer_preventing_liquidation",
+  "exploit_instance": {
+    "protocol": "DittoETH",
+    "loss": "Prevention of liquidation leading to protocol bad debt accumulation",
+    "date": "2023-09",
+    "severity": "HIGH",
+    "entry_function": "ERC721Facet.transferFrom",
+    "steps": [
+      "Attacker monitors mempool for flagShort or liquidateSecondary transactions targeting their underwater short position",
+      "Attacker frontruns the liquidation transaction by transferring the position NFT to another controlled address",
+      "The transfer deletes the original ShortRecord (setting status to Cancelled) and creates a new identical ShortRecord at the recipient address",
+      "The liquidation transaction executes and reverts because the targeted ShortRecord is now marked as Cancelled and fails the onlyValidShortRecord check"
+    ],
+    "code_snippet": "function transferShortRecord(address asset, address from, address to, uint40 tokenId, STypes.NFT memory nft) internal {\n    STypes.ShortRecord storage short = s.shortRecords[asset][from][nft.shortRecordId];\n    if (short.status == SR.Cancelled) revert Errors.OriginalShortRecordCancelled();\n    if (short.flaggerId != 0) revert Errors.CannotTransferFlaggedShort();\n    // Missing collateral ratio check here\n    deleteShortRecord(asset, from, nft.shortRecordId); // Sets status to Cancelled\n    // Create new record for recipient...\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Short position must have collateral ratio below primary liquidation threshold (unhealthy)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must be the owner of the ShortRecord or its representing NFT",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attacker must be able to observe and frontrun liquidation transactions in the public mempool",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Position must be tokenized as an NFT (minted) to enable transfer functionality",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Short positions in the protocol can be tokenized as ERC721 NFTs, making them transferable between addresses",
+    "When an NFT representing a short position is transferred, the original ShortRecord is deleted (marked as Cancelled) and a new ShortRecord with identical parameters is created for the recipient",
+    "Liquidation functions (flagShort and liquidateSecondary) validate that the target ShortRecord exists and is not in Cancelled status before proceeding with liquidation logic",
+    "By frontrunning a liquidation transaction with an NFT transfer to another owned address, the attacker invalidates the original ShortRecord identifier being targeted by the liquidator",
+    "This causes the liquidation transaction to revert with InvalidShortId or similar errors, allowing the attacker to indefinitely prevent liquidation of an underwater position"
+  ],
+  "metadata": {
+    "solodit_id": "27454",
+    "source_link": "https://github.com/Cyfrin/2023-09-ditto",
+    "quality_score": 5,
+    "tags": [
+      "Front-Running",
+      "Liquidation"
+    ],
+    "ingested_at": "2026-02-19T00:26:46.486261+00:00",
+    "title": "Owner of a bad ShortRecord can front-run flagShort calls AND liquidateSecondary and prevent liquidation",
+    "impact": "HIGH"
+  }
+}

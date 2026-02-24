@@ -1,0 +1,57 @@
+{
+  "entry_id": "arithmetic/precision_loss#3777",
+  "category": "arithmetic",
+  "subcategory": "precision_loss",
+  "vulnerability_pattern": "Integer division rounding/truncation in time-proportional vesting arithmetic causes precision loss, producing zero vested amounts for an initial period when token units (decimals) are low relative to vesting duration, effectively delaying vesting accrual.",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "User experiences postponed/zero linear vesting for an initial window due to rounding, delaying token availability and potentially causing economic loss versus expected schedule.",
+    "date": "2022-09",
+    "severity": "MEDIUM",
+    "entry_function": "_baseVestedAmount",
+    "steps": [
+      "Create a vesting claim for a token with low decimals (e.g., 6) with a long linear vesting duration (e.g., 10 years).",
+      "During early time elapsed, call/compute vested amount where linear vested tokens are calculated via integer division by a large duration value.",
+      "Observe that `_claim.linearVestAmount * truncatedCurrentVestingDurationSecs / finalVestingDurationSecs` rounds down to 0 until enough seconds pass for the numerator to exceed the denominator, delaying any claimable vesting.",
+      "After the threshold time (e.g., ~12 days in the provided example), vested amounts begin increasing in non-smooth increments rather than from day 1 as expected."
+    ],
+    "code_snippet": "uint40 finalVestingDurationSecs = _claim.endTimestamp - _claim.startTimestamp; // length of the interval\nuint112 linearVestAmount = _claim.linearVestAmount * truncatedCurrentVestingDurationSecs / finalVestingDurationSecs;"
+  },
+  "constraints": [
+    {
+      "type": "ECONOMIC",
+      "condition": "Underlying asset uses relatively low decimal precision (e.g., 6 decimals), making per-second vesting increments small in integer units.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Vesting duration is sufficiently long and/or total amount sufficiently small such that integer division by the full duration causes early-time vested amounts to truncate to zero until a threshold elapsed time is reached.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "A linear vesting claim exists with `startTimestamp < endTimestamp` and `truncatedCurrentVestingDurationSecs` increases from 0 over time.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The linear vesting formula multiplies an integer rate-like amount by elapsed time and divides by the full duration using integer arithmetic.",
+    "When the denominator (total duration in seconds) is very large relative to the numerator early in the schedule, Solidity integer division truncates fractional results to zero.",
+    "For low-decimal tokens, the smallest transferable/representable unit is larger, reducing granularity and increasing the chance that early vesting increments are below 1 unit and get rounded away.",
+    "This creates an observable vesting delay where no tokens become vested/claimable until enough time passes for the computed vested amount to reach at least 1 unit, diverging from expected smooth linear accrual."
+  ],
+  "metadata": {
+    "solodit_id": "3777",
+    "source_link": "https://code4rena.com/reports/2022-09-vtvl",
+    "quality_score": 5,
+    "tags": [
+      "Decimals"
+    ],
+    "ingested_at": "2026-02-18T18:03:16.880694+00:00",
+    "title": "[M-05] Tokens with lower number of decimals can result in postponed linear vesting for user",
+    "impact": "MEDIUM"
+  }
+}

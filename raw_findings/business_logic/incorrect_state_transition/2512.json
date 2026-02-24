@@ -1,0 +1,109 @@
+{
+  "assignment": {
+    "category": "business_logic",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "business_logic.incorrect_state_transition"
+    ],
+    "subcategory": "incorrect_state_transition"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "_Submitted by xiaoming90, also found by shenwilly, unforgiven, and WatchPug_\n\n<https://github.com/code-423n4/2022-05-rubicon/blob/8c312a63a91193c6a192a9aab44ff980fbfd7741/contracts/rubiconPools/BathPair.sol#L213>\n\n<https://github.com/code-423n4/2022-05-rubicon/blob/8c312a63a91193c6a192a9aab44ff980fbfd7741/contracts/rubiconPools/BathToken.sol#L294>\n\n### Background\n\nIn the BathToken Contract, `outstandingAmount`  means the amount of tokens that have been taken out of a pool, but have not been repaid back to the pool yet. Additionally, `outstandingAmount` is NOT inclusive of any non-underlyingToken assets sitting on the Bath Tokens that have filled to here and are awaiting rebalancing to the underlyingToken by strategists per code comment.\n\nPlacing new trade orders and scrubbing existing trade orders are essential for maintaining an effective market, thus they are the key operation of a Strategist and these activities are expected to be performed frequently.\n\nIt was observed that the `outstandingAmount` of the pool was reduced prematurely when a trade order is scrubbed by strategist, thus making the `outstandingAmount` inaccurate.\n\n### Walkthrough\n\nThe following are the output of test script which will be used to demonstrate the issue.\n\nAssume that Alice deposited 50 WETH and 50 DAI, and Bob deposited 50 WETH and 50 DAI to their respective BathToken pools.\n\nAt this point, as shown below, for both BathWETH and BathDAI pool: underlyingBalance = 100, balanceOf = 100, Outstanding Amount = 0.\n\nThese values are correct as the users have deposited 100 and none of the funds have been utilised by the Strategist yet. No asset is escrowed in the orderbook yet. The orderbook is empty.\n\nNote: underlyingBalance = outstandingAmount + balanceOf\n\n```javascript\n--------------- Order Book ---------------\n[-] asks index 0: ask_pay_amt = 0, ask_buy_amt = 0\n[-] asks index 1: ask_pay_amt = 0, ask_buy_amt = 0\n[-] asks index 2: ask_pay_amt = 0, ask_buy_amt = 0\n[-] asks index 3: ask_pay_amt = 0, ask_buy_amt = 0\n[+] bids index 0: bid_pay_amt = 0, bid_buy_amt = 0\n[+] bids index 1: bid_pay_amt = 0, bid_buy_amt = 0\n[+] bids index 2: bid_pay_amt = 0, bid_buy_amt = 0\n[+] bids index 3: bid_pay_amt = 0, bid_buy_amt = 0\nbathAssetInstance: underlyingBalance() = 100 WETH, balanceOf = 100 WETH, Outstanding Amount = 0 WETH | 0 DAI pending rebalance\nbathQuoteInstance: underlyingBalance() = 100 DAI, balanceOf = 100 DAI, Outstanding Amount = 0 DAI | 0 WETH pending rebalance\nOrder Book Escrowed 0 WETH and 0 DAI\n```\n\nThe Strategist placed a market trade order, thus an ask and bid order was sent to the orderbook and 40 WETH and 40 DAI were escrowed in the orderbook.  Since 40 WETH and 40 DAI were utilised by the Strategist, the pool's `balanceOf` dropped from 100 to 60, and the outstanding amount increased from 0 to 40. The `underlyingBalance` remains at 100.\n\n```javascript\nAfter Placing Order\n--------------- Order Book ---------------\n[-] asks index 0: ask_pay_amt = 40, ask_buy_amt = 800\n[-] asks index 1: ask_pay_amt = 0, ask_buy_amt = 0\n[-] asks index 2: ask_pay_amt = 0, ask_buy_amt = 0\n[-] asks index 3: ask_pay_amt = 0, ask_buy_amt = 0\n[+] bids index 0: bid_pay_amt = 40, bid_buy_amt = 4\n[+] bids index 1: bid_pay_amt = 0, bid_buy_amt = 0\n[+] bids index 2: bid_pay_amt = 0, bid_buy_amt = 0\n[+] bids index 3: bid_pay_amt = 0, bid_buy_amt = 0\nbathAssetInstance: underlyingBalance() = 100 WETH, balanceOf = 60 WETH, Outstanding Amount = 40 WETH | 0 DAI pending rebalance\nbathQuoteInstance: underlyingBalance() = 100 DAI, balanceOf = 60 DAI, Outstanding Amount = 40 DAI | 0 WETH pending rebalance\nOrder Book Escrowed 40 WETH and 40 DAI\n```\n\nCharles decided to buy the ask order (OrderID = 1) in the orderbook, thus he paid 800 DAI and received 40 WETH. 40 WETH escrowed in the orderbook was released/transfered to Charles and the 800 DAI that Charles paid was redirected to BathWETH pool waiting to be rebalanced by Strategist. The ask order was removed from the orderbook since it had been fulfilled.\n\nAt this point, the outstanding amount of BathWETH was 40 and this was correct since the BathWETH pool was still missing the 40 WETH that was taken out by the Strategist earlier, and had not been repaid back to the pool yet.\n\nNoted that there were 800 DAI sitting on the BathWETH pool, but understood that the `outstandingAmount` is NOT inclusive of any non-underlyingToken assets sitting on the Bath Tokens that have filled to here and are awaiting rebalancing to the underlyingToken by strategists.\n\n```javascript\nAfter Charles brought the best ask order\n--------------- Order Book ---------------\n[-] asks index 0: ask_pay_amt = 0, ask_buy_amt = 0\n[-] asks index 1: ask_pay_amt = 0, ask_buy_amt = 0\n[-] asks index 2: ask_pay_amt = 0, ask_buy_amt = 0\n[-] asks index 3: ask_pay_amt = 0, ask_buy_amt = 0\n[+] bids index 0: bid_pay_amt = 40, bid_buy_amt = 4\n[+] bids index 1: bid_pay_amt = 0, bid_buy_amt = 0\n[+] bids index 2: bid_pay_amt = 0, bid_buy_amt = 0\n[+] bids index 3: bid_pay_amt = 0, bid_buy_amt = 0\nbathAssetInstance: underlyingBalance() = 100 WETH, balanceOf = 60 WETH, Outstanding Amount = 40 WETH | 800 DAI pending rebalance\nbathQuoteInstance: underlyingBalance() = 100 DAI, balanceOf = 60 DAI, Outstanding Amount = 40 DAI | 0 WETH pending rebalance\nOrder Book Escrowed 0 WETH and 40 DAI\n```\n\nStrategist decided to scrub his trade order by calling `BathPair.scrubStrategistTrade()`, so any outstanding orders in the orderbook were cancelled. Therefore, the 40 DAI  escrowed in the orderbook was released back to the bathDAI pool. Thus, the bathDAI pool had a `balanceOf` = 100, and no outstanding amount since all the DAI had been repaid back.\n\nHowever, scrubbing a trade order has a unintended effect on the BathWETH pool. All the outstanding amount in BathWETH pool were cleared (changed from 40 to 0) although no WETH was repaid back to the BathWETH pool. The outstanding amount was inaccurate and did not reflect the actual amount not repaid back to the pool yet.\n\nPer the design, the only time that the WETH will be repaid back to BathWETH pool is when a strategist performs a rebalance to swap (either with other pool or external AMM) the 800 DAI (non-underlying asset) sitting on BathWETH pool.\n\n```javascript\nStrategist scrub his trade order\n--------------- Order Book ---------------\n[-] asks index 0: ask_pay_amt = 0, ask_buy_amt = 0\n[-] asks index 1: ask_pay_amt = 0, ask_buy_amt = 0\n[-] asks index 2: ask_pay_amt = 0, ask_buy_amt = 0\n[-] asks index 3: ask_pay_amt = 0, ask_buy_amt = 0\n[+] bids index 0: bid_pay_amt = 0, bid_buy_amt = 0\n[+] bids index 1: bid_pay_amt = 0, bid_buy_amt = 0\n[+] bids index 2: bid_pay_amt = 0, bid_buy_amt = 0\n[+] bids index 3: bid_pay_amt = 0, bid_buy_amt = 0\nbathAssetInstance: underlyingBalance() = 60 WETH, balanceOf = 60 WETH, Outstanding Amount = 0 WETH | 800 DAI pending rebalance\nbathQuoteInstance: underlyingBalance() = 100 DAI, balanceOf = 100 DAI, Outstanding Amount = 0 DAI | 0 WETH pending rebalance\nOrder Book Escrowed 0 WETH and 0 DAI\n```\n\nThe inaccurate outstanding amount of a pool casues unintended impact on a number of key functions (e.g. deposit, withdraw) of the protocol as they rely on the proper accounting of the `underlyingBalance` of a pool.\n\nNote: underlyingBalance = outstandingAmount + balanceOf (if outstandingAmount is wrong, the underlyingBalance would be wrong too)\n\nThe following shows an example of the impact to Alice due to this issue. Alice who has earlier deposited 50 WETH to the BathWETH pool decided to withdraw all her investment.\n\nNote: Alice holds around 50% of the shares in the bathWETH pool. Fee is charged during pool withdrawal.\n\n*   First scenario - If the strategist did not scrub his trade order at the first place, `underlyingBalance` of BathWETH pool will be 100, and she would received around 49 WETH back.\n\n*   Second scenario - However, if the strategist srcubs his trade order, the bug will be triggered, and the `underlyingBalance` of BathWETH pool will change from 100 to 60. As shown in the output below, she will only received around 29 WETH if she withdraw all her investment.\n\n```javascript\nAlice (accounts[1]) has 50 bathWETH and 50 bathDAI\nAlice (accounts[1]) has 0 WETH and 950 DAI\nAlice Attempting to withdraw all 50 bathWETH token\nAlice Succeed in withdrawing all bathWETH token\nAlice (accounts[1]) has 29.991 WETH and 950 DAI\n```\n\nAlice lost 20 WETH In the second scenario.\n\nSimilar problem also affect the deposit function since it relies on the proper accounting of the underlying balance or outstanding amount too. The amount of BathToken (e.g. BathWETH) that depositer received might be affected.\n\n### Proof of Concept\n\nThe following aims to explain why this issue occurred.\n\nWhen `BathPair.scrubStrategistTrade` is called, it will in turn call `BairPair.handleStratOrderAtID`. If an order has been filled, it will call `BathToken.removeFilledTradeAmount`\n\n<https://github.com/code-423n4/2022-05-rubicon/blob/8c312a63a91193c6a192a9aab44ff980fbfd7741/contracts/rubiconPools/BathPair.sol#L213>\n\n```solidity\n/// @dev Cancels outstanding orders and manages the ledger of outstandingAmount() on bathTokens as Strategist Trades are cancelled/scrubbed or expired\nfunction handleStratOrderAtID(uint256 id) internal {\n    StrategistTrade memory info = strategistTrades[id];\n    address _asset = info.askAsset;\n    address _quote = info.bidAsset;\n\n    address bathAssetAddress = IBathHouse(bathHouse).tokenToBathToken(\n        _asset\n    );\n    address bathQuoteAddress = IBathHouse(bathHouse).tokenToBathToken(\n        _quote\n    );\n    order memory offer1 = getOfferInfo(info.askId); //ask\n    order memory offer2 = getOfferInfo(info.bidId); //bid\n    uint256 askDelta = info.askPayAmt - offer1.pay_amt;\n    uint256 bidDelta = info.bidPayAmt - offer2.pay_amt;\n\n    // if real\n    if (info.askId != 0) {\n        // if delta > 0 - delta is fill => handle any amount of fill here\n        if (askDelta > 0) {\n            logFill(askDelta, info.strategist, info.askAsset);\n            IBathToken(bathAssetAddress).removeFilledTradeAmount(askDelta);\n            // not a full fill\n            if (askDelta != info.askPayAmt) {\n                IBathToken(bathAssetAddress).cancel(\n                    info.askId,\n                    info.askPayAmt.sub(askDelta)\n                );\n            }\n        }\n        // otherwise didn't fill so cancel\n        else {\n            IBathToken(bathAssetAddress).cancel(info.askId, info.askPayAmt); // pas amount too\n        }\n    }\n    ..SNIP..\n}\n```\n\n`BathToken.removeFilledTradeAmount` will reduce the outstanding amount of the pool.\n\n<https://github.com/code-423n4/2022-05-rubicon/blob/8c312a63a91193c6a192a9aab44ff980fbfd7741/contracts/rubiconPools/BathToken.sol#L294>\n\n```solidity\n/// @notice A function called by BathPair to maintain proper accounting of outstandingAmount\nfunction removeFilledTradeAmount(uint256 amt) external onlyPair {\n    outstandingAmount = outstandingAmount.sub(amt);\n    ..SNIP..\n}\n```\n\n### Test Script\n\nFollowing test script is used to generate the output shown in the walkthrough\n<https://gist.github.com/xiaoming9090/f26e0d3ea365edc89b257d6c0aa54ac9>\n\n### Impact\n\nLoss of fund for the users. Key protocol functions (e.g. deposit and withdraw) that rely on proper accounting of the underlying balance or outstanding amount do not function as expected.\n\n### Recommended Mitigation Steps\n\nUpdate the systems to ensure that the `outstandingAmount` of the pool is reduced only when the outstanding amount of tokens have been repaid back.\n\nFor instance, in the above example, the reduction should happen during rebalancing when the 800 DAI sitting on the bathWETH pool have been swapped for WETH, and the swapped WETH are replenished/repaid back to the pool. In this case, the `outstandingAmount` can be reduced accordingly.\n\nIn the `BathPair.handleStratOrderAtID()`, remove the `BathToken.removeFilledTradeAmount` and only call `BathToken.removeFilledTradeAmount` in the `BathPair.rebalancePair` if tokens have been repaid back.\n\n**[bghughes (Rubicon) acknowledged and commented](https://github.com/code-423n4/2022-05-rubicon-findings/issues/221#issuecomment-1146381614):**\n > They are rebalanced in practice and the problem is it is impossible to distinguish between fill when thinking about a single strategist order. See [#210](https://github.com/code-423n4/2022-05-rubicon-findings/issues/210)\n\n > Feature of this system to be fixed when the strategist is decentralized and no longer trusted. LMK if you want me to elaborate.\n\n**[HickupHH3 (judge) decreased severity to Medium and commented](https://github.com/code-423n4/2022-05-rubicon-findings/issues/221#issuecomment-1161330121):**\n> Issue is similar to #210 but a lot more detailed. Although they describe the problem with a slight variation, the underlying impact is the same: there will be a growing disparity between the `outstandingAmount` and `underlyingBalance` until the strategist scrubs the trade.\n> \n> Making this the primary issue.\n> \n> Copying my comment in that issue regarding lowered severity:\n> There is a trust assumption that the strategist has to actively and frequently do scrubStrategistTrade() to ensure the accounting difference isn't large.\n> \n> It a bit of a gray area, but arguably can be viewed as a centralisation risk issue / rug vector if the strategist goes MIA. Hence, as per my reasoning outlined in [#334](https://github.com/code-423n4/2022-05-rubicon-findings/issues/344), I'm downgrading the issue to Medium severity.\n\n\n\n***\n\n",
+    "contest_id": "129",
+    "contest_link": "https://code4rena.com/contests/2022-05-rubicon-contest",
+    "contest_prize_txt": "$50,000 USDC",
+    "finders_count": 4,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 2,
+    "github_link": "https://github.com/code-423n4/2022-05-rubicon-findings/issues/221",
+    "id": "2512",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "WatchPug"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "shenwilly"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "unforgiven"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "xiaoming90"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Business Logic"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "216",
+    "protocol_name": "Rubicon",
+    "protocols_protocol": {
+      "name": "Rubicon",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield Aggregator"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "RWA"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-15-outstanding-amount-of-a-pool-reduced-although-tokens-are-not-repaid-code4rena-rubicon-rubicon-contest-git",
+    "source_link": "https://code4rena.com/reports/2022-05-rubicon",
+    "sponsor_link": "https://twitter.com/rubicondefi",
+    "sponsor_name": "Rubicon",
+    "summary": "\nThis bug report is about an issue with the BathToken contract, where the `outstandingAmount` of the pool is reduced prematurely when a trade order is scrubbed by strategist, thus making the `outstandingAmount` inaccurate. This could lead to a loss of funds for users and key protocol functions (e.g. deposit and withdraw) that rely on proper accounting of the underlying balance or outstanding amount do not function as expected.\n\nThe bug was observed when a Strategist placed a market trade order, thus an ask and bid order was sent to the orderbook and 40 WETH and 40 DAI were escrowed in the orderbook. This caused the pool's `balanceOf` to drop from 100 to 60, and the outstanding amount increased from 0 to 40. Charles then bought the ask order, thus releasing the 40 WETH and 40 DAI escrowed in the orderbook. \n\nWhen the Strategist decided to scrub his trade order, the bug was triggered and the outstanding amount in the BathWETH pool was cleared (changed from 40 to 0) although no WETH was repaid back to the pool. This caused Alice, who had earlier deposited 50 WETH to the BathWETH pool, to lose 20 WETH when she attempted to withdraw all her investment.\n\nThe recommended mitigation steps are to update the systems to ensure that the `outstandingAmount` of the pool is reduced only when the outstanding amount of tokens have been repaid back. In the `BathPair.handleStratOrderAtID()`, remove the `BathToken.removeFilledTradeAmount` and only call `BathToken.removeFilledTradeAmount` in the `BathPair.rebalancePair` if tokens have been repaid back.",
+    "title": "[M-15] Outstanding Amount Of A Pool Reduced Although Tokens Are Not Repaid"
+  }
+}

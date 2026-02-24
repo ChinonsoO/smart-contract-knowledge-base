@@ -1,0 +1,169 @@
+{
+  "assignment": {
+    "category": "business_logic",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "business_logic.missing_validation"
+    ],
+    "subcategory": "missing_validation"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\n<https://github.com/code-423n4/2024-03-ondo-finance/blob/be2e9ebca6fca460c5b0253970ab280701a15ca1/contracts/ousg/rOUSG.sol#L586-L606>\n\n<https://github.com/code-423n4/2024-03-ondo-finance/blob/be2e9ebca6fca460c5b0253970ab280701a15ca1/contracts/ousg/rOUSG.sol#L624-L640>\n\n### Impact\n\nThe `BURNER_ROLE` cannot burn tokens if the target `account` has been removed from the KYC list.\n\n### Proof of Concept\n\nWhen the `BURNER_ROLE` burns tokens of `_account`, it invokes `_burnShares` and then calls `_beforeTokenTransfer` to verify the KYC status of `_account`.\n\nIn accordance with a previous audit [report](https://code4rena.com/reports/2023-09-ondo#m-04-admin-cant-burn-tokens-from-blocklisted-addresses-because-of-a-check-in-\\_beforetokentransfer-), the `BURNER_ROLE` should have the capability to burn tokens of any account, even if the account is blacklisted; or, in this case, not KYC verified. However, there is no mechanism that allows `BURNER_ROLE` to burn tokens of accounts that are removed from KYC list.\n\n```solidity\n  function burn(\n    address _account,\n    uint256 _amount\n  ) external onlyRole(BURNER_ROLE) {\n    uint256 ousgSharesAmount = getSharesByROUSG(_amount);\n    if (ousgSharesAmount < OUSG_TO_ROUSG_SHARES_MULTIPLIER)\n      revert UnwrapTooSmall();\n\n    _burnShares(_account, ousgSharesAmount);\n\n    ousg.transfer(\n      msg.sender,\n      ousgSharesAmount / OUSG_TO_ROUSG_SHARES_MULTIPLIER\n    );\n    emit Transfer(address(0), msg.sender, getROUSGByShares(ousgSharesAmount));\n    emit TransferShares(_account, address(0), ousgSharesAmount);\n  }\n```\n\n```solidity\n  function _beforeTokenTransfer(\n    address from,\n    address to,\n    uint256\n  ) internal view {\n    // Check constraints when `transferFrom` is called to facliitate\n    // a transfer between two parties that are not `from` or `to`.\n    if (from != msg.sender && to != msg.sender) {\n      require(_getKYCStatus(msg.sender), \"rOUSG: 'sender' address not KYC'd\");\n    }\n// When from is not KYC, BURNER can not burn their tokens\n    if (from != address(0)) {\n      // If not minting\n      require(_getKYCStatus(from), \"rOUSG: 'from' address not KYC'd\");\n    }\n\n    if (to != address(0)) {\n      // If not burning\n      require(_getKYCStatus(to), \"rOUSG: 'to' address not KYC'd\");\n    }\n  }\n```\n\n### POC\n\nAdd the test to `forge-tests/ousg/rOUSG.t.sol` and run it with:\n\n```\n    forge test --fork-url $(grep -w ETHEREUM_RPC_URL .env | cut -d '=' -f2) --fork-block-number $(grep -w FORK_FROM_BLOCK_NUMBER_MAINNET .env | cut -d '=' -f2) --nmc ASSERT_FORK --match-test test_burn_with_NOKYC\n```\n\n```diff\ndiff --git a/forge-tests/ousg/rOUSG.t.sol b/forge-tests/ousg/rOUSG.t.sol\nindex 67faa15..b39b4ac 100644\n--- a/forge-tests/ousg/rOUSG.t.sol\n+++ b/forge-tests/ousg/rOUSG.t.sol\n@@ -13,6 +13,7 @@ contract Test_rOUSG_ETH is OUSG_BasicDeployment {\n     CashKYCSenderReceiver ousgProxied = CashKYCSenderReceiver(address(ousg));\n     vm.startPrank(OUSG_GUARDIAN);\n     ousgProxied.grantRole(ousgProxied.MINTER_ROLE(), OUSG_GUARDIAN);\n+    ousgProxied.grantRole(ousgProxied.BURNER_ROLE(), OUSG_GUARDIAN);\n     vm.stopPrank();\n\n     // Sanity Asserts\n@@ -26,6 +27,15 @@ contract Test_rOUSG_ETH is OUSG_BasicDeployment {\n     assertTrue(registry.getKYCStatus(OUSG_KYC_REQUIREMENT_GROUP, alice));\n   }\n\n+  function test_burn_with_NOKYC() public dealAliceROUSG(1e18) {\n+      vm.startPrank(OUSG_GUARDIAN);\n+      _removeAddressFromKYC(OUSG_KYC_REQUIREMENT_GROUP, alice);\n+      vm.stopPrank();\n+\n+      vm.startPrank(OUSG_GUARDIAN);\n+      rOUSGToken.burn(alice, 1e18);\n+      vm.stopPrank();\n+  }\n   /*//////////////////////////////////////////////////////////////\n                         rOUSG Metadata Tests\n   //////////////////////////////////////////////////////////////*/\n```\n\nResult:\n\n    Ran 1 test for forge-tests/ousg/rOUSG.t.sol:Test_rOUSG_ETH\n    [FAIL. Reason: revert: rOUSG: 'from' address not KYC'd] test_burn_with_NOKYC() (gas: 246678)\n    Suite result: FAILED. 0 passed; 1 failed; 0 skipped; finished in 11.44ms (1.15ms CPU time)\n\n    Ran 1 test suite in 1.12s (11.44ms CPU time): 0 tests passed, 1 failed, 0 skipped (1 total tests)\n\n    Failing tests:\n    Encountered 1 failing test in forge-tests/ousg/rOUSG.t.sol:Test_rOUSG_ETH\n    [FAIL. Reason: revert: rOUSG: 'from' address not KYC'd] test_burn_with_NOKYC() (gas: 246678)\n\n    Encountered a total of 1 failing tests, 0 tests succeeded\n\n### Tools Used\n\nFoundry\n\n### Recommended Mitigation Steps\n\nAllow the `BURNER` to burn tokens without checking the KYC of `from` address.\n\n```diff\ndiff --git a/contracts/ousg/rOUSG.sol b/contracts/ousg/rOUSG.sol\nindex 29d9112..6809a28 100644\n--- a/contracts/ousg/rOUSG.sol\n+++ b/contracts/ousg/rOUSG.sol\n@@ -594,7 +594,7 @@ contract ROUSG is\n       require(_getKYCStatus(msg.sender), \"rOUSG: 'sender' address not KYC'd\");\n     }\n\n-    if (from != address(0)) {\n+    if (from != address(0) && !hasRole(BURNER_ROLE, msg.sender)) {\n       // If not minting\n       require(_getKYCStatus(from), \"rOUSG: 'from' address not KYC'd\");\n     }\n```\n\n### Assessed type\n\nInvalid Validation\n\n**[3docSec (judge) commented](https://github.com/code-423n4/2024-03-ondo-finance-findings/issues/32#issuecomment-2068138063):**\n >The reasons why I opted to keep this as Medium is:\n> - The possibility of changing a contract implementation (in this case the registry) to a new implementation (that is not in scope) [is not something that is generally accepted as a severity mitigation](https://docs.code4rena.com/awarding/judging-criteria/supreme-court-decisions-fall-2023#verdict-using-contract-upgradability-as-a-severity-mitigation)\n> - The same finding was already judged [as a valid Medium](https://github.com/code-423n4/2023-09-ondo-findings/issues/136) in a previous audit with a different scope (rUSDY), that was not explicitly marked as a known issue in the README\n\n**[cameronclifton (Ondo) disputed and commented](https://github.com/code-423n4/2024-03-ondo-finance-findings/issues/32#issuecomment-2068129831):**\n > We will not be addressing this as we have a safe workaround for this exact scenario.\n\n*Note: For full discussion, see [here](https://github.com/code-423n4/2024-03-ondo-finance-findings/issues/32).*\n\n***\n\n",
+    "contest_id": "357",
+    "contest_link": "https://code4rena.com/reports/2024-03-ondo-finance",
+    "contest_prize_txt": "36500",
+    "finders_count": 16,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 0,
+    "github_link": "https://github.com/code-423n4/2024-03-ondo-finance-findings/issues/32",
+    "id": "32011",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "leegh"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ZanyBonzy"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ni8mare"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "radev\\_sw"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Shubham"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Limbooo"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "dvrkzy"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "kaden"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Krace"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "SpicyMeatball"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xDemon"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "yotov721"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "kartik\\_giri\\_47538"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Arz"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Tychai0s"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ast3ros"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Validation"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "1059",
+    "protocol_name": "Ondo Finance",
+    "protocols_protocol": {
+      "name": "Ondo Finance",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Leveraged Farming"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "RWA"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-04-the-burner-cannot-burn-tokens-from-accounts-not-kyc-verified-due-to-the-check-in-_beforetokentransfer-code4rena-ondo-finance-ondo-finance-git",
+    "source_link": "https://code4rena.com/reports/2024-03-ondo-finance",
+    "sponsor_link": "",
+    "sponsor_name": "Ondo Finance",
+    "summary": "\nThis bug report outlines an issue with the `BURNER_ROLE` in the `rOUSG.sol` contract. The impact of this bug is that the `BURNER_ROLE` cannot burn tokens if the target account is removed from the KYC list. This is due to a check in the `_beforeTokenTransfer` function that verifies the KYC status of the account. The proof of concept provided shows that the `BURNER_ROLE` should have the capability to burn tokens of any account, even if the account is not KYC verified. However, there is no mechanism in place to allow this for accounts removed from the KYC list. The recommended mitigation steps involve allowing the `BURNER_ROLE` to burn tokens without checking the KYC of the `from` address. This issue was assessed as a Medium severity, although there is some dispute about this. The team has decided not to address this issue as they have a safe workaround for this scenario. For more information, refer to the full discussion in the provided link.",
+    "title": "[M-04] The `BURNER` cannot burn tokens from accounts not KYC verified due to the check in `_beforeTokenTransfer`."
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "entry_id": "frontrunning_mev/tx_ordering_dependence#3333",
+  "category": "frontrunning_mev",
+  "subcategory": "tx_ordering_dependence",
+  "vulnerability_pattern": "Front-running of Permissionless Reward Claims to Bypass Fee Distribution",
+  "exploit_instance": {
+    "protocol": "Notional",
+    "loss": "Protocol fee loss (treasury receives zero fees instead of percentage of rewards)",
+    "date": "2022-09",
+    "severity": "MEDIUM",
+    "entry_function": "claimRewardTokens",
+    "steps": [
+      "Attacker monitors mempool for claimRewardTokens transaction targeting the vault",
+      "Attacker front-runs by directly calling auraPool.getReward(vaultAddress, true) to harvest rewards on behalf of the vault",
+      "Rewards are transferred to the vault before the legitimate transaction executes, inflating the pre-balance",
+      "claimRewardTokens executes and records pre-balance which already includes the harvested rewards",
+      "Post-balance minus pre-balance yields zero or minimal value, resulting in zero fees sent to FEE_RECEIVER"
+    ],
+    "code_snippet": "function claimRewardTokens() external returns (uint256[] memory claimedBalances) {\n    uint16 feePercentage = BalancerVaultStorage.getStrategyVaultSettings().feePercentage;\n    IERC20[] memory rewardTokens = _rewardTokens();\n    uint256 numRewardTokens = rewardTokens.length;\n    claimedBalances = new uint256[](numRewardTokens);\n    for (uint256 i; i < numRewardTokens; i++) {\n        claimedBalances[i] = rewardTokens[i].balanceOf(address(this));\n    }\n    AURA_REWARD_POOL.getReward(address(this), true);\n    for (uint256 i; i < numRewardTokens; i++) {\n        claimedBalances[i] = rewardTokens[i].balanceOf(address(this)) - claimedBalances[i];\n        if (claimedBalances[i] > 0 && feePercentage != 0 && FEE_RECEIVER != address(0)) {\n            uint256 feeAmount = claimedBalances[i] * feePercentage / BalancerConstants.VAULT_PERCENT_BASIS;\n            rewardTokens[i].checkTransfer(FEE_RECEIVER, feeAmount);\n            claimedBalances[i] -= feeAmount;\n        }\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Reward pool contract permits any address to call getReward on behalf of any other address",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Fee calculation relies on difference between pre-transaction and post-transaction token balances rather than internal accounting of claimed amounts",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attacker transaction must be mined before the legitimate claimRewardTokens transaction",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The vault calculates protocol fees based on the delta between pre-transaction and post-transaction token balances when harvesting rewards",
+    "External reward pools like Aura allow permissionless claiming, enabling any address to trigger reward transfers to arbitrary addresses including the vault",
+    "An attacker can front-run the legitimate fee collection by claiming rewards directly to the vault address before the vault's claimRewardTokens executes",
+    "This manipulation inflates the pre-balance measurement, causing the delta calculation to return zero and completely bypassing the fee transfer to the treasury"
+  ],
+  "metadata": {
+    "solodit_id": "3333",
+    "source_link": "https://github.com/sherlock-audit/2022-09-notional-judging/issues/82",
+    "quality_score": 5,
+    "tags": [
+      "Front-Running"
+    ],
+    "ingested_at": "2026-02-19T00:28:02.163722+00:00",
+    "title": "M-8: Malicious Users Can Deny Notional Treasury From Receiving Fee",
+    "impact": "MEDIUM"
+  }
+}

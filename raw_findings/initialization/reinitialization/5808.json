@@ -1,0 +1,94 @@
+{
+  "assignment": {
+    "category": "initialization",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "initialization.reinitialization"
+    ],
+    "subcategory": "reinitialization"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\nThe `initialize` method of the `JBTiered721Delegate` contract has as a flag that the `_store` argument is different from `address(0)`, however, it can be initialized by anyone with this value to allow the project to continue with its usual initialization, the attacker could have interfered and modified the corresponding values to carry out an attack.\n\n### Proof of Concept\n\nLooking at the method below, we highlight in green the parts that need to be initialized to prevent a call to `store=address(0)` from failing.\n\n```diff\n  function initialize(\n    uint256 _projectId,\n    IJBDirectory _directory,\n    string memory _name,\n    string memory _symbol,\n    IJBFundingCycleStore _fundingCycleStore,\n    string memory _baseUri,\n    IJBTokenUriResolver _tokenUriResolver,\n    string memory _contractUri,\n    JB721PricingParams memory _pricing,\n    IJBTiered721DelegateStore _store,\n    JBTiered721Flags memory _flags\n  ) public override {\n    // Make the original un-initializable.\n    require(address(this) != codeOrigin);\n    // Stop re-initialization.\n    require(address(store) == address(0));\n\n    // Initialize the sub class.\n    JB721Delegate._initialize(_projectId, _directory, _name, _symbol);\n\n    fundingCycleStore = _fundingCycleStore;\n    store = _store;\n    pricingCurrency = _pricing.currency;\n    pricingDecimals = _pricing.decimals;\n    prices = _pricing.prices;\n\n    // Store the base URI if provided.\n+   if (bytes(_baseUri).length != 0) _store.recordSetBaseUri(_baseUri);\n\n    // Set the contract URI if provided.\n+   if (bytes(_contractUri).length != 0) _store.recordSetContractUri(_contractUri);\n\n    // Set the token URI resolver if provided.\n+   if (_tokenUriResolver != IJBTokenUriResolver(address(0)))\n      _store.recordSetTokenUriResolver(_tokenUriResolver);\n\n    // Record adding the provided tiers.\n+   if (_pricing.tiers.length > 0) _store.recordAddTiers(_pricing.tiers);\n\n    // Set the flags if needed.\n    if (\n+     _flags.lockReservedTokenChanges ||\n+     _flags.lockVotingUnitChanges ||\n+     _flags.lockManualMintingChanges ||\n+     _flags.pausable\n    ) _store.recordFlags(_flags);\n\n    // Transfer ownership to the initializer.\n    _transferOwnership(msg.sender);\n  }\n```\n\nSo if the attacker initializes the contract as follows:\n\n*   `_baseUri` = \"\"\n*   `_contractUri` = \"\"\n*   `_tokenUriResolver` = `address(0)`\n*   `_pricing.tiers` = \\[]\n*   `_flags` = all `false`\n\nThe contract will be initialized and transfered the ownership to `msg.sender`.\n\nAfter that, the owner can call `didPay` with the the fake data provided in [JBTiered721Delegate.sol:221](https://github.com/jbx-protocol/juice-nft-rewards/blob/f9893b1497098241dd3a664956d8016ff0d0efd0/contracts/JBTiered721Delegate.sol#L221) and increase `creditsOf` of anyone [JBTiered721Delegate.sol:587](https://github.com/jbx-protocol/juice-nft-rewards/blob/f9893b1497098241dd3a664956d8016ff0d0efd0/contracts/JBTiered721Delegate.sol#L587) without touching any `store` call.\n\n*   The attacker can transfer the ownership to the contract, and the project will be able to initialize the contract again without notice.\n\n### Recommended Mitigation Steps\n\nEnsure that the `store` address is not empty.\n\n**[Picodes (judge) commented](https://github.com/code-423n4/2022-10-juicebox-findings/issues/24#issuecomment-1304542277):**\n > I believe the finding to be valid if:\n> \n> - the attacker initialize the contract with `_store == address(0)` and the parameters as above so it does not revert in the normal process\n> - the attacker calls initialize to transfer the ownership to himself and modify the storage so he can then call `didPay`\n> - the attacker calls `didPay` to manipulate `creditsOf`\n> - finally the attacker calls `initialize` to set `_store` to non zero and at this point it is like if nothing happened although `creditsOf` has been manipulated\n\n**[drgorillamd (Juicebox DAO) commented](https://github.com/code-423n4/2022-10-juicebox-findings/issues/24#issuecomment-1304544699):**\n > Hmm, this would require a spoof directory too (to bypass the isTerminalOf check) -> I'd mitigate with a `check msg.value==data.value` in the abstract delegate contract, ie if someone wants to do this, actually paying the credit is needed\n\n> Def nice finding, ggwp!\n\n**[Picodes (judge) commented](https://github.com/code-423n4/2022-10-juicebox-findings/issues/24#issuecomment-1304552713):**\n > I do agree that Med is more appropriate as it falls within centralization risks as ultimately only the deployer could exploit this.\n\n\n***\n\n",
+    "contest_id": "172",
+    "contest_link": "https://code4rena.com/contests/2022-10-juicebox-contest",
+    "contest_prize_txt": "$50,000 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 3,
+    "github_link": "https://github.com/code-423n4/2022-10-juicebox-findings/issues/24",
+    "id": "5808",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "0x1f8b"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Initialization"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "189",
+    "protocol_name": "Juicebox",
+    "protocols_protocol": {
+      "name": "Juicebox",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Bridge"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "m-01-multiples-initializations-of-jbtiered721delegate-code4rena-juicebox-juicebox-contest-git",
+    "source_link": "https://code4rena.com/reports/2022-10-juicebox",
+    "sponsor_link": "https://twitter.com/juiceboxETH",
+    "sponsor_name": "Juicebox",
+    "summary": "\nThis bug report is about the `initialize` method of the `JBTiered721Delegate` contract, which allows anyone to initialize the contract with the `_store` argument set to `address(0)`. This could enable an attacker to interfere and modify the corresponding values to carry out an attack. \n\nThe attacker could call the `didPay` method with fake data, which would allow them to increase the `creditsOf` of anyone without touching any `store` call. The attacker could also transfer the ownership to the contract, allowing the project to initialize the contract again without notice.\n\nTo mitigate this issue, it is recommended to ensure that the `store` address is not empty.",
+    "title": "[M-01] Multiples initializations of `JBTiered721Delegate`"
+  }
+}

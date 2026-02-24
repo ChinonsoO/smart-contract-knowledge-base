@@ -1,0 +1,923 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="dos" subcategory="griefing">
+  <vulnerability category="dos" subcategory="griefing">
+    <pattern>Unbounded queue flooding via zero-value entry spam causing gas exhaustion in sequential batch processing</pattern>
+    <exploit>
+      <protocol>Hubble</protocol>
+      <loss>Denial of service - inability to process legitimate withdrawals due to prohibitive gas costs required to iterate through spam entries</loss>
+      <date>2022-02</date>
+      <severity>HIGH</severity>
+      <entry_function>withdraw</entry_function>
+      <steps>
+        <step index="1">Attacker repeatedly calls withdraw(0) to enqueue zero-amount withdrawal requests to the persistent withdrawals array</step>
+        <step index="2">The queue accumulates numerous zero-value entries that must be processed sequentially in subsequent calls</step>
+        <step index="3">Governance or legitimate users must invoke processWithdrawals and pay gas to iterate through all attacker entries before reaching valid withdrawals</step>
+        <step index="4">Gas costs to clear the queue exceed economic viability or block limits, preventing withdrawal processing and effectively locking funds</step>
+      </steps>
+      <code_snippet>function withdraw(uint amount) external {
+    burn(amount);
+    withdrawals.push(Withdrawal(msg.sender, amount));
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Contract maintains an unbounded array or queue that persists across transactions and requires full iteration to process</precondition>
+      <precondition type="access" level="REQUIRED">Function to enqueue entries permits zero or dust amounts without minimum value validation or rate limiting</precondition>
+      <precondition type="economic" level="REQUIRED">Gas cost to add an entry is significantly lower than the gas cost required to process or skip that entry during batch operations</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The withdraw function lacks minimum amount validation allowing zero-value entries to be queued indefinitely at minimal cost</step>
+      <step index="2">Each zero-amount withdrawal creates persistent state bloat that requires full iteration cost to process and skip during batch operations</step>
+      <step index="3">The sequential processing design forces governance or users to iterate through all spam entries before reaching legitimate withdrawals in the queue</step>
+      <step index="4">This creates an asymmetric gas exhaustion attack where the defender's clearing cost scales linearly with the attacker's spam volume</step>
+      <step index="5">When the queue becomes sufficiently large, the gas required to clear it exceeds economic viability, resulting in permanent denial of service for withdrawal functionality</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>1516</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-02-hubble</source_link>
+      <quality_score>4</quality_score>
+      <tags>Denial-Of-Service, Grief Attack, Withdraw 0</tags>
+      <ingested_at>2026-02-18T23:31:56.578287+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="dos" subcategory="griefing">
+    <pattern>Cross-Chain Snapshot Timing Manipulation</pattern>
+    <exploit>
+      <protocol>Mozaic Archimedes</protocol>
+      <loss>Draining of vault funds via inflated LP token redemption values</loss>
+      <date/>
+      <severity>HIGH</severity>
+      <entry_function>cross-chain bridge transfer (LayerZero OFT)</entry_function>
+      <steps>
+        <step index="1">Attacker initiates bridging of LP tokens to another chain with intentionally insufficient gas fees, ensuring the transaction remains pending or fails temporarily</step>
+        <step index="2">Controller initiates snapshot phase while bridge transaction is incomplete, causing the system to record an artificially low total LP supply</step>
+        <step index="3">All vaults report their stable value and LP supply to the controller, excluding the attacker's in-flight tokens from the global supply count</step>
+        <step index="4">Attacker completes the bridge transaction with valid gas parameters after all chains have finalized their snapshots</step>
+        <step index="5">Controller executes settlement using the deflated supply denominator, calculating an artificially inflated price per LP token</step>
+        <step index="6">Attacker redeems or converts LP tokens at the manipulated high price, extracting disproportionate value from the vaults</step>
+      </steps>
+      <code_snippet/>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">Bridge transaction must be delayed (via out-of-gas) during the snapshot window and completed only after all chains have reported</precondition>
+      <precondition type="state" level="REQUIRED">Protocol must calculate global LP price using aggregated cross-chain snapshots that cannot account for in-flight bridge transactions</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Attacker must be able to specify custom adapter parameters (gas limits) on the underlying bridge (LayerZero) to control transaction execution timing</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker must hold significant LP token balance to meaningfully impact the global supply ratio and extract sufficient profit</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Multi-chain protocols often aggregate state (total supply, total value) via periodic snapshots to establish consistent LP pricing across networks</step>
+      <step index="2">Cross-chain bridge transactions create temporary state inconsistency where tokens are deducted from the source chain but not yet credited to the destination, leaving them in an 'in-flight' state</step>
+      <step index="3">By intentionally reverting or delaying bridge completion through insufficient gas, an attacker can ensure their tokens are excluded from supply counts on both source and destination chains during the snapshot window</step>
+      <step index="4">Settlement using the deflated supply denominator results in a mathematically inflated price per LP token (price = total_value / low_supply)</step>
+      <step index="5">The attacker then completes the bridge and redeems their LP tokens at this artificially inflated price, effectively stealing value from the protocol proportional to the supply manipulation</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>18994</solodit_id>
+      <source_link>https://github.com/solodit/solodit_content/blob/main/reports/Trust%20Security/2023-05-23-Mozaic%20Archimedes.md</source_link>
+      <quality_score>5</quality_score>
+      <tags>DOS</tags>
+      <ingested_at>2026-02-18T23:32:33.725542+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="dos" subcategory="griefing">
+    <pattern>Unbounded Storage Array Traversal</pattern>
+    <exploit>
+      <protocol>Visor</protocol>
+      <loss>Griefing/DoS (Denial of Service)</loss>
+      <date>2021-05</date>
+      <severity>HIGH</severity>
+      <entry_function>onERC721Received</entry_function>
+      <steps>
+        <step index="1">Attacker deploys malicious NFT contract that reverts on safeTransferFrom attempts</step>
+        <step index="2">Attacker mints and transfers excessive NFTs to the vault via onERC721Received, inflating the nfts storage array to arbitrary length</step>
+        <step index="3">Legitimate user invokes transferERC721 or timeUnlockERC721 to remove their NFT, triggering _removeNft</step>
+        <step index="4">Unbounded linear search loop iterates through attacker-inflated array, consuming excessive gas or exceeding block gas limit and causing transaction revert</step>
+      </steps>
+      <code_snippet>for (uint256 i = 0; i &lt; nfts.length; i++) {
+    if (nfts[i].nftContract == nftContract &amp;&amp; nfts[i].tokenId == tokenId) {
+        // removal logic requiring full array traversal
+    }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">onERC721Received function accepts NFTs from arbitrary external contracts without access control or whitelist</precondition>
+      <precondition type="state" level="REQUIRED">nfts array length exceeds safe iteration threshold for block gas limits</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">Malicious NFT contract implements reverting behavior on safeTransferFrom to prevent removal from array</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Permissionless acceptance of ERC721 tokens allows any external contract to append entries to the nfts storage array without restriction</step>
+      <step index="2">The _removeNft function implements O(n) linear search over the unbounded nfts array without pagination or length checks</step>
+      <step index="3">Malicious NFTs that revert on transfer operations cannot be removed from the array, permanently inflating its size</step>
+      <step index="4">Legitimate removal operations must traverse the entire attacker-inflated array, causing gas exhaustion or block limit violations resulting in denial of service for benign users</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>192</solodit_id>
+      <source_link>https://code4rena.com/reports/2021-05-visorfinance</source_link>
+      <quality_score>5</quality_score>
+      <tags>Broken Loop, DOS</tags>
+      <ingested_at>2026-02-18T23:33:21.972680+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="dos" subcategory="griefing">
+    <pattern>Unbounded Gas Griefing via Dust Deposits</pattern>
+    <exploit>
+      <protocol>FactoryDAO</protocol>
+      <loss>Unbounded gas costs for pool owner (griefing)</loss>
+      <date>2022-05</date>
+      <severity>MEDIUM</severity>
+      <entry_function>deposit</entry_function>
+      <steps>
+        <step index="1">Attacker calls deposit() repeatedly with minimal amounts (1 wei) to create numerous receipt entries</step>
+        <step index="2">Attacker leaves these dust deposits in the pool, keeping totalDepositsWei &gt; 0</step>
+        <step index="3">Owner attempts to call withdrawExcessRewards() which reverts due to totalDepositsWei != 0 requirement</step>
+        <step index="4">Owner must individually withdraw each dust receipt via withdraw() incurring linear gas costs proportional to receipt count</step>
+      </steps>
+      <code_snippet>require(pool.totalDepositsWei == 0, 'Cannot withdraw until all deposits are withdrawn');</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">pool.totalDepositsWei &gt; 0 due to existence of unwithdrawn receipts</precondition>
+      <precondition type="access" level="REQUIRED">No minimum deposit amount enforced on deposit() function</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Cost of gas for attacker to create deposits is less than damage to owner</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The function withdrawExcessRewards() contains a require statement that enforces pool.totalDepositsWei == 0</step>
+      <step index="2">The deposit() function allows arbitrary deposit amounts without a minimum threshold, permitting 1 wei deposits</step>
+      <step index="3">An attacker can exploit this by creating many receipts with negligible capital, permanently keeping totalDepositsWei &gt; 0</step>
+      <step index="4">To access excess rewards, the owner must first withdraw all deposits by iterating through each receipt individually</step>
+      <step index="5">This creates a linear gas cost for the owner that scales with the number of dust receipts, effectively causing a DoS</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>2261</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-05-factorydao</source_link>
+      <quality_score>4</quality_score>
+      <tags>DOS, Dust</tags>
+      <ingested_at>2026-02-18T23:33:55.598244+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="dos" subcategory="griefing">
+    <pattern>Missing Negation of Negative DEX Return Values Before Unsigned Casting</pattern>
+    <exploit>
+      <protocol>Maia DAO</protocol>
+      <loss>Denial of Service of cross-chain bridge operations</loss>
+      <date>2023-05</date>
+      <severity>MEDIUM</severity>
+      <entry_function>anyExecute</entry_function>
+      <steps>
+        <step index="1">User initiates cross-chain message via anyExecute or related bridge functions triggering gas swap</step>
+        <step index="2">Contract calls _gasSwapIn() or _gasSwapOut() which invokes UniswapV3Pool.swap()</step>
+        <step index="3">UniswapV3Pool.swap() returns negative int256 values for exact-input swap outputs</step>
+        <step index="4">Contract casts negative value directly to uint256 without negation, causing underflow to max uint256</step>
+        <step index="5">SafeCastLib.toUint128() reverts on overflow check, permanently bricking bridge functionality</step>
+      </steps>
+      <code_snippet>return uint256(zeroForOneOnInflow ? amount1 : amount0);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">DEX swap must be exact-input type producing negative output values in UniswapV3</precondition>
+      <precondition type="access" level="REQUIRED">Caller must invoke external functions triggering gas swaps (anyExecute, callOut, callOutAndBridge)</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">UniswapV3Pool.swap() returns signed integers where output amounts are negative for exact-input swaps per protocol specification</step>
+      <step index="2">The vulnerable code casts these negative int256 values directly to uint256 without arithmetic negation</step>
+      <step index="3">Direct casting of negative signed integers to unsigned type produces values near 2^256-1 (solidity underflow behavior)</step>
+      <step index="4">Subsequent SafeCastLib.toUint128() conversion detects values exceeding uint128 maximum and reverts</step>
+      <step index="5">Revert in gas swapping logic prevents execution of critical bridge functions causing complete DoS of the omnichain messaging system</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>26107</solodit_id>
+      <source_link>https://code4rena.com/reports/2023-05-maia</source_link>
+      <quality_score>5</quality_score>
+      <tags>DOS, Signed/Unsigned</tags>
+      <ingested_at>2026-02-18T23:34:32.492885+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="dos" subcategory="griefing">
+    <pattern>Unrestricted Recipient Parameter Allowing Griefing via Time Lock Extension</pattern>
+    <exploit>
+      <protocol>Yieldy</protocol>
+      <loss>Denial of Service (perpetual locking of user funds/claims)</loss>
+      <date>2022-06</date>
+      <severity>High</severity>
+      <entry_function>stake(address _recipient, uint256 _amount)</entry_function>
+      <steps>
+        <step index="1">Attacker identifies a victim address with an active or pending warm-up claim</step>
+        <step index="2">Attacker calls the public stake() function specifying the victim as _recipient and staking only 1 wei</step>
+        <step index="3">The victim's warmUpInfo.expiry is overwritten to a future epoch (current epoch + warmUpPeriod), resetting their waiting period</step>
+        <step index="4">Attacker repeats this process indefinitely, preventing the victim from ever reaching the expiry and claiming their tokens</step>
+      </steps>
+      <code_snippet>if (warmUpPeriod == 0) {
+    IYieldy(YIELDY_TOKEN).mint(_recipient, _amount);
+} else {
+    warmUpInfo[_recipient] = Claim({
+        amount: info.amount + _amount,
+        credits: info.credits + IYieldy(YIELDY_TOKEN).creditsForTokenBalance(_amount),
+        expiry: epoch.number + warmUpPeriod
+    });
+    IYieldy(YIELDY_TOKEN).mint(address(this), _amount);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">warmUpPeriod must be greater than 0 to trigger the time-locked branch</precondition>
+      <precondition type="access" level="REQUIRED">stake function must allow arbitrary caller to specify any address as recipient without authorization</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker must possess at least 1 wei of staking tokens to execute the griefing</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The staking function permits any external caller to specify an arbitrary address as the recipient parameter without validating authorization from that recipient</step>
+      <step index="2">When the warm-up period is active, the function updates the recipient's claim state and unconditionally sets the expiry field to the current epoch plus the warm-up period duration</step>
+      <step index="3">Because the expiry is overwritten regardless of the stake amount, even a micro-deposit of 1 wei resets the entire waiting timer for the victim's accumulated claims</step>
+      <step index="4">This enables an attacker to indefinitely extend the lock period of a victim's funds at negligible cost, creating a perpetual denial of service condition</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>2873</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-06-yieldy</source_link>
+      <quality_score>4</quality_score>
+      <tags>DOS, Denial-Of-Service</tags>
+      <ingested_at>2026-02-18T23:35:09.062390+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="dos" subcategory="griefing">
+    <pattern>Inline Privileged Transfer Blocking User Operations</pattern>
+    <exploit>
+      <protocol>Putty</protocol>
+      <loss>User strike funds locked indefinitely, withdrawal functionality frozen</loss>
+      <date>2022-06</date>
+      <severity>MEDIUM</severity>
+      <entry_function>withdraw</entry_function>
+      <steps>
+        <step index="1">User initiates withdrawal to retrieve strike amount from an expired or exercised position</step>
+        <step index="2">Contract calculates protocol fee and executes push transfer of fee tokens to owner() address</step>
+        <step index="3">Fee transfer reverts due to owner being zero address or ERC777 tokensReceived hook rejection</step>
+        <step index="4">Revert propagates blocking user from accessing their principal strike funds</step>
+      </steps>
+      <code_snippet>if (fee &gt; 0) {
+    feeAmount = (order.strike * fee) / 1000;
+    ERC20(order.baseAsset).safeTransfer(owner(), feeAmount);
+}
+ERC20(order.baseAsset).safeTransfer(msg.sender, order.strike - feeAmount);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Protocol fee rate is configured to a non-zero value</precondition>
+      <precondition type="access" level="REQUIRED">Owner address is set to zero address or a contract that reverts on token receipt</precondition>
+      <precondition type="state" level="REQUIRED">Base asset token reverts on zero-address transfers or implements ERC777 hooks</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The withdrawal function implements a push pattern where fees are transferred directly to the owner during the user withdrawal execution</step>
+      <step index="2">If the owner address is invalid (zero) or malicious (implementing reverting ERC777 hooks), the token transfer operation will revert</step>
+      <step index="3">Because the fee transfer is a mandatory step in the execution path before user funds are released, the revert aborts the entire transaction</step>
+      <step index="4">Consequently, users are denied access to their strike funds due to the owner address state or behavior, resulting in a griefing denial of service</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>2939</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-06-putty</source_link>
+      <quality_score>4</quality_score>
+      <tags>DOS, ERC20, ERC777, Withdraw Pattern</tags>
+      <ingested_at>2026-02-18T23:35:44.791751+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="dos" subcategory="griefing">
+    <pattern>Unbounded State Growth in Fixed-Size Storage</pattern>
+    <exploit>
+      <protocol>Olas (lockbox-solana)</protocol>
+      <loss>Permanent Denial of Service (DoS) - deposit functionality permanently blocked, protocol unusability</loss>
+      <date>2023-12</date>
+      <severity>HIGH</severity>
+      <entry_function>deposit()</entry_function>
+      <steps>
+        <step index="1">Attacker calls deposit() with minimal token amount (dust) to append entries to positionAccounts, mapPositionAccountPdaAta, and mapPositionAccountLiquidity mappings</step>
+        <step index="2">Each invocation consumes 128 bits (16 bytes) of the fixed 10KB Program Derived Address (PDA) storage allocation</step>
+        <step index="3">Attacker repeats deposit operation 625 times until PDA storage capacity is completely exhausted</step>
+        <step index="4">Subsequent legitimate deposit transactions fail due to inability to allocate additional storage space</step>
+        <step index="5">Contract enters permanent DoS state requiring migration or upgrade to restore functionality</step>
+      </steps>
+      <code_snippet>// Lines 181-184: Storage writes per deposit
+positionAccounts.push(positionAccount);
+mapPositionAccountPdaAta[positionAccount] = positionPdaAta;
+mapPositionAccountLiquidity[positionAccount] = liquidity;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Contract utilizes fixed-size data account (PDA) with hardcoded 10KB maximum storage limit at creation</precondition>
+      <precondition type="economic" level="REQUIRED">No minimum deposit amount threshold enforced, allowing economically negligible dust amounts per transaction</precondition>
+      <precondition type="access" level="REQUIRED">Deposit function is permissionless and callable by any external address without authorization checks</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">No storage reclamation mechanism exists to clear mappings when positions are withdrawn</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Identify that Solana Program Derived Addresses (PDAs) are initialized with immutable size constraints (10KB limit) that cannot be expanded without account migration</step>
+      <step index="2">Calculate storage consumption rate: each deposit writes three entries consuming 64+32+32 = 128 bits of total 80000 bits available</step>
+      <step index="3">Compute maximum operations before exhaustion: 80000 bits / 128 bits per deposit = 625 total deposits possible</step>
+      <step index="4">Assess economic feasibility: 625 transactions multiplied by dust amounts and minimal Solana fees results in attack cost under $10</step>
+      <step index="5">Conclude that adversary can achieve irreversible DoS by saturating storage capacity, permanently blocking core protocol functionality</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>30022</solodit_id>
+      <source_link>https://code4rena.com/reports/2023-12-autonolas</source_link>
+      <quality_score>4</quality_score>
+      <tags>DOS, Denial-Of-Service, Storage Collision</tags>
+      <ingested_at>2026-02-18T23:36:29.772011+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="dos" subcategory="griefing">
+    <pattern>Callback Hook Griefing via Malicious Token Receiver</pattern>
+    <exploit>
+      <protocol>reNFT</protocol>
+      <loss>Temporary freezing of renter payment in escrow; denial of payment access</loss>
+      <date>2024-01</date>
+      <severity>MEDIUM</severity>
+      <entry_function>stopRent</entry_function>
+      <steps>
+        <step index="1">Lender deploys malicious smart contract wallet implementing conditional reversion in onERC721Received or onERC1155BatchReceived callback functions</step>
+        <step index="2">Lender creates PAY order offering NFT and payment token to entice renter participation</step>
+        <step index="3">Renter fulfills order, receiving NFT into their rental safe while payment tokens lock in protocol escrow</step>
+        <step index="4">Upon rental expiration, renter invokes stopRent to return NFT and claim escrowed payment</step>
+        <step index="5">NFT transfer via safeTransferFrom triggers lender's malicious callback which reverts or returns invalid magic bytes</step>
+        <step index="6">Transaction reverts, preventing payment release to renter while NFT remains in renter's safe, allowing lender to ransom payment release</step>
+      </steps>
+      <code_snippet>ERC721.safeTransferFrom(from, to, tokenId) or ERC1155.safeTransferFrom(from, to, id, amount, data) within reclaimRentalOrder() reverting when 'to' is malicious contract</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Lender address must be a smart contract capable of implementing ERC721/ERC1155 receiver hook interfaces</precondition>
+      <precondition type="access" level="REQUIRED">Lender must control the receiver callback implementation to conditionally revert based on mutable state</precondition>
+      <precondition type="state" level="REQUIRED">Token retrieval mechanism must use safeTransferFrom variants that invoke receiver callbacks</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Order type must be PAY where lender pays renter, creating incentive to freeze payments</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">ERC721 and ERC1155 safeTransferFrom functions mandate that recipient contracts implement onERC721Received or onERC1155Received hooks returning specific magic bytes4 values</step>
+      <step index="2">If the recipient contract reverts or returns invalid magic values, the safeTransferFrom operation atomically fails</step>
+      <step index="3">The rental stop mechanism couples NFT return to lender with payment release to renter in a single atomic transaction</step>
+      <step index="4">A malicious lender can exploit this coupling by reverting the NFT transfer callback, which cascades to revert the entire stopRent transaction</step>
+      <step index="5">This griefs the renter by freezing their rightful payment in escrow while the lender retains the ability to release it unilaterally later, enabling ransom scenarios</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>30541</solodit_id>
+      <source_link>https://code4rena.com/reports/2024-01-renft</source_link>
+      <quality_score>4</quality_score>
+      <tags>Grief Attack</tags>
+      <ingested_at>2026-02-18T23:37:06.476892+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="dos" subcategory="griefing">
+    <pattern>Unpermissioned inflation of governance quorum threshold via external contribution</pattern>
+    <exploit>
+      <protocol>PartyDAO</protocol>
+      <loss>Temporary or permanent DOS of governance; potential irreversible loss of NFT access</loss>
+      <date>2022-09</date>
+      <severity>HIGH</severity>
+      <entry_function>BuyCrowdfund.buy()</entry_function>
+      <steps>
+        <step index="1">Wait for crowdfund contributions to reach just below the quorum threshold level</step>
+        <step index="2">Donate ETH directly to the crowdfund contract to inflate the final settlement price</step>
+        <step index="3">Call the unpermissioned buy() function to execute the NFT purchase at the inflated price</step>
+        <step index="4">Observe that totalVotingPower is set to the inflated price while the attacker's voting power remains unclaimable</step>
+        <step index="5">Result: Insufficient claimable voting power exists to reach quorum, permanently softlocking governance proposals</step>
+      </steps>
+      <code_snippet>partyFactory.createParty(
+    address(this),
+    Party.PartyOptions({
+        governance: PartyGovernance.GovernanceOpts({
+            totalVotingPower: _getFinalPrice().safeCastUint256ToUint96(),
+            ...
+        })
+    }),...
+);
+
+function _getFinalPrice() internal override view returns (uint256) {
+    return settledPrice;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Crowdfund contribution total is positioned just below the governance quorum threshold</precondition>
+      <precondition type="access" level="REQUIRED">buy() function lacks access control allowing execution by non-members or parties with gatekeepers</precondition>
+      <precondition type="state" level="AMPLIFYING">emergencyExecuteDisabled flag is set to true preventing administrative recovery</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Governance quorum requirements are calculated as a percentage of totalVotingPower set during party initialization</step>
+      <step index="2">totalVotingPower is derived from _getFinalPrice() which returns the ETH amount (settledPrice) used to purchase the NFT</step>
+      <step index="3">An attacker can artificially inflate settledPrice by donating ETH to the contract immediately before calling buy()</step>
+      <step index="4">The donation increases totalVotingPower but does not mint corresponding claimable voting tokens or contribution records to the attacker</step>
+      <step index="5">This creates a permanent deficit where the sum of all claimable voting power is strictly less than the required quorum threshold</step>
+      <step index="6">Consequently, no proposals can ever pass, resulting in a denial of service against the governance mechanism</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3308</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-09-party</source_link>
+      <quality_score>5</quality_score>
+      <tags>DOS, Vote</tags>
+      <ingested_at>2026-02-18T23:37:43.198038+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="dos" subcategory="griefing">
+    <pattern>Flash Loan Manipulation of Dynamic Threshold for Permissionless Settlement Griefing</pattern>
+    <exploit>
+      <protocol>Notional</protocol>
+      <loss>Denial of Service (vault lockup), protocol revenue loss, reputational damage</loss>
+      <date>2022-09</date>
+      <severity>MEDIUM</severity>
+      <entry_function>TwoTokenPoolUtils._joinPoolAndStake</entry_function>
+      <steps>
+        <step index="1">Attacker flash loans large amount of assets and joins external liquidity pool to artificially inflate total token supply</step>
+        <step index="2">Attacker enters target vault while dynamic threshold is temporarily increased, acquiring shares without triggering limit</step>
+        <step index="3">Attacker exits liquidity pool to deflate total supply, causing vault holdings to exceed the newly reduced threshold</step>
+        <step index="4">Attacker triggers permissionless emergency settlement function, forcing vault into locked state</step>
+        <step index="5">Attacker redeems vault shares and repays flash loan, completing griefing attack at minimal cost</step>
+      </steps>
+      <code_snippet>uint256 bptThreshold = strategyContext.vaultSettings._bptThreshold(poolContext.basePool.pool.totalSupply());
+uint256 bptHeldAfterJoin = strategyContext.totalBPTHeld + bptMinted;
+if (bptHeldAfterJoin &gt; bptThreshold) revert Errors.BalancerPoolShareTooHigh(bptHeldAfterJoin, bptThreshold);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Emergency settlement function must be permissionless and callable by any external account</precondition>
+      <precondition type="state" level="REQUIRED">Vault entry threshold must be dynamically calculated as percentage of external protocol's total supply</precondition>
+      <precondition type="timing" level="REQUIRED">Entry and exit operations must be possible within the same transaction block</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Flash loan fees and slippage costs must be negligible compared to attacker's griefing benefit</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The vault implements a safety threshold calculated as a percentage of an external liquidity pool's total supply to limit concentration risk</step>
+      <step index="2">This dynamic threshold depends on the total supply state which can be manipulated through flash loan liquidity provision</step>
+      <step index="3">By temporarily inflating the total supply, the threshold increases proportionally, allowing the attacker to enter the vault without triggering the limit check</step>
+      <step index="4">After the attacker enters, withdrawing liquidity reduces the total supply and thus the threshold, causing the vault's holdings to exceed the safe limit</step>
+      <step index="5">Once the threshold is exceeded, the permissionless emergency settlement can be triggered, locking the vault and preventing new entries</step>
+      <step index="6">The attacker can then exit their position with minimal economic cost, successfully executing a denial of service attack</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3339</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-09-notional-judging/issues/66</source_link>
+      <quality_score>5</quality_score>
+      <tags>DOS, Denial-Of-Service</tags>
+      <ingested_at>2026-02-18T23:38:23.869680+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="dos" subcategory="griefing">
+    <pattern>State-Dependent External Valuation Manipulation via Liquidity Sandwich</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Increased withdrawal fees and slippage for stakers</loss>
+      <date>2022-09</date>
+      <severity>MEDIUM</severity>
+      <entry_function>redeemNFT() or arbRestake()</entry_function>
+      <steps>
+        <step index="1">Attacker monitors mempool for pending withdrawal transactions targeting the protocol</step>
+        <step index="2">Attacker front-runs with borrow() to temporarily reduce liquid funds in external lending pool</step>
+        <step index="3">Victim's withdrawal executes with deflated liquidValue(), triggering high liquidExitPenalty calculation</step>
+        <step index="4">Attacker back-runs with immediate repay() to restore liquidity and minimize interest costs</step>
+      </steps>
+      <code_snippet>function borrow(ITrueFiPool2 pool, uint256 amount, uint256 term, uint256 _maxApy) external onlyAllowedBorrowers { require(poolFactory.isSupportedPool(pool), 'Pool not supported'); require(amount &gt; 0, 'Loans of amount 0'); address borrower = msg.sender; require(borrowingMutex.isUnlocked(borrower), 'Ongoing loan'); require(creditOracle.status(borrower) == Status.Eligible, 'Not eligible'); }</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Attacker must hold whitelisted borrower status in external lending protocol</precondition>
+      <precondition type="state" level="REQUIRED">External liquidity pool must possess sufficient borrowable funds to impact NAV calculation</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Cost of short-term loan interest and gas fees must be viable for griefing motivation</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Protocol's net asset valuation depends on real-time liquid funds state of external lending platform</step>
+      <step index="2">External platform permits immediate uncollateralized borrowing with no withdrawal cooldown period</step>
+      <step index="3">Temporary liquidity reduction artificially deflates reported pool value and inflates exit penalties</step>
+      <step index="4">Attacker exploits transaction ordering (MEV) to sandwich victim's withdrawal between borrow-repay operations</step>
+      <step index="5">Victim suffers economic damage via higher fees while attacker pays minimal transient borrowing costs</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3399</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-09-sherlock-judging/tree/main/017-M</source_link>
+      <quality_score>5</quality_score>
+      <tags>Grief Attack</tags>
+      <ingested_at>2026-02-18T23:39:11.597283+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="dos" subcategory="griefing">
+    <pattern>Unbounded Linear Array Search</pattern>
+    <exploit>
+      <protocol>Predy</protocol>
+      <loss>DoS via block gas limit, preventing liquidation of underwater positions</loss>
+      <date>2024-05</date>
+      <severity>MEDIUM</severity>
+      <entry_function>execLiquidationCall</entry_function>
+      <steps>
+        <step index="1">Attacker creates numerous minimal/dust positions to inflate the length of the position tracking array</step>
+        <step index="2">Attacker opens a high-leverage position that becomes eligible for liquidation</step>
+        <step index="3">Liquidator invokes the liquidation function which triggers removal of the liquidated position from the array</step>
+        <step index="4">The removal operation performs linear search (O(n)) over the unbounded array to find the target index</step>
+        <step index="5">Gas consumption exceeds block limit or economic viability, causing transaction revert and preventing liquidation</step>
+      </steps>
+      <code_snippet>function getItemIndex(uint256[] memory items, uint256 item) internal pure returns (uint256) {
+    uint256 index = type(uint256).max;
+    for (uint256 i = 0; i &lt; items.length; i++) {
+        if (items[i] == item) {
+            index = i;
+            break;
+        }
+    }
+    return index;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Target account must have accumulated a large number of positions (hundreds or thousands) in the storage array</precondition>
+      <precondition type="access" level="REQUIRED">Liquidation mechanism must require iterating through or modifying the unbounded array containing all user positions</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Cost for attacker to create dust positions must be lower than the value gained by preventing liquidation of the main position</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The position removal mechanism uses a linear search algorithm with O(n) time complexity to locate items in a dynamic array</step>
+      <step index="2">The array length is unbounded and determined by user-controlled input (number of positions created per account)</step>
+      <step index="3">Critical protocol functions like liquidation require removing positions from this array, forcing iteration through all elements</step>
+      <step index="4">As the array grows sufficiently large, the gas cost of the linear search approaches or exceeds the block gas limit</step>
+      <step index="5">This creates a denial of service condition where liquidation becomes impossible, allowing attackers to avoid losing collateral</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>34891</solodit_id>
+      <source_link>https://code4rena.com/reports/2024-05-predy</source_link>
+      <quality_score>5</quality_score>
+      <tags>Denial-Of-Service, Grief Attack, Liquidation</tags>
+      <ingested_at>2026-02-18T23:39:56.376874+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="dos" subcategory="griefing">
+    <pattern>ERC721 SafeTransfer Receiver Hook Griefing</pattern>
+    <exploit>
+      <protocol>Bull v Bear</protocol>
+      <loss>Bear denied settlement rights and option exercise capability; attacker realizes financial win by default</loss>
+      <date>2022-11</date>
+      <severity>HIGH</severity>
+      <entry_function>settleContract()</entry_function>
+      <steps>
+        <step index="1">Attacker deploys a malicious contract implementing a gas-intensive or reverting onERC721Received hook</step>
+        <step index="2">Attacker takes the counterparty position (bull) in the options contract using the malicious contract address</step>
+        <step index="3">Victim (bear) calls settleContract() to transfer NFT and exercise put option rights</step>
+        <step index="4">safeTransferFrom invokes the attacker's onERC721Received callback, exhausting gas or reverting</step>
+        <step index="5">Transaction fails preventing settlement, locking victim out of exercising rights while attacker wins by default</step>
+      </steps>
+      <code_snippet>IERC721(order.collection).safeTransferFrom(bear, bull, tokenId)</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Recipient address must be a smart contract implementing IERC721Receiver interface</precondition>
+      <precondition type="state" level="REQUIRED">Transfer mechanism uses ERC721.safeTransferFrom instead of transferFrom to trigger receiver validation</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Attacker derives financial benefit from the failure of the settlement transaction</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">ERC721.safeTransferFrom standard mandates a callback to onERC721Received when the recipient is a contract address</step>
+      <step index="2">This callback transfers execution control to the recipient's arbitrary code during the transfer operation</step>
+      <step index="3">A malicious recipient can exploit this execution context to consume all available gas or explicitly revert the transaction</step>
+      <step index="4">This griefing vector denies service to the legitimate transaction initiator, causing permanent denial of option exercise and forced favorable outcome for the attacker</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3709</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-11-bullvbear-judging/issues/111</source_link>
+      <quality_score>5</quality_score>
+      <tags>DOS, Gas Limit</tags>
+      <ingested_at>2026-02-18T23:40:41.209731+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="dos" subcategory="griefing">
+    <pattern>CREATE2 deterministic address pre-occupation via permissionless deployment</pattern>
+    <exploit>
+      <protocol>Yield</protocol>
+      <loss>Denial of service - permanent inability to deploy essential contract instances for specific assets</loss>
+      <date>2021-05</date>
+      <severity>MEDIUM</severity>
+      <entry_function>createJoin</entry_function>
+      <steps>
+        <step index="1">Attacker identifies target asset addresses (e.g., DAI, USDC, ETH) that the protocol intends to support</step>
+        <step index="2">Attacker computes the deterministic CREATE2 address for each Join contract using the asset-specific salt (keccak256 of asset address)</step>
+        <step index="3">Attacker calls the permissionless createJoin function to deploy fake/malicious Join contracts to the computed addresses</step>
+        <step index="4">Subsequent legitimate protocol deployment attempts revert due to address collision (EIP-684), blocking asset onboarding</step>
+      </steps>
+      <code_snippet>Join join = new Join{salt: keccak256(abi.encodePacked(asset))}();</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Contract creation function must be permissionless without access control modifiers</precondition>
+      <precondition type="state" level="REQUIRED">Target deterministic address must not contain existing bytecode at time of legitimate deployment attempt</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">Attacker must have ability to execute transactions before legitimate deployment (front-running or mempool monitoring)</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">CREATE2 opcode generates deterministic contract addresses based on deployer address, salt, and initialization code hash</step>
+      <step index="2">When salt is derived from public data (asset address), the target deployment address is predictable and known to all participants in advance</step>
+      <step index="3">Absence of access control on the factory function allows any address to execute CREATE2 with the predicted salt and occupy the address</step>
+      <step index="4">Ethereum's EIP-684 collision protection prevents deploying to addresses that already contain code, causing reverts for subsequent attempts</step>
+      <step index="5">Attacker exploits this by deploying first to permanently block legitimate contract creation for specific assets, resulting in griefing/DoS</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>4086</solodit_id>
+      <source_link>https://code4rena.com/reports/2021-05-yield</source_link>
+      <quality_score>5</quality_score>
+      <tags>DOS, Denial-Of-Service</tags>
+      <ingested_at>2026-02-18T23:41:13.021157+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="dos" subcategory="griefing">
+    <pattern>Asymmetric Gas Cost Griefing via State Bloat</pattern>
+    <exploit>
+      <protocol>Kleidi</protocol>
+      <loss>Griefing attack exhausting defense gas reserves, potentially leading to fund drainage</loss>
+      <date>2024-10</date>
+      <severity>Medium</severity>
+      <entry_function>schedule</entry_function>
+      <steps>
+        <step index="1">Attacker compromises threshold number of multi-signature wallet owner keys</step>
+        <step index="2">Attacker spams numerous proposal creations via schedule() with unique salts</step>
+        <step index="3">Defense requires victims to expend gas cancelling each proposal individually</step>
+        <step index="4">Victims exhaust external gas funds (unable to use locked protocol funds for gas payments)</step>
+      </steps>
+      <code_snippet>function schedule(address target, uint256 value, bytes calldata data, bytes32 salt, uint256 delay) external onlySafe</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Attacker controls threshold number of owner private keys</precondition>
+      <precondition type="economic" level="REQUIRED">Cost to create proposals is significantly lower than cost to cancel them, creating asymmetric economic burden</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">Protocol lacks batch invalidation mechanism (e.g., epochs) for proposals</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Timelock architecture requires explicit per-proposal cancellation or execution once submitted</step>
+      <step index="2">Compromised owners can generate proposal spam with unique identifiers, bloating state at lower cost than defense</step>
+      <step index="3">Defense mechanisms require defenders to expend external gas resources linearly with attack volume</step>
+      <step index="4">Locked protocol funds cannot be used for gas, creating economic asymmetry that exhausts defender's liquidity</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>45255</solodit_id>
+      <source_link>https://code4rena.com/reports/2024-10-kleidi</source_link>
+      <quality_score>4</quality_score>
+      <tags>Grief Attack</tags>
+      <ingested_at>2026-02-18T23:41:49.609144+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="dos" subcategory="griefing">
+    <pattern>Sequential Queue Processing with Non-Skippable Reverting External Calls</pattern>
+    <exploit>
+      <protocol>Opyn Crab Netting</protocol>
+      <loss>Permanent freezing of core auction and netting functionality; loss of optimal auction timing for users</loss>
+      <date>2022-11</date>
+      <severity>HIGH</severity>
+      <entry_function>netAtPrice() / withdrawAuction()</entry_function>
+      <steps>
+        <step index="1">Attacker obtains or identifies a USDC-blacklisted address</step>
+        <step index="2">Attacker queues a withdrawal to the blacklisted address via dequeue mechanism</step>
+        <step index="3">Attacker waits for protocol to initiate netting or withdraw auction</step>
+        <step index="4">Protocol iterates withdrawal queue and attempts USDC transfer to blacklisted address</step>
+        <step index="5">Transfer reverts due to USDC blacklist, causing entire transaction to revert</step>
+        <step index="6">Queue pointer cannot advance, permanently blocking all subsequent auctions until attacker removes withdrawal</step>
+      </steps>
+      <code_snippet>IERC20(usdc).transfer(withdraw.sender, amountToSend); // Reverts if withdraw.sender is USDC-blacklisted</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Attacker controls a USDC-blacklisted address</precondition>
+      <precondition type="state" level="REQUIRED">Protocol uses USDC or other centrally-controlled token with blacklist functionality</precondition>
+      <precondition type="access" level="REQUIRED">Attacker can queue a withdrawal from the blacklisted address</precondition>
+      <precondition type="timing" level="REQUIRED">Attackers withdrawal is positioned in the queue before auction execution</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Protocol processes withdrawal queue sequentially using a while loop with external token transfers</step>
+      <step index="2">USDC token contract implements blacklist that causes transfer() to revert for sanctioned addresses</step>
+      <step index="3">No error handling (try-catch) or skip mechanism exists for failed transfers in the loop</step>
+      <step index="4">Reversion prevents queue index pointer from advancing, freezing processing at the malicious entry</step>
+      <step index="5">Attacker maintains exclusive control over unfreezing the system via dequeueCrab(), enabling griefing or ransom scenarios</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5647</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-11-opyn-judging/issues/219</source_link>
+      <quality_score>4</quality_score>
+      <tags>Blacklisted, DOS, USDC</tags>
+      <ingested_at>2026-02-18T23:42:40.410529+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="dos" subcategory="griefing">
+    <pattern>Division by Zero in Unvalidated User Input During Batch Processing</pattern>
+    <exploit>
+      <protocol>SIZE</protocol>
+      <loss>Denial of service (auction cannot be finalized), wasted gas fees</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>finalize</entry_function>
+      <steps>
+        <step index="1">Attacker submits a bid with encrypted message containing baseAmount = 0</step>
+        <step index="2">Auction concludes bidding period and enters reveal phase</step>
+        <step index="3">Auctioneer calls finalize() to process bids and determine winners</step>
+        <step index="4">finalize() iterates through bids array and decrypts baseAmount for each entry</step>
+        <step index="5">Processing the malicious bid triggers division by zero in quotePerBase calculation, reverting the entire transaction</step>
+      </steps>
+      <code_snippet>uint256 quotePerBase = FixedPointMathLib.mulDivDown(b.quoteAmount, type(uint128).max, baseAmount);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Attacker can submit bids with arbitrary encrypted message content without validation of baseAmount &gt; 0</precondition>
+      <precondition type="state" level="REQUIRED">Auction must reach finalize phase (ended and revealed)</precondition>
+      <precondition type="state" level="REQUIRED">Decrypted baseAmount equals zero</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker must pay gas costs for bid submission</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The finalize function iterates through an array of bids to calculate clearing prices and allocations</step>
+      <step index="2">Each bid's encrypted message is decrypted to extract baseAmount without validation for non-zero values</step>
+      <step index="3">The extracted baseAmount is passed as the denominator to FixedPointMathLib.mulDivDown</step>
+      <step index="4">The underlying math library reverts when denominator is zero, causing the entire batch finalization to fail</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5828</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-11-size</source_link>
+      <quality_score>5</quality_score>
+      <tags>DOS</tags>
+      <ingested_at>2026-02-18T23:43:24.368237+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="dos" subcategory="griefing">
+    <pattern>Strict equality validation between static allowance and dynamic balance enabling griefing via dust transfers</pattern>
+    <exploit>
+      <protocol>Ajna</protocol>
+      <loss>Denial of service (functionality blocking)</loss>
+      <date>2023-01</date>
+      <severity>MEDIUM</severity>
+      <entry_function>transferLPs</entry_function>
+      <steps>
+        <step index="1">Victim approves spender to transfer specific LP token amount using approveLpOwnership</step>
+        <step index="2">Attacker transfers minimal dust LP tokens to victim's address to inflate their balance</step>
+        <step index="3">Victim or approved spender invokes transferLPs to execute the approved transfer</step>
+        <step index="4">Transaction reverts due to strict equality check failing between fixed allowance and increased balance</step>
+      </steps>
+      <code_snippet>if (transferAmount == 0 || transferAmount != lenderLpBalance) revert NoAllowance();</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Victim's LP balance must increase between approval and transfer execution</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must be able to transfer tokens to victim's address (permissionless)</precondition>
+      <precondition type="timing" level="REQUIRED" inferred="true">Dust transfer must occur after approval but before transferLPs execution</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The validation logic enforces strict equality between the allowance amount and the owner's current LP balance</step>
+      <step index="2">LP balances represent mutable state that can change via external transfers or deposits</step>
+      <step index="3">An adversary can grief legitimate transfers by sending dust amounts to inflate the victim's balance</step>
+      <step index="4">This inflation breaks the equality constraint causing reversion until the victim re-approves with the exact new balance</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6306</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-01-ajna-judging/issues/116</source_link>
+      <quality_score>4</quality_score>
+      <tags>DOS, Denial-Of-Service, Front-Running, Revert By Sending Dust</tags>
+      <ingested_at>2026-02-18T23:44:04.999354+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="dos" subcategory="griefing">
+    <pattern>Liquidation Denial via External Pool Illiquidity</pattern>
+    <exploit>
+      <protocol>Morpho</protocol>
+      <loss>Accumulation of bad debt due to unexecutable liquidations</loss>
+      <date>N/A</date>
+      <severity>MEDIUM</severity>
+      <entry_function>liquidate (ExitPositionsManager.sol)</entry_function>
+      <steps>
+        <step index="1">User position becomes undercollateralized and eligible for liquidation</step>
+        <step index="2">Collateral pool liquidity is depleted either naturally or via attacker frontrunning by borrowing all available liquidity</step>
+        <step index="3">Liquidator triggers liquidation which attempts to withdraw underlying collateral from the external pool</step>
+        <step index="4">Transaction reverts due to insufficient liquidity in the external pool, preventing liquidation and sealing bad debt</step>
+      </steps>
+      <code_snippet>aave-v2/ExitPositionsManager.sol#L277 (liquidation logic requiring immediate underlying withdrawal)</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Underlying lending pool has zero or insufficient available liquidity for the collateral asset</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker possesses sufficient collateral to borrow entire pool liquidity OR organic depletion occurs</precondition>
+      <precondition type="timing" level="REQUIRED" inferred="true">Liquidity depletion occurs before or during the liquidation transaction execution</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The liquidation mechanism requires immediate withdrawal of underlying collateral tokens from an external liquidity pool rather than seizing claim tokens representing pool share</step>
+      <step index="2">External pool liquidity is a shared resource subject to depletion by other borrowers or malicious actors</step>
+      <step index="3">If the pool lacks sufficient liquidity to fulfill the withdrawal request, the liquidation transaction reverts atomically</step>
+      <step index="4">This creates a denial of service condition where undercollateralized positions cannot be liquidated, forcing the protocol to realize bad debt</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6909</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/MorphoV1-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>DOS, Liquidation</tags>
+      <ingested_at>2026-02-18T23:44:35.827383+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="dos" subcategory="griefing">
+    <pattern>unbounded-iteration-dos</pattern>
+    <exploit>
+      <protocol>Connext</protocol>
+      <loss>Availability (Denial of Service)</loss>
+      <date/>
+      <severity>HIGH</severity>
+      <entry_function>improperUpdate</entry_function>
+      <steps>
+        <step index="1">Attacker repeatedly calls xcall() to dispatch messages, inserting new merkle roots into the queue</step>
+        <step index="2">Queue length grows unbounded as each insertion adds a new root, increasing iteration cost</step>
+        <step index="3">Updater invokes improperUpdate() which calls contains() to verify the new root</step>
+        <step index="4">The O(n) linear search over the inflated queue consumes excessive gas, preventing transaction execution</step>
+      </steps>
+      <code_snippet>function contains(Queue storage _q, bytes32 _item) internal view returns (bool) {
+    for (uint256 i = _q.first; i &lt;= _q.last; i++) {
+        if (_q.queue[i] == _item) {
+            return true;
+        }
+    }
+    return false;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Any user can call xcall() to append new roots to the queue without authorization or rate limiting</precondition>
+      <precondition type="state" level="REQUIRED">Queue size must grow sufficiently large to make linear search gas-prohibitive</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Attacker must possess sufficient funds to pay for gas costs of queue spamming</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The improperUpdate() function validates roots using contains(), which performs an O(n) linear search over the queue</step>
+      <step index="2">The queue accepts new entries from arbitrary callers via xcall(), allowing unbounded growth</step>
+      <step index="3">As the queue size increases, the gas cost of the iteration in contains() increases proportionally</step>
+      <step index="4">When gas costs exceed block limits or economic viability, honest updaters cannot execute the function, causing denial of service</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7220</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Connext-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>4</quality_score>
+      <tags>DOS, Validation</tags>
+      <ingested_at>2026-02-18T23:45:19.981516+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="dos" subcategory="griefing">
+    <pattern>Unrestricted identifier minting leading to griefing through primary key collision</pattern>
+    <exploit>
+      <protocol>Astaria</protocol>
+      <loss>Denial of service of vault buyout operations, theft of interest payments, unauthorized protocol participation</loss>
+      <date>N/A</date>
+      <severity>HIGH</severity>
+      <entry_function>LienToken.buyoutLien</entry_function>
+      <steps>
+        <step index="1">Vault prepares buyout transaction with specific refinance parameters to replace an existing lien with improved terms</step>
+        <step index="2">Attacker monitors mempool for pending buyouts or independently constructs valid refinance parameters satisfying protocol constraints</step>
+        <step index="3">Attacker calls buyoutLien with vault's intended lien terms but substitutes their own address as the receiver parameter</step>
+        <step index="4">Protocol mints new lien ID to attacker, consuming the deterministic identifier derived from the parameter hash</step>
+        <step index="5">Vault's legitimate buyout transaction reverts upon attempting to mint the already-existing identifier, blocking the refinance</step>
+      </steps>
+      <code_snippet>LienActionBuyout({
+    incoming: incomingTerms,
+    position: position,
+    encumber: ILienToken.LienActionEncumber({
+        collateralId: collateralId,
+        amount: incomingTerms.lienRequest.amount,
+        receiver: msg.sender, // attacker address
+        lien: ILienToken.Lien({
+            token: address(s.WETH),
+            vault: incomingTerms.lienRequest.strategy.vault,
+            strategyRoot: incomingTerms.lienRequest.merkle.root,
+            collateralId: collateralId,
+            details: details
+        }),
+        stack: stack
+    })
+})</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">No caller authorization or vault registration check on buyoutLien function</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker must possess and transfer sufficient WETH to cover the buyout amount bi</precondition>
+      <precondition type="state" level="REQUIRED">Refinance parameters must satisfy isValidRefinance checks (rate reduction or duration extension)</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">Attacker must execute before legitimate vault transaction when frontrunning</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The buyoutLien function is externally callable without vault registration or signature validation on params.incoming</step>
+      <step index="2">New lien identifiers are deterministically generated from keccak256 hashes of encoded parameters including receiver address</step>
+      <step index="3">An attacker can satisfy refinance validation constraints (interest rate, duration, collateral state) independently with sufficient capital</step>
+      <step index="4">Minting a lien ID with specific parameters prevents any subsequent minting of the same deterministic identifier</step>
+      <step index="5">This creates a griefing vector where attackers block legitimate vault operations while capturing payment rights and protocol participation</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7286</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Astaria-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Access Control, Business Logic, DOS</tags>
+      <ingested_at>2026-02-18T23:45:58.789863+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="dos" subcategory="griefing">
+    <pattern>Unbounded iteration over user-owned token arrays causing gas exhaustion</pattern>
+    <exploit>
+      <protocol>RabbitHole</protocol>
+      <loss>Transaction fees (gas griefing), potential permanent lock of unclaimed rewards requiring token burn</loss>
+      <date>2023-01</date>
+      <severity>MEDIUM</severity>
+      <entry_function>claim</entry_function>
+      <steps>
+        <step index="1">Attacker accumulates a large number of quest receipt tokens (or victim accumulates them over time)</step>
+        <step index="2">Attacker transfers tokens to victim to inflate their token balance (griefing vector)</step>
+        <step index="3">Victim invokes claim function which calls getOwnedTokenIdsOfQuest to retrieve all owned tokens</step>
+        <step index="4">Function iterates through entire token balance to filter quest-specific tokens</step>
+        <step index="5">Gas cost of unbounded loop exceeds block gas limit causing transaction revert</step>
+        <step index="6">Victim loses transaction fees and is unable to claim rewards without burning tokens</step>
+      </steps>
+      <code_snippet>uint balance = balanceOf(claimingAddress_);
+for (uint i = 0; i &lt; balance; i++) {
+    uint tokenId = tokenOfOwnerByIndex(claimingAddress_, i);
+    if (keccak256(bytes(questIdForTokenId[tokenId])) == keccak256(bytes(questId_))) {
+        tokenIdsForQuest[j] = tokenId;
+        j++;
+    }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Victim must own a large number of ERC721 tokens such that iteration cost exceeds gas limits</precondition>
+      <precondition type="access" level="AMPLIFYING">Attacker must be able to transfer tokens to victim address (for griefing variant)</precondition>
+      <precondition type="economic" level="REQUIRED">Gas cost of iterating through the token array must exceed the block gas limit or transaction gas limit</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The claim function retrieves all token IDs owned by the caller using getOwnedTokenIdsOfQuest</step>
+      <step index="2">This retrieval process iterates over the entire ERC721 balance of the user to filter tokens by quest ID</step>
+      <step index="3">The gas consumption scales linearly with the number of tokens owned by the user (O(n) complexity)</step>
+      <step index="4">A griefer can send already-claimed tokens to the victim to artificially inflate the iteration count</step>
+      <step index="5">Legitimate users who accumulate many tokens over time will naturally encounter the same gas limit</step>
+      <step index="6">When the cumulative gas cost of the loop exceeds available gas, the transaction reverts causing loss of fees and denial of service</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>8854</solodit_id>
+      <source_link>https://code4rena.com/reports/2023-01-rabbithole</source_link>
+      <quality_score>5</quality_score>
+      <tags>DOS, Denial-Of-Service</tags>
+      <ingested_at>2026-02-18T23:46:42.051291+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

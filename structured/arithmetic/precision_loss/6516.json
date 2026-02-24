@@ -1,0 +1,57 @@
+{
+  "entry_id": "arithmetic/precision_loss#6516",
+  "category": "arithmetic",
+  "subcategory": "precision_loss",
+  "vulnerability_pattern": "Integer math precision loss from performing division before multiplication in fixed-point arithmetic, causing truncation and systematically undercounted results.",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Precision loss in interest accrual and invariant scaling calculations leading to incorrect accounting (systematically truncated values; may undercharge/overcharge depending on direction of computation).",
+    "date": "2023-01",
+    "severity": "MEDIUM",
+    "entry_function": "_accrueInterest()",
+    "steps": [
+      "Call a function path that triggers interest accrual with non-zero totalSupply and totalLiquidityBorrowed.",
+      "Compute an intermediate term with integer division early (e.g., (borrowRate * totalLiquidityBorrowed) / 1e18), truncating fractional precision.",
+      "Multiply the truncated intermediate by timeElapsed and divide by 365 days, producing a smaller-than-expected dilution amount compared to doing multiplication before division.",
+      "Observe downstream state updates (totalLiquidityBorrowed, rewardPerPositionStored) reflecting the truncated dilution/scale values."
+    ],
+    "code_snippet": "uint256 dilutionLPRequested = (FullMath.mulDiv(borrowRate, _totalLiquidityBorrowed, 1e18) * timeElapsed) / 365 days;\n\nuint256 scale0 = FullMath.mulDiv(amount0, 1e18, liquidity) * token0Scale;\nuint256 scale1 = FullMath.mulDiv(amount1, 1e18, liquidity) * token1Scale;"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Interest accrual path requires totalSupply != 0 and totalLiquidityBorrowed != 0 (otherwise it returns early).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Requires timeElapsed > 0 (block.timestamp > lastUpdate) to apply dilution calculations.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Truncation impact is material when scaled values are small relative to divisors (e.g., large liquidity or large fixed-point denominator), potentially producing 0 or significantly reduced results.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Fixed-point computations in Solidity use integer division, which truncates toward zero and discards fractional components.",
+    "When a division is performed before a later multiplication, the truncation happens earlier and the lost precision cannot be recovered by later operations.",
+    "In the interest accrual formula, dividing by 1e18 inside mulDiv before applying timeElapsed and annualization can undercount the intended dilution amount.",
+    "In invariant scaling, computing (amount * 1e18 / liquidity) before multiplying by token scale can truncate to 0 when liquidity is large, breaking proportionality; multiplying/normalizing before the final division preserves more precision."
+  ],
+  "metadata": {
+    "solodit_id": "6516",
+    "source_link": "https://code4rena.com/reports/2023-01-numoen",
+    "quality_score": 5,
+    "tags": [
+      "Precision Loss"
+    ],
+    "ingested_at": "2026-02-18T18:07:14.800347+00:00",
+    "title": "[M-06] Division before multiplication incurs unnecessary precision loss",
+    "impact": "MEDIUM"
+  }
+}

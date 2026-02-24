@@ -1,0 +1,59 @@
+{
+  "entry_id": "liquidation/bad_debt#31886",
+  "category": "liquidation",
+  "subcategory": "bad_debt",
+  "vulnerability_pattern": "Flash loan manipulation of internal AMM pricing oracle without external price validation leading to pool drainage",
+  "exploit_instance": {
+    "protocol": "WOOFi Swap",
+    "loss": "100K WOO tokens (full pool drainage)",
+    "date": "2024-03",
+    "severity": "HIGH",
+    "entry_function": "swap(address fromToken, address toToken, uint256 fromAmount, uint256 minToAmount, address payable to, address rebateTo)",
+    "steps": [
+      "Flash loan massive amount of base token (99,990 WOO) to fund the manipulation",
+      "Execute fragmented sells (10 partial swaps) to bypass maxNotionalSwap and maxGamma limits while artificially depressing internal price",
+      "Swap minimal quote token amount (20 USDC) back to receive inflated base token quantity (199,779 WOO) due to skewed pricing state",
+      "Repay flash loan principal and retain profit, effectively draining liquidity provider deposits"
+    ],
+    "code_snippet": "https://github.com/sherlock-audit/2024-03-woofi-swap/blob/65185691c91541e33f84b77d4c6290182f137092/WooPoolV2/contracts/WooPPV2.sol#L420-L465"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Target token lacks Chainlink price feed, forcing protocol to rely solely on manipulable internal oracle",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Ability to execute multiple swap iterations within single atomic transaction to circumvent per-trade notional limits",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Flash loan liquidity available exceeding pool's manipulation resistance threshold",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The AMM utilizes an internal pricing formula that updates dynamically based on trade size and direction without external validation",
+    "Absence of Chainlink price feed for specific tokens eliminates safety checks that would detect extreme price deviations from market rates",
+    "Flash loans provide sufficient transient capital to execute market-moving trades that significantly skew the internal spot price",
+    "Fragmenting the manipulative trade into multiple smaller iterations bypasses maxNotionalSwap and maxGamma safeguards designed to limit price impact per transaction",
+    "The artificially depressed price state enables reverse swaps to extract substantially more value than deposited, creating arbitrage profit that drains pool reserves"
+  ],
+  "metadata": {
+    "solodit_id": "31886",
+    "source_link": "https://github.com/sherlock-audit/2024-03-woofi-swap-judging/issues/68",
+    "quality_score": 4,
+    "tags": [
+      "Flash Loan",
+      "Lending Pool"
+    ],
+    "ingested_at": "2026-02-19T01:04:44.309270+00:00",
+    "title": "H-1: Pool can be drained",
+    "impact": "HIGH"
+  }
+}

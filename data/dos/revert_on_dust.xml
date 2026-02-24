@@ -1,0 +1,338 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="dos" subcategory="revert_on_dust">
+  <vulnerability category="dos" subcategory="revert_on_dust">
+    <pattern>unbounded_gas_dos_via_dust_deposits</pattern>
+    <exploit>
+      <protocol>FactoryDAO</protocol>
+      <loss>Unbounded gas costs for owner (DoS)</loss>
+      <date>2022-05</date>
+      <severity>MEDIUM</severity>
+      <entry_function>deposit</entry_function>
+      <steps>
+        <step index="1">Attacker calls deposit() repeatedly with dust amounts (e.g., 1 wei) to create numerous receipts</step>
+        <step index="2">Pool reaches endTime, preventing new deposits but leaving totalDepositsWei &gt; 0 due to dust receipts</step>
+        <step index="3">Owner attempts to call withdrawExcessRewards() which reverts due to totalDepositsWei != 0</step>
+        <step index="4">Owner must iterate through each dust receipt calling withdraw(), incurring gas costs linear with receipt count</step>
+      </steps>
+      <code_snippet>require(pool.totalDepositsWei == 0, 'Cannot withdraw until all deposits are withdrawn');</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">No minimum deposit amount enforced; accepts dust values (1 wei)</precondition>
+      <precondition type="state" level="REQUIRED">totalDepositsWei tracks sum of all deposits and must be zero for excess withdrawal</precondition>
+      <precondition type="timing" level="REQUIRED" inferred="true">Pool must be ended (block.timestamp &gt; endTime) for forced withdrawals to be relevant</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The target function withdrawExcessRewards requires global state totalDepositsWei to be exactly zero</step>
+      <step index="2">The deposit function allows arbitrary minimum amounts without validation, enabling dust deposits</step>
+      <step index="3">Each dust deposit creates a distinct receipt that contributes to totalDepositsWei and requires individual withdrawal</step>
+      <step index="4">The linear cost of clearing N dust receipts creates unbounded gas expenditure for the owner, preventing timely access to excess rewards</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>2261</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-05-factorydao</source_link>
+      <quality_score>4</quality_score>
+      <tags>DOS, Dust</tags>
+      <ingested_at>2026-02-18T23:47:25.951900+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="dos" subcategory="revert_on_dust">
+    <pattern>Front-running Rebase Distribution with Immediate Unstake</pattern>
+    <exploit>
+      <protocol>Yieldy</protocol>
+      <loss>Rebase reward extraction without lock-up exposure</loss>
+      <date>2022-06</date>
+      <severity>MEDIUM</severity>
+      <entry_function>stake</entry_function>
+      <steps>
+        <step index="1">Call stake() one block before epoch end time to deposit without triggering rebase</step>
+        <step index="2">Receive warm-up position storing deposit value as credits</step>
+        <step index="3">Call instantUnstakeCurve() in next block after epoch end to trigger rebase distribution</step>
+        <step index="4">Unstake using warm-up credits which now reflect post-rebase value including rewards</step>
+        <step index="5">Exit with original principal plus rebase yield after minimal holding period</step>
+      </steps>
+      <code_snippet>warmUpBalance = userWarmInfo.credits // L537-L539: Credits appreciate with rebase even during warm-up</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">warmUpPeriod is greater than 0 (warm-up mechanism active)</precondition>
+      <precondition type="timing" level="REQUIRED">Stake transaction occurs within one block of epoch end time</precondition>
+      <precondition type="access" level="REQUIRED">instantUnstakeCurve function is callable without withdrawal delay</precondition>
+      <precondition type="economic" level="REQUIRED">Pending rebase rewards are available for distribution</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The stake function only triggers rebase when epoch.endTime &lt;= block.timestamp, allowing deposits immediately before epoch end to bypass rebase</step>
+      <step index="2">Deposits enter warm-up state where credits represent the stake and will appreciate with future rebase distributions</step>
+      <step index="3">Calling instantUnstake after epoch end forces the pending rebase to execute, distributing rewards to all credit holders</step>
+      <step index="4">The unstake logic retrieves funds using userWarmInfo.credits rather than userWarmInfo.amount, capturing the post-rebase value</step>
+      <step index="5">This enables users to receive rebase rewards despite holding the position for less than one block, bypassing the intended warm-up lock period</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>2883</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-06-yieldy</source_link>
+      <quality_score>4</quality_score>
+      <tags>Dust, Front-Running</tags>
+      <ingested_at>2026-02-18T23:48:04.367550+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="dos" subcategory="revert_on_dust">
+    <pattern>Rounding Error in Proportional Distribution</pattern>
+    <exploit>
+      <protocol>DODO</protocol>
+      <loss>Transaction revert or dust token accumulation</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>dodoMultiswap</entry_function>
+      <steps>
+        <step index="1">User initiates multi-swap with strict minReturnAmount slippage protection</step>
+        <step index="2">Function calculates split amounts using integer division formula curTotalAmount * weight / totalWeight</step>
+        <step index="3">Rounding down in division leaves residual dust undistributed within the contract</step>
+        <step index="4">Final output amount falls below minReturnAmount threshold triggering revert, or dust remains permanently locked</step>
+      </steps>
+      <code_snippet>uint256 curAmount = curTotalAmount * curPoolInfo.weight / curTotalWeight;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Arithmetic operations use integer division truncating remainders</precondition>
+      <precondition type="economic" level="REQUIRED">Input amount is split across multiple destinations via weighted proportions</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">User configures strict slippage protection requiring exact minimum output</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Weighted distribution formula calculates individual transfer amounts using integer division</step>
+      <step index="2">Each division operation truncates the remainder, creating undistributed dust that accumulates in the contract</step>
+      <step index="3">Sum of all transferred amounts is strictly less than the total intended input amount due to rounding losses</step>
+      <step index="4">Shortfall between expected and actual output triggers slippage protection revert, or high-value dust remains permanently locked</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3520</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-11-dodo-judging/issues/45</source_link>
+      <quality_score>4</quality_score>
+      <tags>Dust</tags>
+      <ingested_at>2026-02-18T23:48:55.000256+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="dos" subcategory="revert_on_dust">
+    <pattern>Strict Debt Validation Vulnerable to Dust Front-running</pattern>
+    <exploit>
+      <protocol>Inverse Finance</protocol>
+      <loss>Denial of Service (transaction blocking)</loss>
+      <date>2022-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>repay</entry_function>
+      <steps>
+        <step index="1">Victim broadcasts repay transaction with amount equal to their current total debt</step>
+        <step index="2">Attacker front-runs with minimal dust amount (e.g., 1 wei) calling repay for the victim's address</step>
+        <step index="3">Victim's debt balance is reduced below their specified repayment amount</step>
+        <step index="4">Victim's transaction reverts due to require(debt &gt;= amount) check failing</step>
+      </steps>
+      <code_snippet>require(debt &gt;= amount, &quot;Insufficient debt&quot;);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">User debt balance is stored in mutable state and decremented on repayment</precondition>
+      <precondition type="access" level="REQUIRED">Repay function permits third-party actors to reduce debt on behalf of any user</precondition>
+      <precondition type="timing" level="REQUIRED">Network allows transaction front-running or mempool monitoring</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The repay function enforces a strict check that the repayment amount must not exceed the current debt balance</step>
+      <step index="2">Debt balances are stored in contract state and can be modified by external calls from any address</step>
+      <step index="3">An attacker can monitor the mempool for large repayments and front-run with a dust amount to slightly reduce the debt</step>
+      <step index="4">The dust reduction causes the victim's specified amount to exceed the updated debt, triggering a revert</step>
+      <step index="5">This creates a persistent denial of service condition that can be repeated to block repayment indefinitely</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5734</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-10-inverse</source_link>
+      <quality_score>5</quality_score>
+      <tags>Revert By Sending Dust</tags>
+      <ingested_at>2026-02-18T23:49:23.492817+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="dos" subcategory="revert_on_dust">
+    <pattern>Denial of Service via Forced Minimum Token Balance</pattern>
+    <exploit>
+      <protocol>Redacted Cartel</protocol>
+      <loss>Permanent blocking of migration functionality (DoS)</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>initiateMigration</entry_function>
+      <steps>
+        <step index="1">Attacker acquires dust amount (minimum 1 wei) of vester tokens from external protocol</step>
+        <step index="2">Attacker transfers vester tokens directly to target contract address without permission</step>
+        <step index="3">Target contract's balance of vester tokens becomes non-zero</step>
+        <step index="4">Subsequent calls to initiateMigration invoke signalTransfer which reverts due to strict zero-balance requirement</step>
+        <step index="5">Migration capability permanently blocked as contract cannot burn or transfer away the forced tokens</step>
+      </steps>
+      <code_snippet>require(IERC20(gmxVester).balanceOf(msg.sender) == 0, &quot;RewardRouter: sender has vested tokens&quot;);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Target contract must initially hold zero balance of the specific vester tokens</precondition>
+      <precondition type="access" level="REQUIRED">Vester tokens must be transferable to arbitrary addresses without access control</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Cost of acquiring minimum vester token amount must be feasible for attacker</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Critical function depends on external call to third-party contract with strict preconditions</step>
+      <step index="2">External contract enforces zero-balance requirement on caller for specific token types</step>
+      <step index="3">ERC20 standard allows permissionless transfers to any address, enabling forced balance state changes</step>
+      <step index="4">Even dust amounts (1 wei) are sufficient to violate the zero-balance invariant permanently</step>
+      <step index="5">Absence of token recovery or burn mechanisms in target contract makes the denial of service irreversible</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6038</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-11-redactedcartel</source_link>
+      <quality_score>5</quality_score>
+      <tags>Initialization, Revert By Sending Dust</tags>
+      <ingested_at>2026-02-18T23:50:00.379190+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="dos" subcategory="revert_on_dust">
+    <pattern>Revert on Dust via Exact Amount Underflow</pattern>
+    <exploit>
+      <protocol>Cooler</protocol>
+      <loss>Total collateral forfeiture due to forced default</loss>
+      <date>2023-01</date>
+      <severity>MEDIUM</severity>
+      <entry_function>repay</entry_function>
+      <steps>
+        <step index="1">Attacker monitors mempool for borrower attempting full repayment of loan near expiry</step>
+        <step index="2">Attacker front-runs with a dust payment (1 wei) to reduce the remaining loan principal</step>
+        <step index="3">Borrower's repayment transaction attempts to subtract original amount from reduced principal, causing integer underflow</step>
+        <step index="4">Transaction reverts, borrower misses expiry deadline, and collateral is liquidated</step>
+      </steps>
+      <code_snippet>function repay (uint256 loanID, uint256 repaid) external {
+    Loan storage loan = loans[loanID];
+    if (block.timestamp &gt; loan.expiry) revert Default();
+    uint256 decollateralized = loan.collateral * repaid / loan.amount;
+    if (repaid == loan.amount) delete loans[loanID];
+    else {
+        loan.amount -= repaid; // Underflows if dust payment reduced loan.amount below repaid
+        loan.collateral -= decollateralized;
+    }
+    debt.transferFrom(msg.sender, loan.lender, repaid);
+    collateral.transfer(owner, decollateralized);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">Attacker must be able to front-run borrower's repayment transaction in the same block before expiry</precondition>
+      <precondition type="state" level="REQUIRED">Loan must be active with outstanding principal and block.timestamp must be within expiry threshold</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker must possess and spend dust amount (&gt;=1 wei) of the debt token to trigger partial repayment</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Identify that the repayment function enforces strict accounting where any overpayment causes subtraction underflow due to lack of minimum bound checks</step>
+      <step index="2">Recognize that partial repayments modify the state variable loan.amount, creating a discrepancy with the borrower's anticipated full repayment amount</step>
+      <step index="3">Determine that front-running a dust payment creates an arithmetic condition where repaid &gt; loan.amount, triggering revert on underflow instead of closing the loan</step>
+      <step index="4">Conclude that the revert prevents timely repayment, allowing expiry to pass and forcing collateral seizure via default logic</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6285</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-01-cooler-judging/issues/218</source_link>
+      <quality_score>4</quality_score>
+      <tags>Business Logic, Dust, Front-Running, Revert By Sending Dust</tags>
+      <ingested_at>2026-02-18T23:50:39.721472+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="dos" subcategory="revert_on_dust">
+    <pattern>Strict equality validation between approved allowance and account token balance enabling denial of service via unsolicited micro-transfers (dust griefing)</pattern>
+    <exploit>
+      <protocol>Ajna</protocol>
+      <loss>Denial of Service (DoS) - legitimate ownership transfers blocked, gas griefing</loss>
+      <date>2023</date>
+      <severity>MEDIUM</severity>
+      <entry_function>transferLPs</entry_function>
+      <steps>
+        <step index="1">Victim approves token transfer allowance set to exactly match their current balance</step>
+        <step index="2">Attacker monitors mempool for the victim's pending transfer transaction</step>
+        <step index="3">Attacker front-runs by sending dust amount of tokens to victim's address</step>
+        <step index="4">Victim's balance increases by dust amount, invalidating the strict equality check</step>
+        <step index="5">Victim's transfer transaction reverts with allowance error, causing denial of service</step>
+      </steps>
+      <code_snippet>if (transferAmount == 0 || transferAmount != lenderLpBalance) revert NoAllowance();</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Allowance must be configured to exactly equal the owner's current token balance</precondition>
+      <precondition type="timing" level="REQUIRED">Attacker must execute dust transfer before the legitimate transfer is mined</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Attacker must be able to transfer tokens to the victim's address</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The contract logic enforces strict equality between approved allowance and current account balance</step>
+      <step index="2">Account balances represent mutable state modifiable by external actors through standard transfers</step>
+      <step index="3">An attacker can exploit this mutability by sending unsolicited dust amounts to increment the victim's balance</step>
+      <step index="4">The incremented balance breaks the strict equality invariant, triggering a revert condition</step>
+      <step index="5">This creates a persistent denial of service vector as the attacker can repeatedly invalidate future transfer attempts</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6306</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-01-ajna-judging/issues/116</source_link>
+      <quality_score>4</quality_score>
+      <tags>DOS, Denial-Of-Service, Front-Running, Revert By Sending Dust</tags>
+      <ingested_at>2026-02-18T23:51:10.380611+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="dos" subcategory="revert_on_dust">
+    <pattern>Revert on Dust via External Balance Manipulation in Vesting Calculation</pattern>
+    <exploit>
+      <protocol>Liquid Collective</protocol>
+      <loss>Denial of Service (temporary freeze of vesting releases, revocations, and releasable amount calculations until schedule end)</loss>
+      <date>N/A</date>
+      <severity>HIGH</severity>
+      <entry_function>transfer</entry_function>
+      <steps>
+        <step index="1">Attacker identifies the deterministic escrow address of a target vesting schedule</step>
+        <step index="2">Attacker transfers 1 wei (dust amount) of the token directly to the escrow address</step>
+        <step index="3">When the beneficiary calls release or the creator calls revoke, the contract subtracts the inflated escrow balance from the vested amount, causing an underflow revert</step>
+        <step index="4">The vesting operations remain blocked until the vesting end timestamp is reached, bypassing the vulnerable code path</step>
+      </steps>
+      <code_snippet>uint256 releasedAmount = _computeVestedAmount(_vestingSchedule, _vestingSchedule.end) - balanceOf(_escrow);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Escrow token balance must be strictly greater than the computed vested amount at the time of the call</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must be able to send tokens to the escrow contract address (no access control on ERC20 receive)</precondition>
+      <precondition type="timing" level="REQUIRED">Attack must be executed before the vesting schedule end time to trigger the vulnerable code branch</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker must hold at least 1 wei of the token to perform the transfer</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The vesting contract derives the releasable token amount by computing the difference between the theoretically vested amount and the current escrow balance, implicitly assuming the escrow holds only tokens allocated by the vesting logic.</step>
+      <step index="2">Because the escrow address is deterministic or publicly known, any external actor can increase its balance by transferring minimal dust amounts (1 wei) directly via the ERC20 transfer function.</step>
+      <step index="3">This external balance increase invalidates the accounting assumption, causing the subtraction operation `(vestedAmount - escrowBalance)` to underflow when `escrowBalance &gt; vestedAmount`.</step>
+      <step index="4">The underflow triggers a revert, effectively blocking vesting releases, revocations, and balance computations until the vesting period concludes and the code path bypasses the subtraction.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7003</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/LiquidCollective2-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Revert By Sending Dust</tags>
+      <ingested_at>2026-02-18T23:52:03.172484+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="dos" subcategory="revert_on_dust">
+    <pattern>ERC4626 Inflation Attack via Dust Donation Leading to Zero-Share Minting and Permanent DoS</pattern>
+    <exploit>
+      <protocol>Liquid Collective</protocol>
+      <loss>Permanent DoS on deposit functionality and oracle consensus mechanism, resulting in frozen user funds and inability to distribute rewards</loss>
+      <date/>
+      <severity>HIGH</severity>
+      <entry_function>deposit (or equivalent share minting function)</entry_function>
+      <steps>
+        <step index="1">Attacker forcefully sends 1 wei of the underlying asset to the vault contract (e.g., via selfdestruct) before any legitimate deposits, ensuring totalAssets &gt; 0 while totalSupply remains 0</step>
+        <step index="2">First legitimate depositor triggers share calculation: (deposit_amount * totalSupply) / totalAssets = (X * 0) / 1 = 0 shares, resulting in a 0 share mint while the assets are transferred to the vault</step>
+        <step index="3">With totalSupply persistently locked at 0, subsequent deposit attempts continue to mint 0 shares, and the oracle's reward distribution function reverts on the check requiring totalSupply &gt; 0, permanently bricking the protocol</step>
+      </steps>
+      <code_snippet>uint256 sharesToMint = (_underlyingAssetValue * _totalSupply()) / oldTotalAssetBalance;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">totalSupply() must equal 0 (no shares minted yet)</precondition>
+      <precondition type="state" level="REQUIRED">_assetBalance() must be greater than 0 (attacker donates dust)</precondition>
+      <precondition type="timing" level="REQUIRED">Attacker must deposit dust before first legitimate deposit (front-running or initial state)</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Attacker must possess at least 1 wei of the underlying asset</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">In vault implementations using the proportionate share calculation (shares = amount * totalSupply / totalAssets), a zero totalSupply with non-zero totalAssets creates a calculation edge case</step>
+      <step index="2">When an attacker donates 1 wei (dust) to an empty vault, totalAssets becomes positive while totalSupply remains zero</step>
+      <step index="3">The first legitimate deposit calculates shares as (amount * 0) / dust = 0, minting zero shares and leaving totalSupply at zero despite increasing totalAssets</step>
+      <step index="4">Functions that require totalSupply &gt; 0 for reward distribution or share accounting will revert (e.g., ZeroMintedShares()), causing a permanent denial of service on deposits and oracle reporting</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7008</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/LiquidCollective-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>ERC4626, Revert By Sending Dust, totalSupply() = 0</tags>
+      <ingested_at>2026-02-18T23:52:48.177118+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

@@ -1,0 +1,63 @@
+{
+  "entry_id": "frontrunning_mev/sandwich_attack#7214",
+  "category": "frontrunning_mev",
+  "subcategory": "sandwich_attack",
+  "vulnerability_pattern": "unsafe_spot_price_usage",
+  "exploit_instance": {
+    "protocol": "Connext",
+    "loss": "Complete drainage of native token reserves from vault",
+    "date": "N/A",
+    "severity": "HIGH",
+    "entry_function": "reimburseLiquidityFees",
+    "steps": [
+      "Attacker manipulates DEX spot price by executing a large trade to skew the exchange rate (e.g., pushing 1 ETH = 0.1 USDC)",
+      "When reimburseLiquidityFees is called, getInGivenExpectedOut queries the manipulated spot price and returns an inflated amount of native tokens required (e.g., 1000 ETH for 100 USDC)",
+      "SponsorVault executes swapExactIn using the inflated amount, selling native tokens at the artificially bad rate and transferring adopted tokens to the receiver",
+      "Attacker executes a back-run transaction to buy back native tokens at the now-depressed price, profiting from the price difference and draining vault funds"
+    ],
+    "code_snippet": "function reimburseLiquidityFees(\n    address _token,\n    uint256 _liquidityFee,\n    address _receiver\n) external override onlyConnext returns (uint256) {\n    ...\n    uint256 amountIn = tokenExchange.getInGivenExpectedOut(_token, _liquidityFee);\n    amountIn = currentBalance >= amountIn ? amountIn : currentBalance;\n    // sponsored fee may end being less than _liquidityFee due to slippage\n    sponsoredFee = tokenExchange.swapExactIn{value: amountIn}(_token, msg.sender);\n    ...\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "DEX spot price must be manipulable by attacker (sufficient liquidity to skew price or flash loan availability)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "SponsorVault must hold sufficient native token balance to cover the inflated manipulated price",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Profit from price manipulation must exceed transaction costs (gas fees and swap fees)",
+      "required": false,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attack must be executed as a sandwich (front-run and back-run) around the vault's swap transaction",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Identify that the contract queries DEX spot price via getInGivenExpectedOut to determine input amount for token swaps",
+    "Recognize that AMM spot prices are instantly manipulable through large trades without oracle or TWAP protection",
+    "Determine that manipulated spot price causes getInGivenExpectedOut to return significantly higher native token amounts than fair market value",
+    "Conclude that the vault will overpay in native tokens during swapExactIn execution, allowing attackers to extract value through sandwich arbitrage"
+  ],
+  "metadata": {
+    "solodit_id": "7214",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Connext-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Sandwich Attack"
+    ],
+    "ingested_at": "2026-02-19T00:15:59.411227+00:00",
+    "title": "Use of spot price in SponsorVault leads to sandwich attack.",
+    "impact": "HIGH"
+  }
+}

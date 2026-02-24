@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="flash_loan" subcategory="flash_loan_price_manipulation">
+  <vulnerability category="flash_loan" subcategory="flash_loan_price_manipulation">
+    <pattern>Spot Price Oracle Manipulation via Flash Loan</pattern>
+    <exploit>
+      <protocol>Behodler</protocol>
+      <loss>Potential (prevented during audit)</loss>
+      <date>2022-01</date>
+      <severity>HIGH</severity>
+      <entry_function>purchasePyroFlan</entry_function>
+      <steps>
+        <step index="1">Obtain flash loan of sufficient size to significantly alter Uniswap V2 pool reserves of flan/stablecoin pair</step>
+        <step index="2">Manipulate pool balances to skew spot price calculation before calling purchasePyroFlan()</step>
+        <step index="3">Invoke purchasePyroFlan() which calculates inflated growth percentage based on manipulated spot balances</step>
+        <step index="4">Receive excessive premium tokens due to artificially inflated growth variable, then repay flash loan</step>
+      </steps>
+      <code_snippet>uint256 priceBefore = (balanceOfFlanBefore * getMagnitude(stablecoin)) / balanceOfStableBefore;
+uint256 growth = ((priceBefore - tiltedPrice) * 100) / priceBefore;
+uint256 premium = (flanToMint * (growth / 2)) / 100;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">Flash loan provider must have liquidity exceeding the target pool's depth to move price significantly</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">Target liquidity pool has low total value locked (TVL) making manipulation cost-effective</precondition>
+      <precondition type="access" level="REQUIRED">Attacker can externally call the purchase function without access control restrictions</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Function queries single-point-in-time LP balances (spot price) rather than time-weighted average</step>
+      <step index="2">Flash loans enable temporary distortion of pool reserves within a single atomic transaction</step>
+      <step index="3">Manipulated reserves directly affect priceBefore calculation and subsequent growth percentage derivation</step>
+      <step index="4">Growth percentage determines premium minting rate, allowing extraction of excess protocol value</step>
+      <step index="5">Acceptable price limits can be circumvented through iterated attacks with smaller volumes</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>1363</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-01-behodler</source_link>
+      <quality_score>4</quality_score>
+      <tags>Flash Loan, Oracle, TWAP</tags>
+      <ingested_at>2026-02-19T00:09:31.802356+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="flash_loan" subcategory="flash_loan_price_manipulation">
+    <pattern>read-only reentrancy manipulation of price oracles via flash loans</pattern>
+    <exploit>
+      <protocol>Blueberry</protocol>
+      <loss>Premature liquidation of user collateral positions</loss>
+      <date>2023-04</date>
+      <severity>HIGH</severity>
+      <entry_function>flashLoan</entry_function>
+      <steps>
+        <step index="1">Attacker obtains flash loan to acquire sufficient capital for large pool joins</step>
+        <step index="2">Attacker calls vault joinPool with reentrancy callback, causing totalSupply to update while token balances remain stale</step>
+        <step index="3">During reentrancy, oracle queries stale balances but updated supply, calculating artificially deflated price</step>
+        <step index="4">Attacker liquidates victim positions at the manipulated low price before state synchronization completes</step>
+      </steps>
+      <code_snippet>price = f(balances) / pool.totalSupply() // balances queried during reentrancy are stale, supply is already updated</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">External vault reentrancy guard is not checked by the oracle view function</precondition>
+      <precondition type="economic" level="REQUIRED">Flash loan capacity must exceed threshold to significantly alter pool supply ratio</precondition>
+      <precondition type="timing" level="REQUIRED">Liquidation must execute within the reentrancy window before state synchronization completes</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Balancer Vault updates BPT totalSupply before finalizing token balance updates during join operations</step>
+      <step index="2">External view functions like getPoolTokens return cached state that becomes inconsistent during reentrant execution</step>
+      <step index="3">Price calculation divides a function of balances by totalSupply, creating an inverse mathematical relationship where inflated supply artificially deflates price</step>
+      <step index="4">Flash loan provides temporary capital to create state desynchronization sufficient to trigger profitable liquidations at false prices</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>18493</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-04-blueberry-judging/issues/141</source_link>
+      <quality_score>5</quality_score>
+      <tags>Flash Loan, Oracle, Read-only Reentrancy</tags>
+      <ingested_at>2026-02-19T00:10:18.222099+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="flash_loan" subcategory="flash_loan_price_manipulation">
+    <pattern>ERC4626 Vault Share Price Oracle Manipulation</pattern>
+    <exploit>
+      <protocol>Sentiment</protocol>
+      <loss>0</loss>
+      <date>2022-08</date>
+      <severity>MEDIUM</severity>
+      <entry_function>ERC4626Oracle.getPrice</entry_function>
+      <steps>
+        <step index="1">Attacker obtains flash loan of underlying asset to acquire large capital without collateral</step>
+        <step index="2">Attacker deposits flash-loaned assets into target ERC4626 vault to artificially inflate totalAssets/totalSupply ratio</step>
+        <step index="3">Attacker triggers oracle price update which calls previewRedeem using the manipulated spot state variables</step>
+        <step index="4">Attacker exploits inflated collateral valuation to borrow excess assets or causes premature liquidation of other users</step>
+        <step index="5">Attacker redeems shares to withdraw deposit and repays flash loan, pocketing the profit from manipulation</step>
+      </steps>
+      <code_snippet>function getPrice(address token) external view returns (uint) {
+    uint decimals = IERC4626(token).decimals();
+    return IERC4626(token).previewRedeem(
+        10 ** decimals
+    ).mulDivDown(
+        oracleFacade.getPrice(IERC4626(token).asset()),
+        10 ** decimals
+    );
+}
+
+function convertToAssets(uint256 shares) public view virtual returns (uint256) {
+    uint256 supply = totalSupply;
+    return supply == 0 ? shares : shares.mulDivDown(totalAssets(), supply);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">ERC4626 vault state variables totalAssets or totalSupply can be modified within a single transaction via deposit, mint, withdraw, or redeem functions</precondition>
+      <precondition type="timing" level="REQUIRED">Oracle queries spot price via previewRedeem without TWAP or time-weighted averaging mechanism</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Flash loan liquidity exists sufficient to move the vault's totalAssets value by a margin that impacts collateral calculations</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">ERC4626 vault share price is calculated in convertToAssets as shares multiplied by totalAssets divided by totalSupply</step>
+      <step index="2">Both totalAssets and totalSupply are spot state variables that can be manipulated via deposits or redemptions within the same block</step>
+      <step index="3">previewRedeem relies on convertToAssets, making it return manipulable values based on instantaneous vault state</step>
+      <step index="4">ERC4626Oracle.getPrice uses previewRedeem directly without time-delay or manipulation resistance mechanisms</step>
+      <step index="5">Attacker can leverage flash loans to temporarily distort the vault's asset-to-share ratio, causing the oracle to report inflated or deflated prices for collateral valuation or liquidation triggers</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3366</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-08-sentiment-judging/tree/main/133-M</source_link>
+      <quality_score>5</quality_score>
+      <tags>ERC4626, Flash Loan, Oracle</tags>
+      <ingested_at>2026-02-19T00:11:07.361414+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

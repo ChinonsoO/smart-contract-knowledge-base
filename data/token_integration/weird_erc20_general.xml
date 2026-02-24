@@ -1,0 +1,408 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="token_integration" subcategory="weird_erc20_general">
+  <vulnerability category="token_integration" subcategory="weird_erc20_general">
+    <pattern>Unchecked ERC20 Transfer Return Value</pattern>
+    <exploit>
+      <protocol>Reality Cards</protocol>
+      <loss>Permanent denial of service / contract lockup</loss>
+      <date>2021-06</date>
+      <severity>HIGH</severity>
+      <entry_function>topupMarketBalance</entry_function>
+      <steps>
+        <step index="1">Attacker identifies that the integrated ERC20 token returns false on transfer failure instead of reverting</step>
+        <step index="2">Attacker calls topupMarketBalance with _amount exceeding their actual balance or allowance</step>
+        <step index="3">transferFrom returns false but execution continues since return value is unchecked</step>
+        <step index="4">Contract state updates marketBalance += _amount despite no tokens being received</step>
+        <step index="5">The balancedBooks invariant is violated causing all protected functions to revert permanently</step>
+      </steps>
+      <code_snippet>erc20.transferFrom(msgSender(), address(this), _amount);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">ERC20 token returns false on failure instead of reverting</precondition>
+      <precondition type="state" level="REQUIRED">The entry function lacks the balancedBooks accounting check modifier</precondition>
+      <precondition type="access" level="REQUIRED">Function is callable by any external address without authentication</precondition>
+      <precondition type="state" level="REQUIRED">marketBalance state variable is incremented unconditionally after transfer call</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Weird ERC20 tokens may return boolean false on transfer failure rather than reverting the transaction</step>
+      <step index="2">Solidity does not enforce return value checking for external calls by default</step>
+      <step index="3">The vulnerable function performs state updates (marketBalance += _amount) after transferFrom without validating success</step>
+      <step index="4">This creates an accounting discrepancy where recorded liabilities exceed actual token holdings</step>
+      <step index="5">The balancedBooks modifier on other functions detects this imbalance and reverts all subsequent operations, permanently locking the contract</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>287</solodit_id>
+      <source_link>https://code4rena.com/reports/2021-06-realitycards</source_link>
+      <quality_score>5</quality_score>
+      <tags>ERC20, SafeTransfer</tags>
+      <ingested_at>2026-02-19T03:47:57.462769+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="token_integration" subcategory="weird_erc20_general">
+    <pattern>Coupled Fee Transfer in User Withdrawal Path Exposed to Weird ERC20 Revert Behaviors</pattern>
+    <exploit>
+      <protocol>Putty</protocol>
+      <loss>DOS - User strike funds frozen, withdrawal availability permanently blocked</loss>
+      <date>2022-06</date>
+      <severity>Medium</severity>
+      <entry_function>withdraw(Order memory order)</entry_function>
+      <steps>
+        <step index="1">User calls withdraw() to retrieve their escrowed strike amount from the protocol</step>
+        <step index="2">Contract executes fee transfer to owner via safeTransfer before sending remaining strike to user</step>
+        <step index="3">Fee transfer reverts due to weird ERC20 behavior (revert-on-zero-address or ERC777 tokensReceived hook reverting)</step>
+        <step index="4">User withdrawal transaction reverts completely, preventing access to their strike funds</step>
+      </steps>
+      <code_snippet>ERC20(order.baseAsset).safeTransfer(owner(), feeAmount);
+ERC20(order.baseAsset).safeTransfer(msg.sender, order.strike - feeAmount);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Owner address must be zero address or a contract implementing reverting tokensReceived hook (ERC777)</precondition>
+      <precondition type="economic" level="REQUIRED">Fee must be non-zero (&gt;0) to trigger the fee transfer attempt</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Owner must be able to transfer ownership to zero address or control malicious recipient contract</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Withdrawal function implements sequential transfers coupling owner fee payment with user strike return</step>
+      <step index="2">Weird ERC20 implementations revert on transfers to zero address or when recipient hooks reject (ERC777)</step>
+      <step index="3">Sequential execution without isolation creates hard dependency where owner-side transfer failure blocks user operation</step>
+      <step index="4">This architectural coupling enables DOS vectors where external token behaviors or owner configurations freeze user funds</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>2939</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-06-putty</source_link>
+      <quality_score>4</quality_score>
+      <tags>DOS, ERC20, ERC777, Withdraw Pattern</tags>
+      <ingested_at>2026-02-19T04:49:34.875983+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="token_integration" subcategory="weird_erc20_general">
+    <pattern>External ERC20 Blocklist Reversion DoS</pattern>
+    <exploit>
+      <protocol>reNFT</protocol>
+      <loss>Rented NFT permanently locked in renter's Safe; payment funds frozen in escrow contract</loss>
+      <date>2024-01</date>
+      <severity>MEDIUM</severity>
+      <entry_function>Stop.stopRent</entry_function>
+      <steps>
+        <step index="1">Attacker obtains blocklisted status in payment ERC20 (e.g., USDC, USDT)</step>
+        <step index="2">Attacker initiates PAY order rental, receiving lender's NFT into their Safe contract</step>
+        <step index="3">Rental period expires and lender attempts to stop rental to reclaim NFT</step>
+        <step index="4">PaymentEscrow attempts to settle payment by transferring ERC20 to blocklisted attacker address</step>
+        <step index="5">ERC20 transfer reverts due to blocklist, causing entire stopRent transaction to revert</step>
+        <step index="6">NFT remains permanently locked in renter's Safe and payment remains stuck in escrow</step>
+      </steps>
+      <code_snippet>function transfer(address to, uint256 value) public override returns (bool) {
+    if (isBlocklisted[to] || isBlocklisted[msg.sender])
+      revert(&quot;You are blocked&quot;);
+    return super.transfer(to, value);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Payment ERC20 token implements address blocklisting functionality (e.g., USDC, USDT)</precondition>
+      <precondition type="state" level="REQUIRED">Intended payment recipient address is included in the ERC20 blocklist</precondition>
+      <precondition type="access" level="REQUIRED">Blocklisted address can initiate rental transaction before stop is called</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Protocol integrates external ERC20 tokens for rental payments assuming standard transfer behavior</step>
+      <step index="2">Certain centralized stablecoins implement blocklists that cause transfer operations to revert for sanctioned addresses</step>
+      <step index="3">Rental settlement logic atomically couples NFT return with payment distribution via _safeTransfer</step>
+      <step index="4">If payment recipient is blocklisted, the external transfer reverts and propagates failure to the entire transaction</step>
+      <step index="5">Reversion prevents state transition, leaving the NFT locked in the renter's contract and payment inaccessible</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>30542</solodit_id>
+      <source_link>https://code4rena.com/reports/2024-01-renft</source_link>
+      <quality_score>4</quality_score>
+      <tags>Blacklisted, ERC20, Weird ERC20</tags>
+      <ingested_at>2026-02-19T04:50:07.624416+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="token_integration" subcategory="weird_erc20_general">
+    <pattern>Missing zero-address validation in reward distribution combined with ERC20 tokens that revert on transfers to address(0)</pattern>
+    <exploit>
+      <protocol>Yield</protocol>
+      <loss>Systematic bad debt accumulation due to permanently un-liquidatable positions</loss>
+      <date>2022-07</date>
+      <severity>HIGH</severity>
+      <entry_function>auction(bytes12 vaultId, address to)</entry_function>
+      <steps>
+        <step index="1">Attacker monitors their own vault and waits for it to become under-collateralized</step>
+        <step index="2">Attacker calls auction() on their vault specifying address(0) as the auctioneer recipient</step>
+        <step index="3">When liquidators attempt to liquidate the position, the reward transfer to address(0) causes a revert for ERC20 tokens that block zero-address transfers</step>
+        <step index="4">The liquidation transaction fails permanently, making the auction non-liquidatable and allowing the attacker to retain borrowed assets without losing collateral</step>
+      </steps>
+      <code_snippet>if (auctioneerCut &gt; 0) {
+    ilkJoin.exit(auction_.auctioneer, auctioneerCut.u128());
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault must be under-collateralized (underwater)</precondition>
+      <precondition type="access" level="REQUIRED">Attacker can initiate auction on their own vault</precondition>
+      <precondition type="state" level="REQUIRED">auctioneerReward is configured to be greater than 0</precondition>
+      <precondition type="state" level="REQUIRED">Collateral token reverts on transfers to address(0) (OpenZeppelin behavior)</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The auction function accepts an arbitrary recipient address for auctioneer rewards without validating against the zero address</step>
+      <step index="2">During liquidation, the contract attempts to transfer auctioneerCut to the stored auctioneer address via the Join module</step>
+      <step index="3">If the auctioneer is address(0) and the collateral token implements standard OpenZeppelin behavior (reverting on zero-address transfers), the transfer operation reverts</step>
+      <step index="4">This revert blocks the entire liquidation flow, resulting in a permanently non-liquidatable auction and breaking the protocol's liquidation mechanism</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3083</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-07-yield</source_link>
+      <quality_score>5</quality_score>
+      <tags>ERC20, Weird ERC20</tags>
+      <ingested_at>2026-02-19T03:49:32.187495+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="token_integration" subcategory="weird_erc20_general">
+    <pattern>Internal Accounting Mismatch for Fee-on-Transfer Tokens</pattern>
+    <exploit>
+      <protocol>Harpie</protocol>
+      <loss>Vault insolvency preventing later users from withdrawing deposits</loss>
+      <date>2022-09</date>
+      <severity>MEDIUM</severity>
+      <entry_function>Transfer.transferERC20</entry_function>
+      <steps>
+        <step index="1">Users transfer fee-on-transfer tokens to the Vault via transferERC20(), which deducts a percentage fee during the transfer</step>
+        <step index="2">Contract records the pre-fee transfer amount in logIncomingERC20() without verifying the actual received balance</step>
+        <step index="3">Vault receives less than the recorded liability due to the fee deduction, creating an accounting deficit</step>
+        <step index="4">First user withdraws their full recorded balance, causing the Vault to transfer more tokens than it actually received for that deposit</step>
+        <step index="5">Vault becomes insolvent with remaining balance insufficient to satisfy other users' recorded withdrawal rights</step>
+      </steps>
+      <code_snippet>safeTransferFrom(token, from, address(this), amount);
+logIncomingERC20(token, from, amount);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">ERC20 token must implement fee-on-transfer or deflationary mechanics where transfer amount != received amount</precondition>
+      <precondition type="state" level="REQUIRED">Contract records pre-transfer amount parameter rather than calculating balance difference before/after transfer</precondition>
+      <precondition type="access" level="REQUIRED">Users must be able to withdraw based on internal recorded balances rather than pro-rata shares</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Fee-on-transfer tokens deduct a fee from the transfer amount, causing the recipient to receive less than the sender specified</step>
+      <step index="2">The vulnerable code records the input amount parameter as the user's deposit without querying the contract's actual balance change</step>
+      <step index="3">This creates a liability (recorded user balance) that exceeds the asset (actual token balance held by the contract)</step>
+      <step index="4">When withdrawal is initiated, the contract transfers the full recorded amount, effectively paying the fee from the pool of other users' deposits</step>
+      <step index="5">Sequential withdrawals progressively drain the contract's actual balance until it cannot satisfy the remaining recorded liabilities</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3375</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-09-harpie-judging/tree/main/005-M</source_link>
+      <quality_score>5</quality_score>
+      <tags>Fee On Transfer, Weird ERC20</tags>
+      <ingested_at>2026-02-19T04:50:52.838593+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="token_integration" subcategory="weird_erc20_general">
+    <pattern>unprotected_erc20_approval_function</pattern>
+    <exploit>
+      <protocol>Sense</protocol>
+      <loss>ERC20 token balances held by contract</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>approve</entry_function>
+      <steps>
+        <step index="1">Attacker calls approve() on target contract specifying ERC20 token, their address as spender, and desired amount</step>
+        <step index="2">Contract executes safeApprove on the token contract, granting allowance to the attacker's address</step>
+        <step index="3">Attacker invokes transferFrom() on the ERC20 token contract to transfer tokens from the target contract to themselves</step>
+      </steps>
+      <code_snippet>function approve(ERC20 token, address to, uint256 amount) public payable {
+    token.safeApprove(to, amount);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Contract must hold non-zero balance of target ERC20 token</precondition>
+      <precondition type="access" level="REQUIRED">approve() function must be externally callable without authorization checks</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">ERC20 token must implement standard approve/transferFrom interface without additional access controls</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The target contract exposes a public approve() function that lacks any access control modifiers or authorization checks</step>
+      <step index="2">The function allows any caller to specify an arbitrary ERC20 token and spender address, directly invoking safeApprove</step>
+      <step index="3">If the contract holds any ERC20 token balance, an attacker can grant themselves unlimited spending allowance over those funds</step>
+      <step index="4">Once allowance is granted, the attacker can transfer the contract's token balance to any address, resulting in direct loss of assets</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3559</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-11-sense-judging/issues/48</source_link>
+      <quality_score>4</quality_score>
+      <tags>Allowance, ERC20</tags>
+      <ingested_at>2026-02-19T04:51:28.657681+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="token_integration" subcategory="weird_erc20_general">
+    <pattern>unchecked_erc20_transfer_return_value</pattern>
+    <exploit>
+      <protocol>Spartan Protocol</protocol>
+      <loss>Unbacked token minting and potential fund loss</loss>
+      <date/>
+      <severity>HIGH</severity>
+      <entry_function>transferFrom</entry_function>
+      <steps>
+        <step index="1">Attacker invokes contract function triggering an ERC20 transfer with insufficient balance</step>
+        <step index="2">The transferFrom/transfer call returns false but the contract ignores the return value</step>
+        <step index="3">Contract state updates to reflect a successful deposit/mint that never occurred</step>
+        <step index="4">Attacker withdraws or mints unbacked assets representing value they never transferred</step>
+      </steps>
+      <code_snippet>iBEP20(_token).transferFrom(msg.sender, address(this), _amount);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">ERC20 token contract returns false on transfer failure instead of reverting (e.g., USDT, ZRX, BNB)</precondition>
+      <precondition type="state" level="REQUIRED">Caller has insufficient token balance or allowance for the transfer amount</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Caller can invoke functions that perform unchecked transfers</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">ERC20 standard permits transfer functions to return false on failure rather than reverting</step>
+      <step index="2">The vulnerable code discards the boolean return value from transfer/transferFrom calls</step>
+      <step index="3">Execution continues without validation, assuming the transfer succeeded</step>
+      <step index="4">Internal accounting updates reflect receipt of tokens that were never actually transferred</step>
+      <step index="5">This accounting discrepancy allows extraction of unbacked value from the protocol</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>488</solodit_id>
+      <source_link>https://code4rena.com/reports/2021-07-spartan</source_link>
+      <quality_score>5</quality_score>
+      <tags>ERC20, SafeTransfer</tags>
+      <ingested_at>2026-02-19T04:51:59.914070+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="token_integration" subcategory="weird_erc20_general">
+    <pattern>Strict ERC20 Return Value Expectation on Non-Compliant Tokens</pattern>
+    <exploit>
+      <protocol>Holograph</protocol>
+      <loss>Payout functionality permanently blocked, tokens stuck in contract</loss>
+      <date>2022-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>_payoutToken() and _payoutTokens()</entry_function>
+      <steps>
+        <step index="1">Identify that the contract holds non-standard ERC20 tokens (e.g., USDT, BNB) that return void instead of boolean on transfers</step>
+        <step index="2">Trigger the payout function to distribute tokens to designated recipients</step>
+        <step index="3">Contract executes transfer() inside a require statement expecting a boolean return value to evaluate success</step>
+        <step index="4">EVM reverts transaction when attempting to decode empty returndata as boolean, despite underlying token transfer succeeding</step>
+        <step index="5">Payout mechanism becomes permanently unusable for these tokens, locking them in the contract</step>
+      </steps>
+      <code_snippet>require(erc20Token.transfer(recipient, amount), &quot;Transfer failed&quot;);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Target token contract implements transfer() without returning a boolean (void return)</precondition>
+      <precondition type="state" level="REQUIRED">Contract imports and uses standard IERC20 interface expecting bool return type from transfer</precondition>
+      <precondition type="access" level="REQUIRED">Transfer call is executed within a require statement or conditional check that evaluates the return value</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">ERC20 standard specification defines transfer functions to return a boolean indicating success status</step>
+      <step index="2">Early token implementations including USDT, BNB, and OMG predate this standard and return void/nothing on transfers</step>
+      <step index="3">Solidity's ABI decoder performs strict type checking and reverts when attempting to decode empty returndata into a boolean type</step>
+      <step index="4">Wrapping transfer calls in require() statements forces the decoder to expect boolean return data, causing revert for non-compliant tokens even when the actual token state update succeeds</step>
+      <step index="5">SafeERC20 library mitigates this by checking returndata length before attempting to decode, providing compatibility with both standard and non-standard token implementations</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5595</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-10-holograph</source_link>
+      <quality_score>4</quality_score>
+      <tags>SafeTransfer, Weird ERC20, transferFrom vs safeTransferFrom</tags>
+      <ingested_at>2026-02-19T04:52:26.762255+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="token_integration" subcategory="weird_erc20_general">
+    <pattern>Token Balance State Desynchronization</pattern>
+    <exploit>
+      <protocol>SIZE</protocol>
+      <loss>Denial of service on token withdrawals and permanent locking of yield-bearing token rewards</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>bid</entry_function>
+      <steps>
+        <step index="1">Auction is created using a fee-on-transfer or rebasing token as the quote token</step>
+        <step index="2">Bidder invokes bid() transferring tokens, but the contract receives less than the specified amount due to transfer fees</step>
+        <step index="3">Contract stores the nominal transfer amount (quoteAmount) in state without verifying the actual received balance</step>
+        <step index="4">When the bidder attempts to withdraw, the contract tries to transfer the stored amount which exceeds the actual balance, causing revert</step>
+      </steps>
+      <code_snippet>SafeTransferLib.safeTransferFrom(ERC20(a.params.quoteToken), msg.sender, address(this), quoteAmount);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Contract stores expected transfer amount rather than actual received balance</precondition>
+      <precondition type="economic" level="REQUIRED">Token contract implements fee-on-transfer, rebasing, or deflationary mechanics altering balance during transfer</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">Outgoing transfer is attempted after incoming transfer with balance discrepancy</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Standard ERC20 integrations assume balanceOf(address) increases by exactly the amount specified in transferFrom</step>
+      <step index="2">Non-standard tokens (fee-on-transfer, rebasing) violate this assumption by modifying balances during transfers or over time</step>
+      <step index="3">The contract stores the pre-transfer requested amount as the authoritative balance owed to the user</step>
+      <step index="4">When the contract attempts to refund or settle using this stored amount, the actual balance is insufficient</step>
+      <step index="5">This mismatch causes permanent fund locking or denial of service depending on token mechanics</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5822</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-11-size</source_link>
+      <quality_score>5</quality_score>
+      <tags>Fee On Transfer, Weird ERC20</tags>
+      <ingested_at>2026-02-19T04:53:12.550155+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="token_integration" subcategory="weird_erc20_general">
+    <pattern>Unconditional zero-value token transfer in collateral calculation</pattern>
+    <exploit>
+      <protocol>Cooler</protocol>
+      <loss>Denial of service for loan extension; forced loan extension without collateral deposit</loss>
+      <date>2023-01</date>
+      <severity>MEDIUM</severity>
+      <entry_function>roll</entry_function>
+      <steps>
+        <step index="1">Borrower maintains an active loan with sufficiently small remaining principal that collateralFor(loan.amount, req.loanToCollateral) equals the current loan.collateral, resulting in newCollateral = 0 due to rounding</step>
+        <step index="2">Borrower invokes roll() to extend the loan duration and accrue additional interest</step>
+        <step index="3">The collateral.transferFrom(msg.sender, address(this), 0) call executes, causing immediate revert for ERC20 tokens implementing revert-on-zero-transfer behavior, blocking legitimate loan extensions</step>
+      </steps>
+      <code_snippet>collateral.transferFrom(msg.sender, address(this), newCollateral);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">newCollateral calculates to zero due to rounding in the collateralFor formula when loan.amount is small</precondition>
+      <precondition type="state" level="REQUIRED">Collateral token contract implements revert-on-zero-value-transfer behavior</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The roll() function calculates newCollateral as the difference between the collateral required for the current loan amount and the collateral already deposited</step>
+      <step index="2">When the remaining loan principal is sufficiently small, integer division arithmetic in collateralFor() results in newCollateral rounding down to zero</step>
+      <step index="3">The function unconditionally executes an external call to collateral.transferFrom() using the calculated newCollateral value without validating the amount is non-zero</step>
+      <step index="4">ERC20 tokens that revert on zero-value transfers cause the entire transaction to revert, denying the borrower the ability to extend the loan and potentially trapping the position in a state where extension is impossible</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6282</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-01-cooler-judging/issues/320</source_link>
+      <quality_score>4</quality_score>
+      <tags>Revert On 0 Transfer, Weird ERC20</tags>
+      <ingested_at>2026-02-19T04:53:47.177019+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="token_integration" subcategory="weird_erc20_general">
+    <pattern>safeApprove Revert on Non-Zero Allowance</pattern>
+    <exploit>
+      <protocol>Hyperlend</protocol>
+      <loss>N/A</loss>
+      <date>2025-11-21</date>
+      <severity>HIGH</severity>
+      <entry_function>executeOperation</entry_function>
+      <steps>
+        <step index="1">User initiates collateral supply operation for a token that already has non-zero allowance to the pool contract</step>
+        <step index="2">The contract calls safeApprove(address(pool), type(uint256).max) to set maximum approval</step>
+        <step index="3">safeApprove reverts because the existing allowance is non-zero and the new approval value is also non-zero</step>
+        <step index="4">Transaction fails permanently, blocking all future collateral deposits for that specific token</step>
+      </steps>
+      <code_snippet>token.safeApprove(address(pool), type(uint256).max);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Existing ERC20 allowance between the contract and spender is non-zero</precondition>
+      <precondition type="state" level="REQUIRED">Using OpenZeppelin SafeERC20.safeApprove with value parameter &gt; 0</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Function can be invoked multiple times with the same token or token appears multiple times in iteration</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">OpenZeppelin's SafeERC20.safeApprove implements a safety check that reverts when approving non-zero values if existing allowance is already non-zero</step>
+      <step index="2">The contract approves type(uint256).max to the pool, which persists as a non-zero allowance after the first successful transaction</step>
+      <step index="3">On subsequent calls with the same token, safeApprove attempts to set allowance to max while it remains non-zero from previous operations</step>
+      <step index="4">The require statement in safeApprove triggers a revert, causing a permanent denial of service for collateral operations with that token</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>63922</solodit_id>
+      <source_link>https://github.com/pashov/audits/blob/master/team/md/Hyperlend-security-review_2025-11-21.md</source_link>
+      <quality_score>4</quality_score>
+      <tags>ERC20</tags>
+      <ingested_at>2026-02-19T04:55:14.761379+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

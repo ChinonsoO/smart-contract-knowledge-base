@@ -1,0 +1,65 @@
+{
+  "entry_id": "reentrancy/cross_function_reentrancy#5907",
+  "category": "reentrancy",
+  "subcategory": "cross_function_reentrancy",
+  "vulnerability_pattern": "External ETH transfer to untrusted recipient before state update in reward distribution enabling cross-function reentrancy",
+  "exploit_instance": {
+    "protocol": "Stakehouse Protocol",
+    "loss": "Potential theft of accumulated ETH rewards",
+    "date": "2022-11",
+    "severity": "HIGH",
+    "entry_function": "beforeTokenTransfer",
+    "steps": [
+      "Attacker deploys malicious contract and configures it as the reward recipient address",
+      "Attacker triggers a token transfer to invoke the beforeTokenTransfer hook function",
+      "_distributeETHRewardsToUserForToken calculates pending rewards and executes an external call to send ETH before updating the claimed state",
+      "Attacker's receive or fallback function reenters beforeTokenTransfer or other vulnerable functions (withdrawLPTokens, depositETHForStaking)",
+      "Due to stale claimed state, attacker claims rewards multiple times before accounting updates are persisted"
+    ],
+    "code_snippet": "(bool success, ) = _recipient.call{value: due}(\"\");"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Recipient address must implement a smart contract capable of executing reentrant calls",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Claimed rewards mapping is updated after the external call returns",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker can trigger execution paths containing the vulnerable distribution logic",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Contract holds sufficient ETH balance to distribute as rewards",
+      "required": false,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The _distributeETHRewardsToUserForToken function makes an external call to transfer ETH to the recipient address",
+    "State variables tracking claimed rewards are not updated prior to this external call completing",
+    "Multiple distinct functions (token transfer hooks, withdrawal functions, deposit functions) invoke this shared distribution logic",
+    "An attacker can exploit this by receiving ETH and immediately calling another function using the same distribution logic before state synchronization occurs",
+    "This creates a cross-function reentrancy vulnerability allowing multiple reward claims against the same initial state"
+  ],
+  "metadata": {
+    "solodit_id": "5907",
+    "source_link": "https://code4rena.com/reports/2022-11-stakehouse",
+    "quality_score": 5,
+    "tags": [
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:54:48.895629+00:00",
+    "title": "[H-20] Possibly reentrancy attacks in _distributeETHRewardsToUserForToken function",
+    "impact": "HIGH"
+  }
+}

@@ -1,0 +1,104 @@
+{
+  "assignment": {
+    "category": "frontrunning_mev",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "frontrunning_mev.tx_ordering_dependence"
+    ],
+    "subcategory": "tx_ordering_dependence"
+  },
+  "finding": {
+    "auditfirm_id": "6",
+    "auditfirms_auditfirm": {
+      "logo_square": "spearbit_square.png",
+      "name": "Spearbit"
+    },
+    "bookmarked": false,
+    "content": "## Vulnerability Report\n\n## Severity\n**Medium Risk**\n\n## Context\n- `AeraVaultV1.sol#L539`\n- `AeraVaultV1.sol#L899-L910`\n\n## Description\nThe `returnFunds()` function (called by `finalize()`) withdraws the entire holdings in the Balancer pool but does not allow the caller to specify and enforce the minimum amount of received tokens. Without such a check, the `finalize()` function could be susceptible to a front-running attack.\n\n### Potential Exploit Scenario\n1. The notice period has passed, and the Treasury calls `finalize()` on the Aera vault. Assume the Balancer pool contains 1 WETH and 3000 DAI, and that WETH and DAI weights are both 0.5.\n2. An attacker front-runs the Treasury\u2019s transaction and swaps in 3000 DAI to get 0.5 WETH from the pool.\n3. As an unexpected result, the Treasury receives 0.5 WETH and 6000 DAI. Therefore, an attacker can force the Treasury to accept the trade that they offer.\n\nAlthough the Treasury can execute a reverse trade in another market to recover the token amount and distribution, not every Treasury can execute such a trade (e.g., if a timelock controls it). Notice that the attacker may not profit from the swap because of slippage, but they could be incentivized to perform such an attack if it causes considerable damage to the Treasury.\n\n## Recommendation\nPossible mitigations include:\n- Allowing the caller to specify the minimum amount of each token and reverting the transaction if not enough tokens are available.\n- Adopting a two-step finalization pattern. First, disable trading and check if the token amounts in the Balancer pool are as desired. If not, enable trading again and let arbitragers rebalance the pool. Once rebalanced, finalize the vault.\n- Use Flashbots to reduce front-running probabilities.\n\n## Gauntlet\nBased on our latest thinking, trading should be paused when `initiateFinalization` is run. That should resolve this issue.\n\n## Spearbit\n`setSwapEnabled(false)` has been added in `initiateFinalization()` in PR #137. It is worth noting that pausing trading does not completely solve the issue. If `initiateFinalization()` happens to be front-run (although not profitable for a frontrunner, it could still happen), then the token distributions could still be off. This situation should probably be detected (manually?) and corrected with `enableTradingWithWeights()` and `disableTrading()`.\n\n## Gauntlet\nI think there are 2 things that are important:\n- If the Treasury is using withdraw and asking for a specific amount of tokens, they should not receive less than that. If there happens to be a front-running transaction, just like in an AMM, they may not be able to withdraw what they want.\n- If the Treasury is finalizing, they should expect to retain a decent amount of the value of the pool, but since it\u2019s a liquidity share in an AMM, there aren\u2019t guarantees about the specific ratios of token amounts. The only guarantee is the relationship between token weights, balances, and spot prices.\n\n## Spearbit\nThe value indeed stays the same. Only if the token distribution would be important would you want to solve this. Assuming the token distribution doesn\u2019t matter, you might as well keep the code as is (unless there are other reasons to change).\n\n**Note:** [e.g., a front-run of `initiateFinalization()` + trade pause has the same effect as a front-run of `finalize()` while trade hasn\u2019t been paused.]\n\n## Gauntlet\nI still like the proposal as we see other benefits in pausing trading. Since trading is primarily a means of rebalancing execution, we can shut it off post-initiation of finalization to mitigate impermanent loss for the Treasury.\n\n## Spearbit\nAcknowledged. Beware that `enableTradingWithWeights()`, `enableTradingRiskingArbitrage()`, and `disableTrading()` still work after `initiateFinalization()`. This could be put to good use but also unwanted (in that case, additional checks are required in these functions).",
+    "contest_id": "",
+    "contest_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Gauntlet-Spearbit-Security-Review.pdf",
+    "contest_prize_txt": "",
+    "finders_count": 3,
+    "firm_logo_square": "spearbit_square.png",
+    "firm_name": "Spearbit",
+    "general_score": 4,
+    "github_link": "",
+    "id": "7096",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Emanuele Ricci"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Eric Wang"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Gerard Persoon"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Front-Running"
+        }
+      }
+    ],
+    "kind": "PDF",
+    "pdf_link": "https://solodit-bucket.s3.amazonaws.com/storage/reports/spearbit/Gauntlet-Spearbit-Security-Review.pdf",
+    "pdf_page_from": 15,
+    "protocol_id": "133",
+    "protocol_name": "Gauntlet",
+    "protocols_protocol": {
+      "name": "Gauntlet",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Insurance"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Staking Pool"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "front-running-attacks-on-finalize-could-affect-received-token-amounts-spearbit-gauntlet-pdf",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Gauntlet-Spearbit-Security-Review.pdf",
+    "sponsor_link": "",
+    "sponsor_name": "",
+    "summary": "\nA bug report has been raised regarding the returnFunds() function in the AeraVaultV1.sol smart contract. The function withdraws the entire holdings in the Balancer pool but does not allow the caller to specify and enforce the minimum amount of received tokens. This leaves the finalize() function vulnerable to a front-running attack. In this type of attack, an attacker could front-run the Treasury\u2019s transaction, swap in tokens to get a larger amount of tokens, and force the Treasury to accept an unfavorable trade. \n\nThe report recommends a few possible mitigations including allowing the caller to specify the minimum amount of each token, adopting a two-step finalization pattern, and using Flashbots to reduce front-running probabilities. Gauntlet and Spearbit discussed the possibility of pausing trading when initiateFinalization is run and adding a check to enableTradingWithWeights, enableTradingRiskingArbitrage, and disableTrading. Pausing trading would mitigate impermanent loss for the Treasury. It was also noted that enableTradingWithWeights, enableTradingRiskingArbitrage, and disableTrading still work after initiateFinalization, so additional checks are required to prevent unwanted behavior.",
+    "title": "Front-running attacks on finalize could affect received token amounts"
+  }
+}

@@ -1,0 +1,519 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="business_logic" subcategory="missing_logic">
+  <vulnerability category="business_logic" subcategory="missing_logic">
+    <pattern>Missing post-swap validation of received amount (no explicit minimum-out check), so a price-limit parameter that causes partial fills is incorrectly treated as slippage protection</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Partial swap fills can leave residual tokens in the contract; funds may be lost due to ineffective slippage protection and potentially stealable leftovers</loss>
+      <date>unknown</date>
+      <severity>HIGH</severity>
+      <entry_function>IchiSpell.sol swap via UniswapV3Pool.swap (around L209-L223)</entry_function>
+      <steps>
+        <step index="1">User initiates an operation that triggers swapping with a computed sqrtRatioLimit-based boundary intended to cap slippage.</step>
+        <step index="2">The pool price moves such that the swap reaches the specified sqrtRatioLimit; the swap terminates early without reverting, resulting in a partial fill.</step>
+        <step index="3">The contract does not verify the actual amount received against a user-supplied minimum, so execution continues despite insufficient output.</step>
+        <step index="4">Residual input/output tokens can remain in the contract; depending on surrounding logic, these leftovers may be extractable by arbitrary callers or lead to user loss.</step>
+      </steps>
+      <code_snippet>if (amountToSwap &gt; 0) {
+    SWAP_POOL = IUniswapV3Pool(vault.pool());
+    uint160 deltaSqrt = (param.sqrtRatioLimit *
+        uint160(param.sellSlippage)) / uint160(Constants.DENOMINATOR);
+    SWAP_POOL.swap(
+        address(this),
+        // if withdraw token is Token0, then swap token1 -&gt; token0 (false)
+        !isTokenA,
+        amountToSwap.toInt256(),
+        isTokenA
+            ? param.sqrtRatioLimit + deltaSqrt
+            : param.sqrtRatioLimit - deltaSqrt, // slippaged price cap
+        abi.encode(address(this))
+    );
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">Market price must move (or be moved) such that the swap hits the specified price limit before fully filling the intended amount</precondition>
+      <precondition type="state" level="REQUIRED">The contract must proceed without checking the swap output against a user-specified minimum received amount (no minOut enforcement)</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Any leftover tokens must be reachable by an external party (e.g., via unrestricted token-sweep/withdraw paths or other callable flows) for theft to occur</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The implementation treats a price-limit parameter as slippage protection by bounding sqrtRatioLimit with an additional delta derived from sellSlippage.</step>
+      <step index="2">In the underlying swap mechanism, reaching the price limit does not revert; it can end the swap early and return a partial fill instead.</step>
+      <step index="3">Because the calling code does not compare actual received output to a user-provided minimum, partial fills are accepted silently.</step>
+      <step index="4">Accepting partial fills can create leftover token balances inside the contract and/or cause users to receive less than expected, leading to potential loss or theft depending on token-handling logic.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>18489</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Configuration, Missing-Logic, Slippage, Swap, Uniswap</tags>
+      <ingested_at>2026-02-18T18:35:05.604760+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_logic">
+    <pattern>Missing external control functions for inherited internal pause mechanism</pattern>
+    <exploit>
+      <protocol>Stader</protocol>
+      <loss>0 (functional deficiency preventing emergency response)</loss>
+      <date>2023-06</date>
+      <severity>Medium</severity>
+      <entry_function>N/A (pause functionality not implemented)</entry_function>
+      <steps>
+        <step index="1">Contract inherits PausableUpgradeable which provides internal _pause() and _unpause() functions</step>
+        <step index="2">Contract fails to implement public/external pause() and unpause() wrapper functions with access control</step>
+        <step index="3">Administrators cannot trigger emergency pause during critical security incidents</step>
+        <step index="4">Contract remains operational and vulnerable when it should be freezable</step>
+      </steps>
+      <code_snippet>contract Example is PausableUpgradeable {
+    // Missing required external functions:
+    // function pause() external onlyManager { _pause(); }
+    // function unpause() external onlyAdmin { _unpause(); }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Contract is deployed and inherits PausableUpgradeable</precondition>
+      <precondition type="access" level="REQUIRED">Admin or manager role exists but cannot execute pause due to missing function</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">Emergency scenario requiring immediate pause to prevent loss</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">PausableUpgradeable provides only internal _pause and _unpause functions</step>
+      <step index="2">Solidity internal functions are inaccessible externally without wrapper functions</step>
+      <step index="3">Contracts inherit the module but omit the necessary public/external exposure with access control</step>
+      <step index="4">This results in a permanently unpausable contract despite having the underlying pause logic</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>20175</solodit_id>
+      <source_link>https://code4rena.com/reports/2023-06-stader</source_link>
+      <quality_score>4</quality_score>
+      <tags>Missing Check, Missing-Logic, Pause</tags>
+      <ingested_at>2026-02-18T23:12:26.527550+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_logic">
+    <pattern>Withdrawal flow missing queue-accounting logic causes assets to be pulled from user but not fully returned unless a periodic distribution/update runs, temporarily locking funds in the contract</pattern>
+    <exploit>
+      <protocol>Cyfrin</protocol>
+      <loss>Temporary lock of user's LSD tokens inside the withdrawal/queue contract until a distribution update executes; user cannot immediately retrieve the locked portion</loss>
+      <date>unknown</date>
+      <severity>MEDIUM</severity>
+      <entry_function>PriorityPool::withdraw(uint256)</entry_function>
+      <steps>
+        <step index="1">User deposits exceeding current capacity so a portion is placed into a withdrawal/deposit queue and tracked as queued.</step>
+        <step index="2">User calls withdraw(amount); contract first transfers LSD tokens from the user to itself, then processes withdrawal logic.</step>
+        <step index="3">Withdrawal logic services part of the request from the queue by decrementing global queued totals, but does not reconcile per-user queued accounting and leaves the queued portion of LSD tokens sitting in the contract.</step>
+        <step index="4">User observes their queued balance still positive but cannot unqueue/withdraw the locked tokens because global queued totals are now zero; recovery only happens after an external update/distribution function is called.</step>
+      </steps>
+      <code_snippet>function withdraw(uint256 _amount) external {
+    if (_amount == 0) revert InvalidAmount();
+    IERC20Upgradeable(address(stakingPool)).safeTransferFrom(msg.sender, address(this), _amount);
+    _withdraw(msg.sender, _amount);
+}
+
+function _withdraw(address _account, uint256 _amount) internal {
+    if (poolStatus == PoolStatus.CLOSED) revert WithdrawalsDisabled();
+
+    uint256 toWithdrawFromQueue = _amount &lt;= totalQueued ? _amount : totalQueued;
+    uint256 toWithdrawFromPool = _amount - toWithdrawFromQueue;
+
+    if (toWithdrawFromQueue != 0) {
+        totalQueued -= toWithdrawFromQueue;
+        depositsSinceLastUpdate += toWithdrawFromQueue;
+    }
+
+    if (toWithdrawFromPool != 0) {
+        stakingPool.withdraw(address(this), address(this), toWithdrawFromPool);
+    }
+
+    token.safeTransfer(_account, _amount);
+    emit Withdraw(_account, toWithdrawFromPool, toWithdrawFromQueue);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Pool status must allow withdrawals (poolStatus != CLOSED) for the vulnerable flow to proceed</precondition>
+      <precondition type="state" level="REQUIRED">There must be a non-zero queued amount (totalQueued &gt; 0) so that toWithdrawFromQueue is non-zero and the mismatch/lock manifests</precondition>
+      <precondition type="timing" level="REQUIRED">Funds remain locked until a periodic distribution/update function is executed (e.g., updateDistribution called on a schedule such as every 1-2 days)</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">User must have approved the contract to transfer their LSD tokens for withdraw() to pull tokens before processing</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The withdraw entrypoint transfers the requested token amount from the user to the contract before executing internal withdrawal logic.</step>
+      <step index="2">Internal withdrawal logic splits the request into a queued portion and a pool-withdrawn portion; only the pool portion triggers an actual withdrawal from the staking pool.</step>
+      <step index="3">The queued portion reduces the global queued counter but leaves an equivalent amount of tokens sitting in the contract and does not correctly reconcile the user's queued accounting, creating an accounting mismatch.</step>
+      <step index="4">Because the user's queued balance can remain positive while totalQueued is zero, unqueue operations revert and the user cannot retrieve the stranded tokens through normal flows.</step>
+      <step index="5">A later distribution/update call re-credits or processes the stranded amount, meaning the issue results in temporary fund lock rather than permanent loss.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>21189</solodit_id>
+      <source_link>https://github.com/solodit/solodit_content/blob/main/reports/Cyfrin/2023-08-25-cyfrin-stake-link.md</source_link>
+      <quality_score>5</quality_score>
+      <tags>Configuration, Fund Lock, Missing-Logic, Withdraw Pattern</tags>
+      <ingested_at>2026-02-18T18:35:55.532386+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_logic">
+    <pattern>Incomplete state synchronization during address update</pattern>
+    <exploit>
+      <protocol>Pashov Audit Group</protocol>
+      <loss>Denial of service - gateway owner cannot perform privileged operations requiring address verification</loss>
+      <date/>
+      <severity>Medium</severity>
+      <entry_function>setGatewayAddress</entry_function>
+      <steps>
+        <step index="1">Gateway owner invokes setGatewayAddress() to migrate gateway ownership to a new address</step>
+        <step index="2">Function updates gatewayByAddress mapping but omits updating ownAddress field in the Gateway struct</step>
+        <step index="3">Owner attempts to execute allocateComputationUnits() from the new address but reverts due to stale address check</step>
+      </steps>
+      <code_snippet>function setGatewayAddress(bytes calldata peerId, address newAddress) public {
+  (Gateway storage gateway, bytes32 peerIdHash) = _getGateway(peerId);
+  _requireOperator(gateway);
+  if (gateway.ownAddress != address(0)) {
+    delete gatewayByAddress[gateway.ownAddress];
+  }
+  if (address(newAddress) != address(0)) {
+    require(gatewayByAddress[newAddress] == bytes32(0), &quot;Gateway address already registered&quot;);
+    gatewayByAddress[newAddress] = peerIdHash;
+    // Missing: gateway.ownAddress = newAddress;
+  }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Caller must be the authorized operator of the gateway</precondition>
+      <precondition type="state" level="REQUIRED">Gateway must have an existing registered address (non-zero)</precondition>
+      <precondition type="state" level="REQUIRED">New address must not already exist in gatewayByAddress mapping</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The setGatewayAddress function intends to migrate a gateway's identity to a new address</step>
+      <step index="2">It successfully updates the reverse mapping gatewayByAddress to point the new address to the peerId hash</step>
+      <step index="3">However, it fails to synchronize the ownAddress field within the Gateway storage struct</step>
+      <step index="4">This creates a critical state inconsistency where the authoritative struct retains the old address while auxiliary mappings reflect the new address</step>
+      <step index="5">Subsequent access control checks in functions like allocateComputationUnits validate msg.sender against the stale ownAddress field, permanently locking out the legitimate owner</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>58249</solodit_id>
+      <source_link>https://github.com/pashov/audits/blob/master/team/md/Subsquid-security-review.md</source_link>
+      <quality_score>4</quality_score>
+      <tags>Missing-Logic</tags>
+      <ingested_at>2026-02-18T23:13:03.374410+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_logic">
+    <pattern>Missing reward-refund/settlement logic when migrating or augmenting an existing position, causing harvested rewards to remain in an intermediate contract balance and be claimable by a subsequent caller</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>User's accrued ICHI rewards are not paid out when adding funds; rewards remain in the spell contract and can be taken by the next caller who triggers a full-balance refund during close, resulting in permanent reward loss for the original user</loss>
+      <date>2023-02</date>
+      <severity>HIGH</severity>
+      <entry_function>openPositionFarm()</entry_function>
+      <steps>
+        <step index="1">User opens a farming position through the spell, which stakes via a wrapper and tracks stake state in an ERC1155 id.</step>
+        <step index="2">User later calls the same entry function to add more funds; the spell removes existing collateral and calls the wrapper burn to harvest/withdraw.</step>
+        <step index="3">Harvested reward tokens are transferred to the spell contract (intermediate holder) but the function omits refunding them to the user.</step>
+        <step index="4">A later user (or bot) calls the close flow that includes a full-balance refund, receiving the stranded rewards that belong to the earlier user.</step>
+      </steps>
+      <code_snippet>if (collSize &gt; 0) {
+    (uint256 decodedPid, ) = wIchiFarm.decodeId(collId);
+    if (farmingPid != decodedPid) revert INCORRECT_PID(farmingPid);
+    if (posCollToken != address(wIchiFarm))
+        revert INCORRECT_COLTOKEN(posCollToken);
+    bank.takeCollateral(collSize);
+    wIchiFarm.burn(collId, collSize);
+    // MISSING: doRefund(ICHI);
+}
+</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">An existing farming collateral position must already be present so the function takes the branch that burns previous collateral during a top-up/migration (collSize &gt; 0).</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">The burn/withdraw path must result in nonzero reward tokens being transferred to the intermediate contract balance (pending rewards &gt; 0).</precondition>
+      <precondition type="timing" level="REQUIRED">A subsequent caller must execute a function that performs a full-balance refund of the reward token from the intermediate contract, after rewards have become stranded.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The top-up flow closes the prior farming collateral by burning the wrapper token, which harvests rewards and transfers them to the caller (the spell contract).</step>
+      <step index="2">The top-up flow then re-deposits/re-opens the position but lacks any logic to forward (refund) the harvested rewards to the initiating user.</step>
+      <step index="3">Because the reward token balance accumulates on the spell contract, it becomes shared state not accounted per-user.</step>
+      <step index="4">A later close flow includes a full-balance refund primitive, allowing the next caller to withdraw the entire accumulated reward balance, effectively stealing earlier users' rewards.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6639</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Configuration, Deposit/Reward tokens, Missing-Logic</tags>
+      <ingested_at>2026-02-18T18:36:57.726743+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_logic">
+    <pattern>Missing withdrawal/refund logic for user-owned assets during position unwind, causing residual tokens to remain trapped in the contract</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Withdrawing users do not receive the requested LP tokens; the LP tokens remain stuck in the contract, resulting in loss of access to funds.</loss>
+      <date>2023-02</date>
+      <severity>HIGH</severity>
+      <entry_function>closePosition() / closePositionFarm() -&gt; withdrawInternal()</entry_function>
+      <steps>
+        <step index="1">User closes a position and specifies an `amountLpWithdraw` to keep as LP tokens instead of unwinding into constituent tokens.</step>
+        <step index="2">Contract removes LP collateral and withdraws from the vault such that `amountLpWithdraw` is intentionally left as LP tokens held by the contract.</step>
+        <step index="3">Contract repays debt, validates LTV, and refunds only borrow token and collateral token to the user.</step>
+        <step index="4">Contract omits refunding the remaining LP tokens, leaving them trapped in the spell contract permanently.</step>
+      </steps>
+      <code_snippet>doRefund(borrowToken);
+doRefund(collToken);
+// Missing: doRefund(address(vault));</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">User must close a position via the withdrawal flow and choose to retain some LP tokens (i.e., `amountLpWithdraw &gt; 0`) rather than fully unwinding into underlying tokens.</precondition>
+      <precondition type="state" level="REQUIRED">The withdrawal logic computes and preserves a residual LP balance in the contract (e.g., withdraws `balanceOf(this) - amountLpWithdraw`) so that LP tokens remain held after vault withdrawal.</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Caller must be authorized to close/withdraw their position using the exposed close functions; no special privileges beyond a normal withdrawing user are needed.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The withdrawal routine intentionally keeps `amountLpWithdraw` as LP tokens by withdrawing only `balanceOf(this) - amountLpWithdraw` from the vault.</step>
+      <step index="2">After debt repayment and LTV validation, the contract refunds only the borrow token and the collateral token to the user.</step>
+      <step index="3">No refund path exists for the leftover LP tokens, despite them being user-owned assets as part of the withdrawal intent.</step>
+      <step index="4">Therefore, any LP tokens retained by design at the end of the withdrawal flow remain in the contract balance and become inaccessible to the withdrawing user.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6640</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Deposit/Reward tokens, Missing-Logic</tags>
+      <ingested_at>2026-02-18T18:37:13.060939+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_logic">
+    <pattern>Interest accrual only applied to the active asset in a multi-asset position, leaving other liabilities stale and causing risk/liquidation checks to run on under-accrued debt</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Positions can bypass liquidation gating due to understated total debt, allowing further operations that worsen solvency and increase bad-debt/liquidation exposure for the system</loss>
+      <date>2023-02</date>
+      <severity>HIGH</severity>
+      <entry_function>execute</entry_function>
+      <steps>
+        <step index="1">Open a position with multiple debt tokens so the position's liquidation check depends on the aggregate debt across tokens.</step>
+        <step index="2">Call an action (e.g., borrow/repay/lend/withdrawLend) that triggers interest accrual via `poke(token)` only for the token directly involved in the action, leaving other debt tokens unaccrued.</step>
+        <step index="3">Let time pass so that unpoked debt tokens would have accrued additional interest, but their `totalDebt` remains stale in storage.</step>
+        <step index="4">Invoke `execute`, which checks `isLiquidatable` using a loop over all position debt tokens but relies on stale `bank.totalDebt` for the unpoked tokens, causing the position to be treated as not liquidatable and the operation to proceed when it should revert.</step>
+      </steps>
+      <code_snippet>In `execute`, liquidation is checked using position debt computed over all debt tokens, but interest accrual is only triggered for the action token:
+- Liquidation check in execute: https://github.com/sherlock-audit/2023-02-blueberry/blob/main/contracts/BlueBerryBank.sol#L607
+- Action pokes only one token (borrow example): https://github.com/sherlock-audit/2023-02-blueberry/blob/main/contracts/BlueBerryBank.sol#L709-L715
+- Position debt uses `bank.totalDebt` while looping all tokens: https://github.com/sherlock-audit/2023-02-blueberry/blob/main/contracts/BlueBerryBank.sol#L451-L475</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">The position must have multiple outstanding debt tokens such that liquidation/risk depends on aggregated debt across tokens.</precondition>
+      <precondition type="timing" level="REQUIRED" inferred="true">Sufficient time must pass for interest to accrue on at least one non-active debt token without being poked/accrued before the liquidation check.</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Caller must be able to invoke `execute` with an action that only accrues interest for a single token (e.g., borrow/repay/lend/withdrawLend) on their position.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Liquidation gating occurs at the end of the main execution flow and should revert if a position is liquidatable.</step>
+      <step index="2">The liquidation decision uses a risk computation that depends on the position's total debt across all debt tokens.</step>
+      <step index="3">Debt per token is derived from stored totals (e.g., `totalDebt`) that require an explicit accrual trigger to reflect time-based interest growth.</step>
+      <step index="4">Only the token involved in the immediate action is accrued via a single `poke(token)`, so other debt tokens remain stale and understated.</step>
+      <step index="5">Understated aggregate debt can push the computed risk below the liquidation threshold, letting actions proceed while the position is effectively liquidatable.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6641</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Deposit/Reward tokens, Missing-Logic</tags>
+      <ingested_at>2026-02-18T18:37:24.051273+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_logic">
+    <pattern>Missing validation that a user-supplied strategy identifier matches the position's actual strategy context, allowing critical risk checks (e.g., max leverage/LTV) to be evaluated against an arbitrary, more permissive configuration.</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Users can bypass per-strategy MaxLTV limits to create over-leveraged positions, increasing insolvency risk and potential bad debt if liquidation cannot keep up with volatility.</loss>
+      <date>unknown</date>
+      <severity>HIGH</severity>
+      <entry_function>IchiVaultSpell.reducePosition(uint256 strategyId, address collToken, uint256 collAmount)</entry_function>
+      <steps>
+        <step index="1">Open a position using a stricter (riskier) strategy that enforces a lower maxLTV for the collateral token.</step>
+        <step index="2">Borrow up to (or near) the maximum allowed under that strict strategy, so that withdrawing collateral would normally violate the strategy's maxLTV constraint.</step>
+        <step index="3">Call reducePosition() to withdraw collateral, but provide a different strategyId corresponding to a more permissive maxLTV configuration.</step>
+        <step index="4">_validateMaxLTV() computes debtValue and collateral value from the current position, but uses maxLTV[strategyId][collToken] from the attacker-chosen strategyId, so the check passes even though the real position's strategy would fail.</step>
+        <step index="5">Resulting position remains with insufficient collateral for its true strategy limits, creating excessive leverage and elevating liquidation/insolvency risk.</step>
+      </steps>
+      <code_snippet>function reducePosition(
+    uint256 strategyId,
+    address collToken,
+    uint256 collAmount
+) external {
+    doWithdraw(collToken, collAmount);
+    doRefund(collToken);
+    _validateMaxLTV(strategyId);
+}
+
+function _validateMaxLTV(uint256 strategyId) internal view {
+    uint256 debtValue = bank.getDebtValue(bank.POSITION_ID());
+    (, address collToken, uint256 collAmount, , , , , ) = bank
+        .getCurrentPositionInfo();
+    uint256 collPrice = bank.oracle().getPrice(collToken);
+    uint256 collValue = (collPrice * collAmount) /
+        10**IERC20Metadata(collToken).decimals();
+
+    if (
+        debtValue &gt;
+        (collValue * maxLTV[strategyId][collToken]) / DENOMINATOR
+    ) revert EXCEED_MAX_LTV();
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Attacker has an existing position with nonzero debt such that withdrawing collateral would violate the true strategy's MaxLTV if checked against the correct strategy configuration.</precondition>
+      <precondition type="access" level="REQUIRED">Caller is allowed to invoke reducePosition() for their position and can supply an arbitrary strategyId without it being validated against the position's actual collateral/strategy binding.</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">There exists at least one alternative strategyId with a higher (more permissive) maxLTV for the same collateral token than the position's true strategy, enabling the bypass to succeed.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">reducePosition() accepts strategyId as an external parameter and forwards it directly into _validateMaxLTV(strategyId) after withdrawing collateral.</step>
+      <step index="2">_validateMaxLTV() derives debtValue and collateral value from the current position, but selects the maxLTV limit from maxLTV[strategyId][collToken] keyed by the caller-provided strategyId.</step>
+      <step index="3">Because there is no check that the provided strategyId matches the strategy actually associated with the position's collateral/vault token, an attacker can choose a different strategyId with looser limits.</step>
+      <step index="4">This makes the MaxLTV enforcement rely on untrusted input, allowing collateral withdrawal (and thus higher effective leverage) that would be disallowed under the correct strategy, increasing bad-debt/insolvency risk.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6642</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Data Validation, Missing-Logic</tags>
+      <ingested_at>2026-02-18T18:37:40.255750+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_logic">
+    <pattern>Withdrawal burns claim tokens/shares but caps payout to principal (missing logic to withdraw accrued yield), leaving surplus funds unclaimable and locked</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Accrued interest/yield portion of the underlying becomes permanently unrecoverable after withdrawing because shares are fully burned while payout is capped to the recorded principal; funds remain trapped in the bank contract</loss>
+      <date>2023-02</date>
+      <severity>HIGH</severity>
+      <entry_function>withdrawLend(address token, uint256 shareAmount)</entry_function>
+      <steps>
+        <step index="1">User lends underlying into a yield-bearing vault and receives/binds vault share accounting to their position.</step>
+        <step index="2">Over time, the vault position accrues yield so withdrawing all shares would return principal + interest to the bank contract.</step>
+        <step index="3">User calls withdraw with shareAmount equal to (or exceeding) their remaining vault shares to exit fully.</step>
+        <step index="4">The vault burns the full shareAmount and transfers the full underlying amount (including interest) back to the bank.</step>
+        <step index="5">The bank caps the withdrawable amount to the stored principal (pos.underlyingAmount) but still subtracts the full shareAmount, leaving the user with no remaining shares to claim the surplus interest later.</step>
+        <step index="6">The interest component stays in the bank contract and is not withdrawable by the user (permanent fund lock).</step>
+      </steps>
+      <code_snippet>wAmount = wAmount &gt; pos.underlyingAmount
+        ? pos.underlyingAmount
+        : wAmount;
+
+    pos.underlyingVaultShare -= shareAmount;
+    pos.underlyingAmount -= wAmount;
+    bank.totalLend -= wAmount;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Position must have a positive underlyingVaultShare and a recorded principal (pos.underlyingAmount) for the given underlying token.</precondition>
+      <precondition type="economic" level="REQUIRED">The vault withdrawal for the burned shares must return an amount greater than the recorded principal (i.e., yield/interest has accrued so wAmount &gt; pos.underlyingAmount).</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Caller must be able to invoke withdrawLend for their position and the token must equal pos.underlyingToken (otherwise the call reverts).</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The withdraw flow computes a withdrawal amount from the vault based on shareAmount, and that amount can include accrued yield.</step>
+      <step index="2">The function then caps wAmount to the stored principal (pos.underlyingAmount), preventing the user from receiving the interest component.</step>
+      <step index="3">Despite capping payout, the function still deducts the full shareAmount from pos.underlyingVaultShare, effectively burning the user's entire claim on the vault.</step>
+      <step index="4">After shares are deducted, the user cannot make a subsequent withdrawal to claim the remaining interest because they no longer have vault shares recorded.</step>
+      <step index="5">The surplus underlying returned by the vault (interest) is left sitting in the bank contract without a user-accessible path to withdraw it, resulting in permanent fund lock.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6645</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Coding-Bug, Fund Lock, Missing-Logic, Withdraw Pattern</tags>
+      <ingested_at>2026-02-18T18:37:57.574820+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_logic">
+    <pattern>Missing logic to account for fee-on-withdraw causing internal collateral accounting to diverge from actual withdrawn value</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Phantom collateral remains recorded after withdrawal fees, enabling over-borrowing and potential bad debt</loss>
+      <date>unknown</date>
+      <severity>HIGH</severity>
+      <entry_function>BlueBerryBank#withdrawLend</entry_function>
+      <steps>
+        <step index="1">User deposits underlying into a vault via the lending path, receiving vault shares and increasing pos.underlyingAmount and pos.underlyingVaultShare.</step>
+        <step index="2">User withdraws vault shares while the vault charges a withdrawal fee, so the vault burns the full shareAmount but returns fewer underlying tokens (net of fee).</step>
+        <step index="3">withdrawLend subtracts only the net returned amount (wAmount) from pos.underlyingAmount while still subtracting the full shareAmount from pos.underlyingVaultShare.</step>
+        <step index="4">Collateral valuation continues to use the inflated pos.underlyingAmount, allowing the user to borrow against non-existent collateral and create insolvency risk.</step>
+      </steps>
+      <code_snippet>uint256 wAmount;
+if (address(ISoftVault(bank.softVault).uToken()) == token) {
+    ISoftVault(bank.softVault).approve(bank.softVault, type(uint256).max);
+    wAmount = ISoftVault(bank.softVault).withdraw(shareAmount);
+} else {
+    wAmount = IHardVault(bank.hardVault).withdraw(token, shareAmount);
+}
+
+wAmount = wAmount &gt; pos.underlyingAmount ? pos.underlyingAmount : wAmount;
+
+pos.underlyingVaultShare -= shareAmount;
+pos.underlyingAmount -= wAmount;
+bank.totalLend -= wAmount;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">The vault withdrawal path must charge a fee such that withdraw(shareAmount) returns less underlying than the shares represent (net-of-fee return).</precondition>
+      <precondition type="state" level="REQUIRED">The position's collateral value and borrowing limits must be computed from pos.underlyingAmount (not from actual on-chain balances), so inflated accounting increases borrow capacity.</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">If fees apply only during a configured fee window, the withdrawal must occur while that fee mechanism is active.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Withdrawal fees reduce the amount of underlying tokens actually returned to the caller for a given shareAmount burned.</step>
+      <step index="2">The function updates shares (pos.underlyingVaultShare) by the full shareAmount but updates underlying accounting (pos.underlyingAmount) only by the net returned amount (wAmount).</step>
+      <step index="3">This mismatch leaves a residual pos.underlyingAmount that no longer corresponds to any real collateral (phantom underlying).</step>
+      <step index="4">Because collateral valuation uses pos.underlyingAmount, the system overestimates collateral and permits excess borrowing, creating loss via under-collateralized debt.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6646</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Coding-Bug, Missing-Logic, Withdraw Pattern</tags>
+      <ingested_at>2026-02-18T18:38:11.276135+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="business_logic" subcategory="missing_logic">
+    <pattern>Oracle price read uses latest round data without validating round completeness, positivity, and round freshness, allowing stale or invalid values to be treated as a valid price</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Incorrect pricing can lead to mispriced collateral/borrowing/liquidations, enabling value extraction or causing user losses via under/over-valuation</loss>
+      <date>2023-02</date>
+      <severity>MEDIUM</severity>
+      <entry_function>ChainlinkAdapterOracle.getPrice(address)</entry_function>
+      <steps>
+        <step index="1">An external dependency returns latest round data where the round is incomplete, stale, or the answer is non-positive (e.g., updatedAt/startedAt inconsistency or answer &lt;= 0).</step>
+        <step index="2">The protocol reads the oracle value via latestRoundData and uses it to compute a normalized 1e18 price without validating round completeness/validity beyond a delay window.</step>
+        <step index="3">Downstream logic consumes this unchecked price (e.g., collateral valuation, borrow limits, liquidation thresholds), allowing operations to proceed using an incorrect value.</step>
+        <step index="4">An attacker (or market participant) takes actions timed around the invalid/stale oracle output to extract value (e.g., borrow more than should be allowed or avoid liquidation) or to force adverse liquidations.</step>
+      </steps>
+      <code_snippet>function getPrice(address _token) external view override returns (uint256) {
+        // remap token if possible
+        address token = remappedTokens[_token];
+        if (token == address(0)) token = _token;
+
+        uint256 maxDelayTime = maxDelayTimes[token];
+        if (maxDelayTime == 0) revert NO_MAX_DELAY(_token);
+
+        // try to get token-USD price
+        uint256 decimals = registry.decimals(token, USD);
+        (, int256 answer, , uint256 updatedAt, ) = registry.latestRoundData(
+            token,
+            USD
+        );
+        if (updatedAt &lt; block.timestamp - maxDelayTime)
+            revert PRICE_OUTDATED(_token);
+
+        return (answer.toUint256() * 1e18) / 10**decimals;
+    }</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">Oracle feed returns a stale/incomplete round at the time of the call (e.g., updatedAt not reflecting a completed round, or round data not updated in time)</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Downstream protocol logic must rely on the returned price for state-changing decisions (e.g., collateral value, mint/borrow limits, liquidation checks) without additional independent validation</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Attacker must be able to invoke or indirectly trigger the price usage path (direct call to price oracle by protocol operations accessible to users)</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The oracle adapter reads latestRoundData and uses the returned answer to compute a price.</step>
+      <step index="2">Only a maxDelayTime-based staleness check is applied; no validation of round completeness or answer validity (e.g., startedAt/timestamp nonzero, answer &gt; 0, round consistency) is performed.</step>
+      <step index="3">Chainlink documentation warns latestRoundData can return stale or otherwise invalid values unless callers perform additional checks.</step>
+      <step index="4">If an invalid/stale answer passes the adapter, protocol components that trust this price can be manipulated or can malfunction, leading to incorrect economic decisions and potential loss.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6659</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Data Validation, Missing-Logic, Oracle, Stale Price</tags>
+      <ingested_at>2026-02-18T18:38:25.622078+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

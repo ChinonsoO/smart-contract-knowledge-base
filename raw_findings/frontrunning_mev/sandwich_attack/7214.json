@@ -1,0 +1,99 @@
+{
+  "assignment": {
+    "category": "frontrunning_mev",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "frontrunning_mev.sandwich_attack"
+    ],
+    "subcategory": "sandwich_attack"
+  },
+  "finding": {
+    "auditfirm_id": "6",
+    "auditfirms_auditfirm": {
+      "logo_square": "spearbit_square.png",
+      "name": "Spearbit"
+    },
+    "bookmarked": false,
+    "content": "## Severity: Critical Risk\n\n## Context\n**File:** SponsorVault.sol  \n**Line:** 208\n\n## Description\nThere is a special role sponsor in the protocol. Sponsors can cover the liquidity fee and transfer fee for users, making it more favorable for users to migrate to the new chain. Sponsors can either provide liquidity for each adopted token or provide the native token in the `SponsorVault`. If the native token is provided, the `SponsorVault` will swap to the adopted token before transferring it to users.\n\n```solidity\ncontract SponsorVault is ISponsorVault, ReentrancyGuard, Ownable {\n    ...\n    function reimburseLiquidityFees(\n        address _token,\n        uint256 _liquidityFee,\n        address _receiver\n    ) external override onlyConnext returns (uint256) {\n        ...\n        uint256 amountIn = tokenExchange.getInGivenExpectedOut(_token, _liquidityFee);\n        amountIn = currentBalance >= amountIn ? amountIn : currentBalance;\n        // sponsored fee may end being less than _liquidityFee due to slippage\n        sponsoredFee = tokenExchange.swapExactIn{value: amountIn}(_token, msg.sender);\n        ...\n    }\n}\n```\n\nThe spot AMM price is used when doing the swap. Attackers can manipulate the value of `getInGivenExpectedOut` and make `SponsorVault` sell the native token at a bad price. By executing a sandwich attack, the exploiters can drain all native tokens in the sponsor vault.\n\nFor the sake of the following example, assume that `_token` is USDC and the native token is ETH. The sponsor tries to sponsor 100 USDC to the users:\n- Attacker first manipulates the DEX and makes the exchange of 1 ETH = 0.1 USDC.\n- `getInGivenExpectedOut` returns \\( \\frac{100}{0.1} = 1000 \\).\n- `tokenExchange.swapExactIn` buys 100 USDC with 1000 ETH, causing the ETH price to decrease even lower.\n- Attacker buys ETH at a lower price and realizes a profit.\n\n## Recommendation\nInstead of relying on DEX's spot price, the sponsor vault should rely instead on price quotes which are harder to manipulate, like those provided by an oracle (e.g., Chainlink price, Uniswap TWAP). The `SponsorVault` should fetch the oracle price and compare it against the spot price. The `SponsorVault` should either revert or use the oracle price when the spot price deviates from the oracle price.\n\n## Connext\nSolved in PR 1595.\n\n## Spearbit\nVerified.",
+    "contest_id": "",
+    "contest_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Connext-Spearbit-Security-Review.pdf",
+    "contest_prize_txt": "",
+    "finders_count": 2,
+    "firm_logo_square": "spearbit_square.png",
+    "firm_name": "Spearbit",
+    "general_score": 4,
+    "github_link": "",
+    "id": "7214",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "0xLeastwood"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Jonah1005"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Sandwich Attack"
+        }
+      }
+    ],
+    "kind": "PDF",
+    "pdf_link": "https://solodit-bucket.s3.amazonaws.com/storage/reports/spearbit/Connext-Spearbit-Security-Review.pdf",
+    "pdf_page_from": 10,
+    "protocol_id": "72",
+    "protocol_name": "Connext",
+    "protocols_protocol": {
+      "name": "Connext",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Bridge"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "use-of-spot-price-in-sponsorvault-leads-to-sandwich-attack-spearbit-connext-pdf",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Connext-Spearbit-Security-Review.pdf",
+    "sponsor_link": "",
+    "sponsor_name": "",
+    "summary": "\nThis bug report describes an attack vector in the SponsorVault smart contract. The SponsorVault is used to provide liquidity fees and transfer fees to users, and can accept either adopted tokens or native tokens. The issue arises when the SponsorVault uses the spot AMM price when swapping tokens, as attackers can manipulate the value of getInGivenExpectedOut and make the SponsorVault sell the native token at an unfavorable price. \n\nTo illustrate, assume the native token is ETH and the adopted token is USDC. If the SponsorVault tries to sponsor 100 USDC to the users, the attacker can manipulate the exchange rate of 1 ETH = 0.1 USDC, causing getInGivenExpectedOut to return 1000. The SponsorVault then buys 100 USDC with 1000 ETH, causing the ETH price to decrease even lower, allowing the attacker to buy ETH at a lower price and realize a profit.\n\nThe recommendation is to use an oracle price, such as a Chainlink price or Uniswap TWAP, instead of relying on the DEX spot price, and compare it against the spot price. The SponsorVault should either revert or use the oracle price when the spot price deviates from the oracle price. The issue has been solved in PR 1595 and verified.",
+    "title": "Use of spot price in SponsorVault leads to sandwich attack."
+  }
+}

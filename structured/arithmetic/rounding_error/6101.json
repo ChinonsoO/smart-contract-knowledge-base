@@ -1,0 +1,57 @@
+{
+  "entry_id": "arithmetic/rounding_error#6101",
+  "category": "arithmetic",
+  "subcategory": "rounding_error",
+  "vulnerability_pattern": "Rounding-down in integer division when computing required input for a swap/quote lets an attacker pay less than the intended minimum, potentially reaching zero input for non-zero output (free output) in low-liquidity or extreme reserve ratios.",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Attacker can obtain small amounts of fractional tokens for 0 base tokens (or underpay relative to the intended quote), reducing LP fee revenue and slightly degrading pool pricing/fee integrity; insolvency is unlikely due to fees and diminishing opportunity as reserves change.",
+    "date": "2022-12",
+    "severity": "MEDIUM",
+    "entry_function": "buyQuote(uint256 outputAmount)",
+    "steps": [
+      "Wait for a reserve state with very small base reserves and very large fractional reserves so the computed base input is < 1 wei.",
+      "Call the quoting path for buying fractional tokens with a small but non-zero outputAmount (e.g., 0.9 fractional tokens) such that the integer division truncates the required base input to 0.",
+      "Execute the purchase using the quoted input, paying 0 base tokens while receiving non-zero fractional tokens (free output).",
+      "Repeat until reserves shift enough that the computed required base input becomes >= 1 wei, at which point the free-output condition no longer holds."
+    ],
+    "code_snippet": "uint256 input = (outputAmount * 1000 * baseReserves) / ((fractionalReserves - outputAmount) * 997); // rounds down in Solidity, can become 0\n\n// recommended: round up\nreturn mulDivUp(outputAmount * 1000, baseTokenReserves(), (fractionalTokenReserves() - outputAmount) * 997);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Reserve ratio must be extreme (low base reserves, high fractional reserves) so that computed required base input for a chosen non-zero outputAmount is between 0 and 1 wei, causing truncation to 0.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must choose an outputAmount small enough that the quote calculation yields < 1 wei of base input, but non-zero output; profitability is bounded and diminishes as reserves change after repeated trades.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Function is callable by any user and the downstream buy/swap execution path must accept the rounded-down (possibly zero) required base input without enforcing a minimum input payment.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Integer division in Solidity truncates toward zero, so any computed required input in (0,1) becomes 0.",
+    "The quote formula for required base input multiplies by reserves and divides by a term based on remaining fractional reserves; with small base reserves and huge fractional reserves, the numerator/denominator ratio can fall below 1.",
+    "If the protocol uses this rounded-down quote to determine how much base the buyer must provide, the buyer can receive non-zero fractional output while paying 0 base input (free tokens).",
+    "Rounding direction should favor solvency: round up incoming assets (required input) and round down outgoing assets; using a mulDivUp-style operation prevents zero-input purchases by ensuring at least 1 wei when any positive input is required."
+  ],
+  "metadata": {
+    "solodit_id": "6101",
+    "source_link": "https://code4rena.com/reports/2022-12-caviar",
+    "quality_score": 5,
+    "tags": [
+      "Rounding"
+    ],
+    "ingested_at": "2026-02-18T18:13:20.363188+00:00",
+    "title": "[M-03] Rounding error in `buyQuote` might result in free tokens",
+    "impact": "MEDIUM"
+  }
+}

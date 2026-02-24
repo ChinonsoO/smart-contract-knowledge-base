@@ -1,0 +1,61 @@
+{
+  "entry_id": "dos/griefing#3308",
+  "category": "dos",
+  "subcategory": "griefing",
+  "vulnerability_pattern": "Unpermissioned inflation of governance quorum threshold via external contribution",
+  "exploit_instance": {
+    "protocol": "PartyDAO",
+    "loss": "Temporary or permanent DOS of governance; potential irreversible loss of NFT access",
+    "date": "2022-09",
+    "severity": "HIGH",
+    "entry_function": "BuyCrowdfund.buy()",
+    "steps": [
+      "Wait for crowdfund contributions to reach just below the quorum threshold level",
+      "Donate ETH directly to the crowdfund contract to inflate the final settlement price",
+      "Call the unpermissioned buy() function to execute the NFT purchase at the inflated price",
+      "Observe that totalVotingPower is set to the inflated price while the attacker's voting power remains unclaimable",
+      "Result: Insufficient claimable voting power exists to reach quorum, permanently softlocking governance proposals"
+    ],
+    "code_snippet": "partyFactory.createParty(\n    address(this),\n    Party.PartyOptions({\n        governance: PartyGovernance.GovernanceOpts({\n            totalVotingPower: _getFinalPrice().safeCastUint256ToUint96(),\n            ...\n        })\n    }),...\n);\n\nfunction _getFinalPrice() internal override view returns (uint256) {\n    return settledPrice;\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Crowdfund contribution total is positioned just below the governance quorum threshold",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "buy() function lacks access control allowing execution by non-members or parties with gatekeepers",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "emergencyExecuteDisabled flag is set to true preventing administrative recovery",
+      "required": false,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Governance quorum requirements are calculated as a percentage of totalVotingPower set during party initialization",
+    "totalVotingPower is derived from _getFinalPrice() which returns the ETH amount (settledPrice) used to purchase the NFT",
+    "An attacker can artificially inflate settledPrice by donating ETH to the contract immediately before calling buy()",
+    "The donation increases totalVotingPower but does not mint corresponding claimable voting tokens or contribution records to the attacker",
+    "This creates a permanent deficit where the sum of all claimable voting power is strictly less than the required quorum threshold",
+    "Consequently, no proposals can ever pass, resulting in a denial of service against the governance mechanism"
+  ],
+  "metadata": {
+    "solodit_id": "3308",
+    "source_link": "https://code4rena.com/reports/2022-09-party",
+    "quality_score": 5,
+    "tags": [
+      "DOS",
+      "Vote"
+    ],
+    "ingested_at": "2026-02-18T23:37:43.198038+00:00",
+    "title": "[H-07] Attacker can DOS private party by donating ETH then calling buy",
+    "impact": "HIGH"
+  }
+}

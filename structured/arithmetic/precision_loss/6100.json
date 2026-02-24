@@ -1,0 +1,51 @@
+{
+  "entry_id": "arithmetic/precision_loss#6100",
+  "category": "arithmetic",
+  "subcategory": "precision_loss",
+  "vulnerability_pattern": "Price/oracle arithmetic uses mismatched token decimals so a value documented as 18-decimal fixed-point is actually returned in the base token's native decimals, causing precision loss and mis-scaled prices",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Mispriced fractional token price output (scaled to base token decimals instead of 1e18), leading to incorrect valuations and downstream integrations potentially over/under-charging by orders of magnitude",
+    "date": "2022-12",
+    "severity": "MEDIUM",
+    "entry_function": "price()",
+    "steps": [
+      "Assume the system expects `price()` to return `baseTokensPerFractionalToken * 1e18` per the comments.",
+      "Use a base token with fewer than 18 decimals (e.g., 6-decimal stablecoin) and hold reserves in both the base token and the 18-decimal fractional token.",
+      "Call `price()` which computes `(_baseTokenReserves() * 1e18) / fractionalTokenReserves()`; since `fractionalTokenReserves` is 18 decimals, the `1e18` factor cancels, leaving the result scaled to the base token decimals.",
+      "Consumers interpret the returned value as 18-decimal fixed-point and thus misread the price by 10^(18 - baseDecimals), producing large valuation mismatches."
+    ],
+    "code_snippet": "return (_baseTokenReserves() * ONE) / fractionalTokenReserves();"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Fractional token reserves are denominated in 18 decimals (fixed) while the base token may use a different decimals count (e.g., 6).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "At least one downstream component or user relies on the `price()` output being 18-decimal fixed-point as documented (e.g., trading, quoting, accounting, UI, or external integrations).",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The function documentation states the return value is the price with 18 decimals of precision (multiplied by 1e18).",
+    "The implemented formula multiplies base reserves by 1e18 then divides by 18-decimal fractional reserves, which cancels the 1e18 scaling if the denominator is also 1e18-based.",
+    "Therefore the output inherits the base token's decimals rather than being normalized to 18 decimals, creating precision loss/mis-scaling whenever baseDecimals != 18.",
+    "A concrete example with 6-decimal base token shows a 1.0 price being returned as 1e6, which is interpreted as 1e-12 when treated as 1e18 fixed-point, demonstrating an orders-of-magnitude mismatch."
+  ],
+  "metadata": {
+    "solodit_id": "6100",
+    "source_link": "https://code4rena.com/reports/2022-12-caviar",
+    "quality_score": 5,
+    "tags": [
+      "Decimals"
+    ],
+    "ingested_at": "2026-02-18T18:05:56.825727+00:00",
+    "title": "[M-02] Price will not always be 18 decimals, as expected and outlined in the comments",
+    "impact": "MEDIUM"
+  }
+}

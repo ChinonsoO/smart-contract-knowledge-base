@@ -1,0 +1,59 @@
+{
+  "entry_id": "liquidation/bad_debt#5739",
+  "category": "liquidation",
+  "subcategory": "bad_debt",
+  "vulnerability_pattern": "Liquidation Health Factor Degeneration",
+  "exploit_instance": {
+    "protocol": "Inverse Finance",
+    "loss": "DOLA extraction from protocol reserves through cyclic liquidations",
+    "date": "2022-10",
+    "severity": "MEDIUM",
+    "entry_function": "liquidate",
+    "steps": [
+      "Deposit collateral and borrow maximum amount allowed by collateral factor, ensuring initial debt exceeds threshold CP/(1+liquidation_incentive+liquidation_fee)",
+      "Force replenish or manipulate position to push debt above the critical threshold where liquidation worsens health factor",
+      "Execute partial liquidation through liquidate() function, which removes debt but removes more collateral value due to incentives/fees",
+      "Observe that health factor (collateral/debt) decreases instead of increases after liquidation",
+      "Repeat liquidation cycles recursively until collateral is exhausted and attacker extracts profit via liquidation bonuses"
+    ],
+    "code_snippet": "function liquidate(address user, uint repaidDebt) public {\n    require(repaidDebt > 0, \"Must repay positive debt\");\n    uint debt = debts[user];\n    require(getCreditLimitInternal(user) < debt, \"User debt is healthy\");\n    require(repaidDebt <= debt * liquidationFactorBps / 10000, \"Exceeded liquidation factor\");\n    \n    uint price = oracle.getPrice(address(collateral), collateralFactorBps);\n    uint liquidatorReward = repaidDebt * 1 ether / price;\n    liquidatorReward += liquidatorReward * liquidationIncentiveBps / 10000;\n    debts[user] -= repaidDebt;\n    totalDebt -= repaidDebt;\n    \n    dbr.onRepay(user, repaidDebt);\n    dola.transferFrom(msg.sender, address(this), repaidDebt);\n    IEscrow escrow = predictEscrow(user);\n    escrow.pay(msg.sender, liquidatorReward);\n    if(liquidationFeeBps > 0) {\n        uint liquidationFee = repaidDebt * 1 ether / price * liquidationFeeBps / 10000;\n        if(escrow.balance() >= liquidationFee) {\n            escrow.pay(gov, liquidationFee);\n        }\n    }\n    // Missing: Health factor verification\n    emit Liquidate(user, msg.sender, repaidDebt, liquidatorReward);\n}"
+  },
+  "constraints": [
+    {
+      "type": "ECONOMIC",
+      "condition": "Debt must exceed collateral_value / (1 + liquidation_incentive_bps + liquidation_fee_bps)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Collateral factor must be > 1/(1+liquidation_incentive+liquidation_fee) OR force replenishment available to push debt above threshold",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Multiple sequential liquidation transactions must be executable without health factor recovery",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Health factor is defined as collateral value divided by debt (C/D), where higher values indicate safer positions",
+    "Mathematical derivation shows that when D > CP/(1+Li+Lfe), the inequality (CP-x(1+Li+Lfe))/(D-x) < CP/D holds for any liquidation amount x",
+    "This creates a negative feedback loop where each liquidation reduces the health factor, making the position more liquidatable rather than healthier",
+    "Attacker exploits this by acting as both borrower and liquidator, extracting collateral value through liquidation incentives while the protocol accumulates bad debt",
+    "The spiral continues until collateral is exhausted, resulting in protocol insolvency where outstanding debt exceeds remaining collateral value"
+  ],
+  "metadata": {
+    "solodit_id": "5739",
+    "source_link": "https://code4rena.com/reports/2022-10-inverse",
+    "quality_score": 5,
+    "tags": [
+      "Liquidation"
+    ],
+    "ingested_at": "2026-02-19T01:10:06.174266+00:00",
+    "title": "[M-10] Liquidation should make a borrower healthier",
+    "impact": "MEDIUM"
+  }
+}

@@ -1,0 +1,66 @@
+{
+  "entry_id": "price_manipulation/donation_attack#3727",
+  "category": "price_manipulation",
+  "subcategory": "donation_attack",
+  "vulnerability_pattern": "Share inflation via recursive collateralization, where share tokens can be deposited as collateral to mint additional unbacked share tokens, diluting the redemption value of all outstanding shares without increasing underlying asset reserves",
+  "exploit_instance": {
+    "protocol": "Illuminate",
+    "loss": "100% of deposited principal at risk via value dilution to zero",
+    "date": "2022-10",
+    "severity": "HIGH",
+    "entry_function": "Lender.mint(uint8 p, address u, uint256 m, uint256 a)",
+    "steps": [
+      "Attacker obtains initial share tokens (Illuminate PTs) of a specific maturity and underlying",
+      "Attacker calls mint() with principal parameter p set to the protocol's own share token identifier (Principals.Illuminate/0)",
+      "Contract transfers attacker's existing share tokens to itself (no underlying assets added to reserves)",
+      "Contract mints new share tokens to attacker based on transferred amount, increasing totalSupply",
+      "Attacker repeats the cycle to exponentially inflate totalSupply, diluting redemption value per share",
+      "Attacker redeems shares before other users, extracting value while leaving subsequent redemptions worthless"
+    ],
+    "code_snippet": "function mint(uint8 p, address u, uint256 m, uint256 a) external unpaused(u, m, p) returns (bool) {\n    address principal = IMarketPlace(marketPlace).token(u, m, p);\n    Safe.transferFrom(IERC20(principal), msg.sender, address(this), a);\n    IERC5095(principalToken(u, m)).authMint(msg.sender, a);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Share token contract address must be registered as a valid principal token in the marketplace mapping for the given underlying and maturity",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Mint function must be callable by any external account without authorization checks",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Redemption mechanism uses proportional share-based calculation (amount * holdings / totalSupply) rather than 1:1 backing",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must possess or acquire initial share tokens to begin the inflation cycle",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The mint function accepts any principal token type p without validating that it is not the protocol's own share token (Illuminate PT)",
+    "When share tokens are transferred to the contract as collateral, no underlying assets are added to the protocol's holdings reserve",
+    "The function mints new share tokens to the attacker in a 1:1 ratio with the transferred amount, artificially inflating totalSupply",
+    "Redemption value is calculated proportionally: (user_balance * total_holdings) / totalSupply",
+    "As totalSupply increases while total_holdings remains constant, the value of each share approaches zero, effectively diluting all other depositors to zero"
+  ],
+  "metadata": {
+    "solodit_id": "3727",
+    "source_link": "https://github.com/sherlock-audit/2022-10-illuminate-judging/issues/108",
+    "quality_score": 4,
+    "tags": [
+      "Share Inflation"
+    ],
+    "ingested_at": "2026-02-19T01:33:04.373659+00:00",
+    "title": "H-15: Illuminate PTs can be used to mint other Illuminate PTs",
+    "impact": "HIGH"
+  }
+}

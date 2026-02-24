@@ -1,0 +1,57 @@
+{
+  "entry_id": "business_logic/missing_validation#3274",
+  "category": "business_logic",
+  "subcategory": "missing_validation",
+  "vulnerability_pattern": "Missing validation of a critical input address (allowing zero-address as a sink) causes irreversible state inconsistencies that later break core flows via underflow/reverts in dependent accounting.",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Token owner can permanently block transfer/burn of their NFTs by delegating to the zero address, causing vote accounting underflow on subsequent transfers/burns (asset becomes non-transferable/non-burnable); governance process can be disrupted by freezing owned IDs.",
+    "date": "2022-09",
+    "severity": "MEDIUM",
+    "entry_function": "delegate(address) / delegateBySig(address,address,uint256,uint8,bytes32,bytes32)",
+    "steps": [
+      "NFT owner calls delegate(address(0)) (or delegateBySig with _to = address(0)), which is accepted due to missing validation.",
+      "Internal _delegate updates delegation[_from] to address(0) and calls _moveDelegateVotes(prevDelegate, address(0), balanceOf(_from)), subtracting votes from the previous delegate but not crediting any delegate because _to is zero.",
+      "Owner later attempts to transfer or burn any of their token IDs; _afterTokenTransfer triggers _moveDelegateVotes(_from, _to, 1) which tries to subtract vote weight from the sender that is already zero, causing an underflow and revert.",
+      "Result: the owner\u2019s tokens become permanently non-transferable/non-burnable until state is changed via upgrade or other privileged intervention (if any)."
+    ],
+    "code_snippet": "function _delegate(address _from, address _to) internal {\n    address prevDelegate = delegation[_from];\n    delegation[_from] = _to;\n    emit DelegateChanged(_from, prevDelegate, _to);\n    _moveDelegateVotes(prevDelegate, _to, balanceOf(_from));\n}\n\nfunction _afterTokenTransfer(address _from, address _to, uint256 _tokenId) internal override {\n    _moveDelegateVotes(_from, _to, 1);\n    super._afterTokenTransfer(_from, _to, _tokenId);\n}\n\n// In _moveDelegateVotes: subtract from _from if _from != 0; add to _to only if _to != 0"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Caller must control the NFT owner address (or possess a valid signature for delegateBySig) to set delegation to the zero address for that owner.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Delegation destination is not validated, so setting delegate to address(0) is allowed and results in votes being subtracted without a corresponding credit.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "A subsequent transfer or burn is attempted, triggering post-transfer vote movement that subtracts from an already-zero vote balance and reverts due to underflow.",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Delegation functions accept an arbitrary _to address and do not reject the zero address.",
+    "When _to is zero, vote movement logic treats it like a burn: it subtracts voting power from the previous delegate but skips adding votes to the new delegate.",
+    "This can reduce the owner/delegate voting checkpoint to zero while the owner still holds NFTs, creating a mismatch between token ownership and vote accounting state.",
+    "Later, transfer/burn hooks attempt to move 1 vote away from the sender; since the sender\u2019s recorded votes are already zero, subtraction underflows and the operation reverts, freezing the token."
+  ],
+  "metadata": {
+    "solodit_id": "3274",
+    "source_link": "https://code4rena.com/reports/2022-09-nouns-builder",
+    "quality_score": 5,
+    "tags": [
+      "Validation"
+    ],
+    "ingested_at": "2026-02-18T18:42:05.971288+00:00",
+    "title": "[M-07] NFT owner can block token burning and transfer by delegating to zero address",
+    "impact": "MEDIUM"
+  }
+}

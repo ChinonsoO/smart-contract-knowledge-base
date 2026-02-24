@@ -1,0 +1,59 @@
+{
+  "entry_id": "price_manipulation/oracle_stale_price#3235",
+  "category": "price_manipulation",
+  "subcategory": "oracle_stale_price",
+  "vulnerability_pattern": "Critical pricing operations relying on stale oracle data without recency validation",
+  "exploit_instance": {
+    "protocol": "Olympus DAO",
+    "loss": "Potential drainage of treasury reserves via arbitrage extraction",
+    "date": "2022-08",
+    "severity": "MEDIUM",
+    "entry_function": "swap()",
+    "steps": [
+      "Oracle synchronization heartbeat ceases operation causing lastBeat timestamp to become stale",
+      "External market price diverges significantly from the stale oracle price maintained in the contract",
+      "Attacker invokes swap() to transact with the protocol at the outdated favorable price",
+      "Attacker completes arbitrage by offsetting the position on external markets to capture the price delta as profit"
+    ],
+    "code_snippet": "function swap(bool high_, bool tokenIn_, uint256 amountIn_) external override onlyWhileActive returns (uint256 amountOut) {\n    // Executes swap based on stored price without validating oracle freshness\n    // Missing: require(block.timestamp <= lastBeat + SYNC_THRESHOLD * frequency(), \"Stale price\");\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Oracle heartbeat has not been executed within the synchronization threshold (block.timestamp > lastBeat + SYNC_THRESHOLD * frequency())",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "External market price has diverged from the stale oracle price by more than the transaction costs",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker has access to call the swap function and sufficient liquidity to execute profitable arbitrage",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The protocol's pricing mechanism relies on periodic heartbeat updates to synchronize on-chain prices with external market conditions",
+    "Zero-slippage swap operations (Walls) depend on fresh price data to prevent arbitrage opportunities against external markets",
+    "Missing staleness validation in the swap entrypoint allows the function to operate using potentially outdated price data",
+    "When external market prices move significantly while the oracle remains stale, a price delta emerges enabling risk-free arbitrage",
+    "Attackers can systematically drain protocol liquidity by exploiting this price delta through the unprotected swap function"
+  ],
+  "metadata": {
+    "solodit_id": "3235",
+    "source_link": "https://code4rena.com/reports/2022-08-olympus",
+    "quality_score": 4,
+    "tags": [
+      "Stale Price",
+      "Validation"
+    ],
+    "ingested_at": "2026-02-19T01:58:47.682201+00:00",
+    "title": "[M-31] Protocol's Walls / cushion bonds remain active even if heart is not beating",
+    "impact": "MEDIUM"
+  }
+}

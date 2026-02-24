@@ -1,0 +1,92 @@
+{
+  "assignment": {
+    "category": "price_manipulation",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "price_manipulation.oracle_manipulation"
+    ],
+    "subcategory": "oracle_manipulation"
+  },
+  "finding": {
+    "auditfirm_id": "15",
+    "auditfirms_auditfirm": {
+      "logo_square": "hans_square.jpg",
+      "name": "Hans"
+    },
+    "bookmarked": false,
+    "content": "**Severity:** Medium\n\n**Context:** [`Helper.sol#L75-L78`](https://github.com/getmetafinance/meta/blob/00bbac1613fa69e4c180ff53515451df4df9f69e/contracts/musd/Helper.sol#L75-L78)\n\n**Description:**\nThe Meta protocol relies on a Chainlink price oracle to calculate the excess income distributed to all mUSD holders.\nHowever, the current implementation lacks checks for the staleness of the price obtained from Chainlink.\n\n```solidity\nfunction getPriceOfRewardToken() external view returns (uint256) {\n(,int256 price,,,) = priceFeed.latestRoundData();//@audit chainlink price feed - stale price check is missing\nreturn (uint256(price) * Constants.PINT) / PRICE_FEED_PRECISION;\n}\n```\n\nThis omission can lead to issues if Chainlink starts a new round and struggles to establish consensus on the new value for the oracle. Without proper checks, consumers of this contract may continue using outdated, stale, or incorrect data if oracles are unable to submit and start a new round. Possible reasons for this could include Chainlink nodes abandoning the oracle, chain congestion, or vulnerabilities/attacks on the Chainlink system.\n\nAdditionally, it is important to check if the Arbitrum sequencer is active.\nPlease refer to the issue at https://github.com/sherlock-audit/2022-11-sentiment-judging/issues/3 for more information.\n\n**Impact**\nThis vulnerability is classified as MEDIUM because it affects user assets only when the Chainlink oracle is in bad status.\n\n**Recommendation:**\nTo address this issue, it is recommended to implement checks to ensure that the price returned by Chainlink is not stale. The following code snippet can be used to validate the price obtained from Chainlink:\n\n```solidity\n( roundId, rawPrice, , updateTime, answeredInRound ) = priceFeed.latestRoundData();\nrequire(rawPrice > 0, \"Chainlink price <= 0\");\nrequire(updateTime != 0, \"Incomplete round\");\nrequire(answeredInRound >= roundId, \"Stale price\");\n```\n\n**Meta Team:**\n\nFixed in the latest commit. Added the checks on the price value and also sequencer validation.\n\n```diff\n\n+    function isSequencerActive() internal view returns (bool) {\n+        (, int256 answer, uint256 startedAt,,) = sequencer.latestRoundData();\n+        if (block.timestamp - startedAt <= GRACE_PERIOD_TIME || answer == 1)\n+            return false;\n+        return true;\n+    }\n\nfunction getPriceOfRewardToken() external view returns (uint256) {\n(uint80 roundId,int256 price,,uint256 updateTime, uint80 answeredInRound) = priceFeed.latestRoundData();\n+       require(isSequencerActive(), \"HLP: Sequencer is down\");\n+       require(price > 0, \"HLP: Invalid chainlink price\");\n+       require(updateTime > 0, \"HLP: Incomplete round\");\n+       require(answeredInRound >= roundId, \"HLP: Stale price\");\nreturn (uint256(price) * Constants.PINT) / PRICE_FEED_PRECISION;\n}\n\n```\n\n**Hans:**\nVerified.",
+    "contest_id": "",
+    "contest_link": "",
+    "contest_prize_txt": "",
+    "finders_count": 1,
+    "firm_logo_square": "hans_square.jpg",
+    "firm_name": "Hans",
+    "general_score": 4,
+    "github_link": "",
+    "id": "19115",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Hans"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Stale Price"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Oracle"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Chainlink"
+        }
+      }
+    ],
+    "kind": "MARKDOWN",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "851",
+    "protocol_name": "Meta",
+    "protocols_protocol": {
+      "name": "Meta",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 1
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 1
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 1
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "chainlink-price-is-used-without-checking-validity-hans-none-meta-markdown_",
+    "source_link": "https://github.com/solodit/solodit_content/blob/main/reports/Hans/2023-07-13-Meta.md",
+    "sponsor_link": "",
+    "sponsor_name": null,
+    "summary": "\nThe bug report is about a vulnerability in the Meta protocol that affects user assets when the Chainlink oracle is in bad status. The current implementation lacks checks for the staleness of the price obtained from Chainlink, which can lead to issues if Chainlink starts a new round and struggles to establish consensus on the new value for the oracle. It is also important to check if the Arbitrum sequencer is active.\n\nTo address this issue, it is recommended to implement checks to ensure that the price returned by Chainlink is not stale. The following code snippet can be used to validate the price obtained from Chainlink:\n\n```solidity\n( roundId, rawPrice, , updateTime, answeredInRound ) = priceFeed.latestRoundData();\nrequire(rawPrice > 0, \"Chainlink price <= 0\");\nrequire(updateTime != 0, \"Incomplete round\");\nrequire(answeredInRound >= roundId, \"Stale price\");\n```\n\nThe Meta Team fixed the issue in the latest commit by adding the checks on the price value and also sequencer validation. Hans verified the changes.\n\nThe severity of this vulnerability is classified as MEDIUM because it affects user assets only when the Chainlink oracle is in bad status.",
+    "title": "Chainlink price is used without checking validity"
+  }
+}

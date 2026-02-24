@@ -1,0 +1,100 @@
+{
+  "assignment": {
+    "category": "liquidation",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "liquidation.liquidation_incentive"
+    ],
+    "subcategory": "liquidation_incentive"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\n<https://github.com/code-423n4/2024-05-predy/blob/a9246db5f874a91fb71c296aac6a66902289306a/src/markets/gamma/ArrayLib.sol#L20-L32><br><https://github.com/code-423n4/2024-05-predy/blob/a9246db5f874a91fb71c296aac6a66902289306a/src/markets/gamma/GammaTradeMarket.sol#L146-L149>\n\n### Impact\n\nGriefing/DOS attack is possible when, a malicious user creates many very small positions, which could cause excessive gas consumed and even transactions reverted when other users are trying to liquidate any of the user's positions.\n\n### Proof of Concept\n\nThe function `GammaTradeMarket.sol:_removePosition` is using the `ArrayLib::removeItem`, which is currently just looping over the items, until it finds the one it's looking for.\n\n```solidity\nfunction _removePosition(uint256 positionId) internal {x\n        address trader = userPositions[positionId].owner;\n\n@>        positionIDs[trader].removeItem(positionId);\n    }\n```\n\n```solidity\n function removeItem(uint256[] storage items, uint256 item) internal {\n        uint256 index = getItemIndex(items, item);\n\n        removeItemByIndex(items, index);\n    }\n...\n\n    function getItemIndex(uint256[] memory items, uint256 item) internal pure returns (uint256) {\n        uint256 index = type(uint256).max;\n\n        //@review - If items length is bigger, it could revert due to reaching block gas limit\n        for (uint256 i = 0; i < items.length; i++) {\n            if (items[i] == item) {\n                index = i;\n                break;\n            }\n        }\n\n        return index;\n    }\n```\n\nThis function is called multiple times inside of `GammaTradeMarket.sol`, it is called right after calling `GammaTradeMarket::execLiquidationCall`.\n\n```solidity\nfunction execLiquidationCall(\n        uint256 vaultId,\n        uint256 closeRatio,\n        IFillerMarket.SettlementParamsV3 memory settlementParams\n    ) external override returns (IPredyPool.TradeResult memory tradeResult) {\n        tradeResult =\n            _predyPool.execLiquidationCall(vaultId, closeRatio, _getSettlementDataFromV3(settlementParams, msg.sender));\n\n        if (closeRatio == 1e18) {\n@>           _removePosition(vaultId);\n        }\n    }\n```\n\nA malicious user can create many really small positions with very little leverage to make sure those position will hardly be liquidated and the create, a normal position with a good amount of leverage. As a result every liquidator who tries to liquidate the user's position will most likely fail, since the array's length is too big and the position they want to liquidate is at the last place of the array.\n\n### Recommended Mitigation Steps\n\nConsider using [OZ's EnumerableSet Library](https://github.com/OpenZeppelin/openzeppelin-contracts/blob/master/contracts/utils/structs/EnumerableSet.sol), which will allow to add/remove items easily without the need to loop over every item to find the one that needs to be removed.\n\n### Assessed type\n\nDoS\n\n**[syuhei176 (Predy) confirmed](https://github.com/code-423n4/2024-05-predy-findings/issues/55#event-13193977455)**\n\n**[0xsomeone (judge) commented via duplicate Issue #59](https://github.com/code-423n4/2024-05-predy-findings/issues/59#issuecomment-2197286473):**\n > A user can maliciously craft their positions in a way that would breach the block gas limit if a user were to iterate through all of them, thereby causing fillers to be unable to fulfill trades for the account and liquidators to be unable to iterate a user's positions.\n> \n> Given that liquidations can be affected as well, the present vulnerability permits a user to craft their position array in such a way that would prevent their liquidation. This misbehavior would usually result in a high-risk severity rating, however, as some submissions noted, this Denial-of-Service can be circumvented via partial liquidations up to the maximum accuracy possible which would not render it a viable strategy. As such, a medium-risk rating is better suited for both functionalities impacted.\n\n***\n\n",
+    "contest_id": "383",
+    "contest_link": "https://code4rena.com/reports/2024-05-predy",
+    "contest_prize_txt": "100000",
+    "finders_count": 5,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 1,
+    "github_link": "https://github.com/code-423n4/2024-05-predy-findings/issues/55",
+    "id": "34891",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "nnez"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "pkqs90"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "web3km"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "crypticdefense"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "3n0ch"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Grief Attack"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Denial-Of-Service"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Liquidation"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "1441",
+    "protocol_name": "Predy",
+    "protocols_protocol": {
+      "name": "Predy",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 650.9517660486126
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-05-possible-dos-when-calling-gammatrademarket_removeposition-will-cause-user-position-to-not-be-able-to-get-liquidated-code4rena-predy-predy-git",
+    "source_link": "https://code4rena.com/reports/2024-05-predy",
+    "sponsor_link": "",
+    "sponsor_name": "Predy",
+    "summary": "\nThis bug report describes a vulnerability in the code for a trading platform called Predy. The vulnerability allows for a malicious user to create many small positions, which could cause excessive gas consumption and even revert transactions when other users try to liquidate the positions. This is due to a function in the code that loops through all positions to find the one that needs to be removed, which can cause the block gas limit to be reached. The report suggests using a different library to avoid this issue. The severity of the bug is considered medium, as it can be circumvented by partial liquidations. ",
+    "title": "[M-05] Possible DoS When calling `GammaTradeMarket::_removePosition` will cause user position to not be able to get liquidated"
+  }
+}

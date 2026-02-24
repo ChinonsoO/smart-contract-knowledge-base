@@ -1,0 +1,65 @@
+{
+  "entry_id": "frontrunning_mev/sandwich_attack#58277",
+  "category": "frontrunning_mev",
+  "subcategory": "sandwich_attack",
+  "vulnerability_pattern": "Conditional bypass of price stability validation in liquidity management operations enabling sandwich attacks",
+  "exploit_instance": {
+    "protocol": "Hyperbloom",
+    "loss": "MEV extraction via sandwich attack and impermanent loss from liquidity provision at manipulated prices",
+    "date": "2025-06-24",
+    "severity": "MEDIUM",
+    "entry_function": "withdraw",
+    "steps": [
+      "Attacker deposits dust amount to set lastDeposit timestamp to current block",
+      "Attacker waits for the next block to ensure block.timestamp differs from lastDeposit",
+      "Attacker performs a large swap to manipulate the pool price",
+      "Attacker triggers the withdraw function which internally calls _addLiquidity",
+      "Strategy adds liquidity at the manipulated price due to bypassed calm period checks, allowing attacker to extract value"
+    ],
+    "code_snippet": "function withdraw(uint256 _amount0, uint256 _amount1) external {\n    _onlyVault();\n    if (block.timestamp == lastDeposit && !calmAction) _onlyCalmPeriods();\n    // ... transfers ...\n    if (!_isPaused()) _addLiquidity();\n    calmAction = false;\n}\n\nfunction _addLiquidity() private {\n    // ... calculate liquidity ...\n    if (liquidity > 0 && amountsOk) {\n        // mints liquidity without calm check\n    } else {\n        if(!calmAction) _onlyCalmPeriods();\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "block.timestamp must not equal lastDeposit (one block must pass after initial deposit)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "calmAction boolean must be false to bypass validation in withdraw function",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Manipulated price must remain within positionMain tick bounds to skip _onlyCalmPeriods in _addLiquidity",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must possess sufficient capital to execute the price-manipulating swap and dust deposit",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The withdraw function conditionally checks _onlyCalmPeriods only when block.timestamp equals lastDeposit and calmAction is false",
+    "An attacker can bypass this validation by depositing dust to update lastDeposit, then waiting one block so the timestamp condition fails",
+    "After manipulating the pool price through a large swap, the attacker triggers withdraw which calls _addLiquidity to re-add liquidity",
+    "Inside _addLiquidity, the calm period validation is skipped if the price remains within positionMain tick ranges (amountsOk is true)",
+    "This allows the strategy to mint liquidity at the manipulated price, creating a sandwich attack vector where the attacker extracts value from the protocol's liquidity provision"
+  ],
+  "metadata": {
+    "solodit_id": "58277",
+    "source_link": "https://github.com/pashov/audits/blob/master/team/md/Hyperbloom-security-review_2025-06-24.md",
+    "quality_score": 4,
+    "tags": [
+      "Sandwich Attack"
+    ],
+    "ingested_at": "2026-02-19T00:13:34.144312+00:00",
+    "title": "[M-01] `withdraw` operation is prone to sandwich attacks",
+    "impact": "MEDIUM"
+  }
+}

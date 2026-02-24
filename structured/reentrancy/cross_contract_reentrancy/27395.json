@@ -1,0 +1,65 @@
+{
+  "entry_id": "reentrancy/cross_contract_reentrancy#27395",
+  "category": "reentrancy",
+  "subcategory": "cross_contract_reentrancy",
+  "vulnerability_pattern": "Cross-function reentrancy via external swap callback enabling duplicate debt liquidation",
+  "exploit_instance": {
+    "protocol": "Real Wagmi",
+    "loss": "Complete vault drainage via double liquidation of same collateral position",
+    "date": "2023-10",
+    "severity": "HIGH",
+    "entry_function": "repay()",
+    "steps": [
+      "Attacker creates borrowing position using malicious ERC777/hooked token as collateral that executes callbacks on transfer",
+      "Attacker triggers liquidation via repay() which performs _v3SwapExactInput transferring the malicious token during swap execution",
+      "Malicious token callback hijacks control flow to reenter takeOverDebt() before repay() clears storage state, transferring the position to a secondary address",
+      "Original repay() execution resumes, calling _removeKeysAndClearStorage and refunding LP tokens to the attacker while the position remains active on the new address",
+      "Attacker liquidates the same position again from the secondary address to withdraw additional LP tokens, creating a deficit that drains the vault"
+    ],
+    "code_snippet": "LiquidityManager.sol#L279-L287 (_v3SwapExactInput external call), LiquidityBorrowingManager.sol#L667-672 (state cleanup after external calls), Keys.sol#L31-42 (silent key removal allowing duplicate deletion)"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Target borrowing position must be in liquidatable state (undercollateralized)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must control a token implementing ERC777 or transfer hooks that executes during the DEX swap callback",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Target function takeOverDebt() must lack reentrancy protection modifier (nonReentrant)",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "Reentrant call must execute before _removeKeysAndClearStorage deletes the borrowing key in the original liquidation flow",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Identify that repay() performs external calls via _v3SwapExactInput before updating borrowing storage state, creating a reentrancy window",
+    "Recognize that custom tokens with callbacks (ERC777) can hijack control flow during token transfers within the swap execution",
+    "Observe that takeOverDebt() validates position existence via borrowingKey which remains intact in storage during the callback window before cleanup",
+    "Deduce that completing takeOverDebt() before repay() cleanup creates two independent liquidation paths for the same underlying collateral position",
+    "Conclude that vault refunds LP tokens twice for single collateral deposit while only receiving takeover collateral once, creating an extractable deficit"
+  ],
+  "metadata": {
+    "solodit_id": "27395",
+    "source_link": "https://github.com/sherlock-audit/2023-10-real-wagmi-judging/issues/76",
+    "quality_score": 5,
+    "tags": [
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:22:14.797817+00:00",
+    "title": "H-2: Adversary can reenter takeOverDebt() during liquidation to steal vault funds",
+    "impact": "HIGH"
+  }
+}

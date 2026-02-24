@@ -1,0 +1,94 @@
+{
+  "assignment": {
+    "category": "business_logic",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "business_logic.missing_validation"
+    ],
+    "subcategory": "missing_validation"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\nTiers in Juicebox can be deactivated using the adjustTiers() function. It makes sense that reserve tokens may be minted in deactivated tiers, in order to be consistent with already minted tokens. However, the code allows the first reserve token to be minted in a deactivated tier, *even* though there was no previous minting of that tier.\n\n    function recordMintReservesFor(uint256 _tierId, uint256 _count)\n      external\n      override\n      returns (uint256[] memory tokenIds)\n    {\n      // Get a reference to the tier.\n      JBStored721Tier storage _storedTier = _storedTierOf[msg.sender][_tierId];\n      // Get a reference to the number of reserved tokens mintable for the tier.\n      uint256 _numberOfReservedTokensOutstanding = _numberOfReservedTokensOutstandingFor(\n        msg.sender,\n        _tierId,\n        _storedTier\n      );\n      if (_count > _numberOfReservedTokensOutstanding) revert INSUFFICIENT_RESERVES();\n      ...\n      for (uint256 _i; _i < _count; ) {\n      // Generate the tokens.\n      tokenIds[_i] = _generateTokenId(\n        _tierId,\n        _storedTier.initialQuantity - --_storedTier.remainingQuantity + _numberOfBurnedFromTier\n      );\n      unchecked {\n        ++_i;\n      }\n    }\n\n<!---->\n\n    function _numberOfReservedTokensOutstandingFor(\n      address _nft,\n      uint256 _tierId,\n      JBStored721Tier memory _storedTier\n    ) internal view returns (uint256) {\n      // Invalid tier or no reserved rate?\n      if (_storedTier.initialQuantity == 0 || _storedTier.reservedRate == 0) return 0;\n      // No token minted yet? Round up to 1.\n      // ******************* BUG HERE *********************\n      if (_storedTier.initialQuantity == _storedTier.remainingQuantity) return 1;\n      ...\n    }\n\nUsing the rounding mechanism is not valid when the tier has been deactivated, since we know there won't be any minting of this tier.\n\n### Impact\n\nThe reserve beneficiary receives an unfair NFT which may be used to withdraw tokens using the redemption mechanism.\n\n### Recommended Mitigation Steps\n\nIf Juicebox intends to use rounding functionality, pass an argument *isDeactivated* which, if true, deactivated the rounding logic.\n\n**[mejango (Juicebox DAO) acknowledged](https://github.com/code-423n4/2022-10-juicebox-findings/issues/189)** \n\n**[Picodes (judge) commented](https://github.com/code-423n4/2022-10-juicebox-findings/issues/189#issuecomment-1304610700):**\n > The finding illustrates how a reserve token could be minted for a removed tier, and this token used to redeem funds.\n\n**[cccz (warden) commented](https://github.com/code-423n4/2022-10-juicebox-findings/issues/189#issuecomment-1322979998):**\n> This one seems to be a subset of this finding<br>\n> https://github.com/code-423n4/2022-10-juicebox-findings/issues/191\n\n**[Picodes (judge) commented](https://github.com/code-423n4/2022-10-juicebox-findings/issues/189#issuecomment-1323312382):**\n > Thank you for flagging, I will think about it!\n\n**[Picodes (judge) commented](https://github.com/code-423n4/2022-10-juicebox-findings/issues/189#issuecomment-1328305868):**\n > Although it is in the same lines and functionalities, I don't think this one is a subset of #191: this one is about the fact that you can still mint when it's deactivated, and #191 is about the rounding feature itself\n\n\n\n***\n\n",
+    "contest_id": "172",
+    "contest_link": "https://code4rena.com/contests/2022-10-juicebox-contest",
+    "contest_prize_txt": "$50,000 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 4,
+    "github_link": "https://github.com/code-423n4/2022-10-juicebox-findings/issues/189",
+    "id": "5814",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Trust"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Validation"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "189",
+    "protocol_name": "Juicebox",
+    "protocols_protocol": {
+      "name": "Juicebox",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Bridge"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-07-deactivated-tiers-can-still-mint-reserve-tokens-even-if-no-non-reserve-tokens-were-minted-code4rena-juicebox-juicebox-contest-git",
+    "source_link": "https://code4rena.com/reports/2022-10-juicebox",
+    "sponsor_link": "https://twitter.com/juiceboxETH",
+    "sponsor_name": "Juicebox",
+    "summary": "\nThis bug report is about a vulnerability in the Juicebox protocol. The code allows the first reserve token to be minted in a deactivated tier, even though there was no previous minting of that tier. This means that the reserve beneficiary receives an unfair NFT which may be used to withdraw tokens using the redemption mechanism. The vulnerability was discovered through manual audit. The recommended mitigation step is to pass an argument isDeactivated which, if true, deactivated the rounding logic.",
+    "title": "[M-07] Deactivated tiers can still mint reserve tokens, even if no non-reserve tokens were minted."
+  }
+}

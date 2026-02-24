@@ -1,0 +1,59 @@
+{
+  "entry_id": "price_manipulation/donation_attack#6641",
+  "category": "price_manipulation",
+  "subcategory": "donation_attack",
+  "vulnerability_pattern": "Incomplete Interest Accrual in Multi-Token Debt Positions",
+  "exploit_instance": {
+    "protocol": "Blueberry",
+    "loss": "Bad debt accumulation due to delayed liquidations",
+    "date": "2023-02",
+    "severity": "HIGH",
+    "entry_function": "execute",
+    "steps": [
+      "User holds a position with active debt across multiple tokens where interest has accrued on non-primary tokens since last interaction",
+      "User invokes execute() to borrow/repay/lend/withdraw for a single token, triggering poke() interest accrual only for the interacted token",
+      "isLiquidatable check calculates total position debt by iterating all debt tokens but uses stale, un-updated totalDebt values for non-poked tokens",
+      "Position appears healthier than actual state due to underestimated debt, allowing operation to proceed when it should revert for liquidation"
+    ],
+    "code_snippet": "function borrow(address token, uint256 amount) internal { poke(token); ... } // Only pokes active token, while isLiquidatable loops through all debt tokens using bank.totalDebt which lacks accrued interest for non-poked tokens"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Position must hold active debt in two or more distinct tokens simultaneously",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Non-interacted debt tokens must have accrued interest since the position's last interaction with those specific tokens",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Liquidation eligibility check must aggregate debt across all borrowed tokens using stored totalDebt values rather than calculating pending interest inline",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Lending protocols calculate position solvency by comparing collateral value against total debt denominated across all borrowed tokens",
+    "Accurate debt valuation requires triggering interest accrual (poking) to update token-specific totalDebt before health factor calculations",
+    "When protocol only pokes the token being actively modified, other debt tokens retain stale totalDebt values excluding accrued compound interest",
+    "The solvency check sums these stale debt values, producing a total debt figure significantly lower than the actual amount owed",
+    "Underestimated debt results in artificially inflated health factors, preventing liquidation triggers and allowing insolvent positions to continue accumulating risk"
+  ],
+  "metadata": {
+    "solodit_id": "6641",
+    "source_link": "https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/140",
+    "quality_score": 5,
+    "tags": [
+      "Deposit/Reward tokens",
+      "Missing-Logic"
+    ],
+    "ingested_at": "2026-02-19T01:35:43.466260+00:00",
+    "title": "H-4: Fail to accrue interests on multiple token positions",
+    "impact": "HIGH"
+  }
+}

@@ -1,0 +1,94 @@
+{
+  "assignment": {
+    "category": "access_control",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "access_control.missing_access_control"
+    ],
+    "subcategory": "missing_access_control"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2023-01-derby-judging/issues/309 \n\n## Found by \nJeiwan\n\n## Summary\nA malicious actor may send a cross-chain message to an `XProvider` contract and bypass the `onlySource` authentication check. As a result, they'll be able to call any function in the `XProvider` contract that has the `onlySource` modifier and disrupt the state of `XChainController` and all vaults.\n## Vulnerability Detail\nThe protocol integrates with Connext to handle cross-chain interactions. [XProvider](https://github.com/sherlock-audit/2023-01-derby/blob/main/derby-yield-optimiser/contracts/XProvider.sol#L14) is a contract that manages interactions between vaults deployed on all supported networks and `XChainController`. `XProvider` is deployed on each of the network where a vault is deployed and is used to send and receive cross-chain messages via Connext. `XProvider` is a core contract that handles vault rebalancing, transferring of allocations from Game to `XChainController` and to vaults, transferring of tokens deposited to vaults between vault on different networks. Thus, it's critical that the functions of this contract are only called by authorized actors.\n\nTo ensure that cross-chain messages are sent from authorized actors, there's [onlySource](https://github.com/sherlock-audit/2023-01-derby/blob/main/derby-yield-optimiser/contracts/XProvider.sol#L85) modifier that's applied to the [xReceive](https://github.com/sherlock-audit/2023-01-derby/blob/main/derby-yield-optimiser/contracts/XProvider.sol#L170) function. The modifier checks that the sender of a message is trusted:\n```solidity\nmodifier onlySource(address _originSender, uint32 _origin) {\n  require(_originSender == trustedRemoteConnext[_origin] && msg.sender == connext, \"Not trusted\");\n  _;\n}\n```\n\nHowever, it doesn't check that `trustedRemoteConnext[_origin]` is set (i.e. it's not the zero address), and `_originSender` can in fact be the zero address.\n\nIn Connext, a message can be [delivered via one of the two paths](https://docs.connext.network/concepts/how-it-works/transaction-flow): the fast path or the slow path. The fast path is taken when, on the destination, **message receiving is not authentication**, i.e. when destination allows receiving of messages from all senders. The slow path is taken when message receiving on the destination is authenticated, i.e. destination allows any sender (it doesn't check a sender).\n\nSince, `XProvider` always checks the sender of a message, only the slow path will be used by Connext to deliver messages to it. However, Connext always [tries the slow path](https://docs.connext.network/concepts/how-it-works/transaction-flow):\n> Routers observing the origin chain with funds on the destination chain will:\n> Simulate the transaction (if this fails, the assumption is that this is a more \"expressive\" crosschain message that requires authentication and so must go through the AMB: the slow path).\n\nI.e. it'll always send a message and see if it reverts on the destination or not: if it does, Connext will switch to the slow path.\n\nWhen Connext executes a message on the destination chain in the fast path, it [sets the sender address to the zero address](https://github.com/connext/monorepo/blob/87b75b346664271522e2f2acfd10bebcfeb93993/packages/deployments/contracts/contracts/core/connext/facets/BridgeFacet.sol#L878):\n```solidity\n(bool success, bytes memory returnData) = ExcessivelySafeCall.excessivelySafeCall(\n  _params.to,\n  gasleft() - Constants.EXECUTE_CALLDATA_RESERVE_GAS,\n  0, // native asset value (always 0)\n  Constants.DEFAULT_COPY_BYTES, // only copy 256 bytes back as calldata\n  abi.encodeWithSelector(\n    IXReceiver.xReceive.selector,\n    _transferId,\n    _amount,\n    _asset,\n    _reconciled ? _params.originSender : address(0), // use passed in value iff authenticated\n    _params.originDomain,\n    _params.callData\n  )\n);\n```\n\nThus, Connext will try to call the `XProvider.xReceive` function with the `_originSender` argument set to the zero address. And there are situations when the `onlySource` modifier will pass such calls: when the origin network (as specified by the `_origin` argument) is not in the `trustedRemoteConnext` mapping.\n\nAccording to the description of the project, it'll be deployed on the following networks:\n> Mainnet, Arbitrum, Optimism, Polygon, Binance Smart Chain\n\nAnd this is the [list of networks supported by Connext](https://docs.connext.network/resources/supported-chains):\n> Ethereum Mainnet\n> Polygon\n> Optimism\n> Arbitrum One\n> Gnosis Chain\n> BNB Chain\n\nThus, a malicious actor can send a message from Gnosis Chain (it's not supported by Derby), and the `onlySource` modifier will pass the message. The same is true for any new network supported by Connext in the future and not supported by Derby.\n## Impact\nA malicious actor can call `XProvider.xReceive` and any functions of `XProvider` with the `onlySelf` modifier:\n1. [xReceive](https://github.com/sherlock-audit/2023-01-derby/blob/main/derby-yield-optimiser/contracts/XProvider.sol#L170) allow the caller to call any public function of `XProvider`, but only the ones with the `onlySelf` modifier are authorized;\n1. [receiveAllocations](https://github.com/sherlock-audit/2023-01-derby/blob/main/derby-yield-optimiser/contracts/XProvider.sol#L204) can be used to corrupt allocations in the `XChainController` (i.e. allocate all tokens only to the protocol the attacker will benefit the most from);\n1. [receiveTotalUnderlying](https://github.com/sherlock-audit/2023-01-derby/blob/main/derby-yield-optimiser/contracts/XProvider.sol#L254) can be used to set wrong \"total underlying\" value in the `XChainController` and block rebalancing of vaults (due to an underflow or another arithmetical error);\n1. [receiveSetXChainAllocation](https://github.com/sherlock-audit/2023-01-derby/blob/main/derby-yield-optimiser/contracts/XProvider.sol#L305) can be used to set an exchange rate that will allow an attacker to drain a vault by redeeming their LP tokens at a higher rate;\n1. [receiveFeedbackToXController](https://github.com/sherlock-audit/2023-01-derby/blob/main/derby-yield-optimiser/contracts/XProvider.sol#L351) can be used to trick the `XChainController` into skipping receiving of funds from a vault;\n1. [receiveProtocolAllocationsToVault](https://github.com/sherlock-audit/2023-01-derby/blob/main/derby-yield-optimiser/contracts/XProvider.sol#L420) can be used by an attacker to unilaterally set allocations in a vault, directing funds only to protocol the attacker will benefit from;\n1. [receiveRewardsToGame](https://github.com/sherlock-audit/2023-01-derby/blob/main/derby-yield-optimiser/contracts/XProvider.sol#L452) can be used by an attacker to increase the reward per LP token in a protocol the attacker deposited to;\n1. finally, [receiveStateFeedbackToVault](https://github.com/sherlock-audit/2023-01-derby/blob/main/derby-yield-optimiser/contracts/XProvider.sol#L482) can allow an attacker to switch off a vault and exclude it from rebalancing.\n## Code Snippet\n1. `onlySource` modifier validates the message sender:\nhttps://github.com/sherlock-audit/2023-01-derby/blob/main/derby-yield-optimiser/contracts/XProvider.sol#L85-L88\n1. `xReceive` is protected by the `onlySource` modifier:\nhttps://github.com/sherlock-audit/2023-01-derby/blob/main/derby-yield-optimiser/contracts/XProvider.sol#L170-L180\n1. Connext always tries the fast path and sets the sender address to the zero address:\nhttps://github.com/connext/monorepo/blob/87b75b346664271522e2f2acfd10bebcfeb93993/packages/deployments/contracts/contracts/core/connext/facets/BridgeFacet.sol#L878\n## Tool used\nManual Review\n## Recommendation\nIn the `onlySource` modifier, consider checking that `trustedRemoteConnext[_origin]` doesn't return the zero address:\n```diff\ndiff --git a/derby-yield-optimiser/contracts/XProvider.sol b/derby-yield-optimiser/contracts/XProvider.sol\nindex 6074fa0..f508a7c 100644\n--- a/derby-yield-optimiser/contracts/XProvider.sol\n+++ b/derby-yield-optimiser/contracts/XProvider.sol\n@@ -83,7 +83,7 @@ contract XProvider is IXReceiver {\n    *    3) The call to this contract comes from Connext.\n    */\n   modifier onlySource(address _originSender, uint32 _origin) {\n-    require(_originSender == trustedRemoteConnext[_origin] && msg.sender == connext, \"Not trusted\");\n+    require(trustedRemoteConnext[_origin] != address(0) && _originSender == trustedRemoteConnext[_origin] && msg.sender == connext, \"Not trusted\");\n     _;\n   }\n```\n\n\n\n## Discussion\n\n**Jeiwan**\n\nEscalate for 10 USDC\n\nThis was mistakenly marked as a duplicate.\n\nThis report points at the weak cross-chain messages authentication, which allows an attacker to send fake cross-chain messages and pass the authentication check. This basically disrupts the rebalancing and allows the attacker to manipulate token allocations for their profit (and for the loss of everyone else) or even lock rebalancing indefinitely.\n\n**sherlock-admin**\n\n > Escalate for 10 USDC\n> \n> This was mistakenly marked as a duplicate.\n> \n> This report points at the weak cross-chain messages authentication, which allows an attacker to send fake cross-chain messages and pass the authentication check. This basically disrupts the rebalancing and allows the attacker to manipulate token allocations for their profit (and for the loss of everyone else) or even lock rebalancing indefinitely.\n\nYou've created a valid escalation for 10 USDC!\n\nTo remove the escalation from consideration: Delete your comment.\n\nYou may delete or edit your escalation comment anytime before the 48-hour escalation window closes. After that, the escalation becomes final.\n\n**Theezr**\n\nValid high issue\n\n\n**hrishibhat**\n\nEscalation accepted\n\nThis is a valid high issue\n\n**sherlock-admin**\n\n> Escalation accepted\n> \n> This is a valid high issue\n\nThis issue's escalations have been accepted!\n\nContestants' payouts and scores will be updated according to the changes made on this issue.",
+    "contest_id": "13",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/13",
+    "contest_prize_txt": "50000 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 2,
+    "github_link": "https://github.com/sherlock-audit/2023-01-derby-judging/issues/309",
+    "id": "12288",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Jeiwan"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Access Control"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "18",
+    "protocol_name": "Derby",
+    "protocols_protocol": {
+      "name": "Derby",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "RWA"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "h-6-cross-chain-message-authentication-can-be-bypassed-allowing-an-attacker-to-disrupt-the-state-of-vaults-sherlock-derby-derby-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Derby",
+    "summary": "\nThis bug report is about a vulnerability found in the XProvider contract which is used to manage interactions between vaults deployed on different networks. The vulnerability is that the contract does not check that the sender of the cross-chain message is trusted. This can be exploited by a malicious actor to send a message from an untrusted network and bypass the authentication check. \n\nThe impact of this vulnerability is that the malicious actor can call any function of the XProvider contract that is protected by the onlySource modifier. This can be used to corrupt allocations in the XChainController, set wrong \"total underlying\" values, trick the XChainController into skipping receiving of funds from a vault, set allocations in a vault, increase the reward per LP token in a protocol, and switch off a vault. \n\nThe code snippet that is relevant to this vulnerability is the onlySource modifier, which validates the message sender, and the xReceive function, which is protected by the onlySource modifier. Additionally, Connext always tries the fast path and sets the sender address to the zero address.\n\nTo fix this vulnerability, the onlySource modifier should check that the trustedRemoteConnext does not return the zero address.\n\nThe tool used for this bug report was manual review.",
+    "title": "H-6: Cross-chain message authentication can be bypassed, allowing an attacker to disrupt the state of vaults"
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "entry_id": "dos/gas_limit#2873",
+  "category": "dos",
+  "subcategory": "gas_limit",
+  "vulnerability_pattern": "Unrestricted recipient assignment enabling forced cooldown reset DoS",
+  "exploit_instance": {
+    "protocol": "Yieldy",
+    "loss": "Perpetual denial of service / effective fund locking via griefing",
+    "date": "2022-06",
+    "severity": "HIGH",
+    "entry_function": "stake()",
+    "steps": [
+      "Attacker identifies victim address with an existing pending warmup claim nearing expiry",
+      "Attacker calls stake() with 1 wei and victim's address as the _recipient parameter",
+      "Contract overwrites victim's warmUpInfo struct, resetting the expiry field to current epoch + warmUpPeriod",
+      "Victim's ability to claim/mint tokens is delayed; attacker repeats to cause indefinite locking"
+    ],
+    "code_snippet": "if (warmUpPeriod == 0) {\n    IYieldy(YIELDY_TOKEN).mint(_recipient, _amount);\n} else {\n    // create a claim and mint tokens so a user can claim them once warm up has passed\n    warmUpInfo[_recipient] = Claim({\n        amount: info.amount + _amount,\n        credits: info.credits +\n            IYieldy(YIELDY_TOKEN).creditsForTokenBalance(_amount),\n        expiry: epoch.number + warmUpPeriod\n    });\n\n    IYieldy(YIELDY_TOKEN).mint(address(this), _amount);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "warmUpPeriod > 0 (warmup mechanism must be active)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "stake() allows arbitrary recipient without authorization or consent validation",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Cost of attack is negligible (minimum 1 wei stake)",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The stake() function permits any caller to specify an arbitrary address as _recipient without validating ownership or obtaining consent",
+    "When warmUpPeriod > 0, the function writes to the recipient's warmUpInfo mapping entry, overwriting the existing Claim struct including the expiry timestamp",
+    "The expiry field is unconditionally set to epoch.number + warmUpPeriod, effectively resetting any existing claim maturity to a future date",
+    "An attacker can exploit this by staking minimal amounts repeatedly to perpetually push back the victim's claim time, resulting in denial of service and fund locking"
+  ],
+  "metadata": {
+    "solodit_id": "2873",
+    "source_link": "https://code4rena.com/reports/2022-06-yieldy",
+    "quality_score": 4,
+    "tags": [
+      "DOS",
+      "Denial-Of-Service"
+    ],
+    "ingested_at": "2026-02-18T23:19:21.878517+00:00",
+    "title": "[H-02] `Staking.sol#stake()` DoS by staking 1 wei for the recipient when `warmUpPeriod > 0`",
+    "impact": "HIGH"
+  }
+}

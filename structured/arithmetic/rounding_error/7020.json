@@ -1,0 +1,58 @@
+{
+  "entry_id": "arithmetic/rounding_error#7020",
+  "category": "arithmetic",
+  "subcategory": "rounding_error",
+  "vulnerability_pattern": "Cumulative rounding error from chained integer divisions in reward/share calculations",
+  "exploit_instance": {
+    "protocol": "River (Spearbit audit)",
+    "loss": "No direct theft; systematic underpayment of operator rewards due to truncation bias, with value retained by other stakeholders (users/treasury)",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "_onEarnings",
+    "steps": [
+      "Call the earnings update flow that computes `sharesToMint` using integer division of a large numerator by a denominator derived from asset balance and fee terms.",
+      "Compute `operatorRewards` as a second integer division: `(sharesToMint * rewardShare) / BASE`, introducing additional truncation.",
+      "Forward the already-rounded `operatorRewards` into `_rewardOperators`, compounding truncation and biasing rewards downward whenever fractions exist.",
+      "Over many earnings events, operators receive less than the ideal proportional amount; the remainder stays with non-operator stakeholders."
+    ],
+    "code_snippet": "uint256 globalFee = GlobalFee.get();\nuint256 numerator = _amount * currentTotalSupply * globalFee;\nuint256 denominator = (_assetBalance() * BASE) - (_amount * globalFee);\nuint256 sharesToMint = denominator == 0 ? 0 : (numerator / denominator);\nuint256 operatorRewards = (sharesToMint * OperatorRewardsShare.get()) / BASE;\nuint256 mintedRewards = _rewardOperators(operatorRewards);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Denominator terms must be non-zero to produce non-trivial minting/reward outcomes; otherwise the calculation yields 0 or should skip rewarding",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "At least one division produces a fractional result (i.e., non-multiple of the denominator/BASE), so EVM truncation occurs and accumulates over repeated events",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "Issue manifests over multiple earnings updates; repeated calls amplify cumulative rounding loss relative to a single event",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "EVM integer division truncates toward zero, discarding remainders.",
+    "Performing multiple sequential divisions in a financial formula can introduce extra truncation compared to a single combined division.",
+    "Here, `sharesToMint` is computed with a division, then `operatorRewards` applies another division by `BASE`, reducing precision further.",
+    "Passing an already-rounded value into the reward distribution function compounds rounding bias, systematically underpaying the intended recipient class.",
+    "Combining factors into one numerator/denominator pair and deferring division to a single place reduces cumulative rounding error and makes rounding behavior consistent."
+  ],
+  "metadata": {
+    "solodit_id": "7020",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/LiquidCollective-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Rounding"
+    ],
+    "ingested_at": "2026-02-18T18:14:39.479530+00:00",
+    "title": "Avoid multiple divisions when calculating operatorRewards",
+    "impact": "MEDIUM"
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "entry_id": "price_manipulation/l2_sequencer_downtime#55542",
+  "category": "price_manipulation",
+  "subcategory": "l2_sequencer_downtime",
+  "vulnerability_pattern": "Missing L2 sequencer uptime validation when consuming Chainlink price feeds",
+  "exploit_instance": {
+    "protocol": "Yieldfi",
+    "loss": "N/A (Potential stale price exploitation)",
+    "date": "N/A",
+    "severity": "MEDIUM",
+    "entry_function": "fetchExchangeRate",
+    "steps": [
+      "L2 sequencer (Arbitrum/Optimism) goes down, halting block production and preventing oracle price updates",
+      "OracleAdapter queries latestRoundData which returns stale price data with a recent timestamp, passing standard staleness checks",
+      "Attacker submits transaction via L1 delayed inbox or exploits price discrepancy upon sequencer restart",
+      "Protocol executes financial operations using stale exchange rate, enabling unfair liquidations or borrowing at incorrect prices"
+    ],
+    "code_snippet": "function fetchExchangeRate(address token) external view override returns (uint256) {\n    address oracle = oracles[token];\n    require(oracle != address(0), \"Oracle not set\");\n\n    (, /* uint80 roundId */ int256 answer, , /* uint256 startedAt */ uint256 updatedAt /* uint80 answeredInRound */, ) = IOracle(oracle).latestRoundData();\n\n    require(answer > 0, \"Invalid price\");\n    require(updatedAt > 0, \"Round not complete\");\n    require(block.timestamp - updatedAt < staleThreshold, \"Stale price\");\n\n    // Get decimals and normalize to 1e18 (PINT)\n    uint8 decimals = IOracle(oracle).decimals();\n\n    if (decimals < 18) {\n        return uint256(answer) * (10 ** (18 - decimals));\n    } else if (decimals > 18) {\n        return uint256(answer) / (10 ** (decimals - 18));\n    } else {\n        return uint256(answer);\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "L2 sequencer is offline or experiencing downtime",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Significant price movement occurs during sequencer downtime creating arbitrage opportunity",
+      "required": false,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker can submit transactions from L1 via delayed inbox or interact immediately upon sequencer restart",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "L2 networks rely on centralized sequencers to order transactions and trigger Chainlink oracle updates on L2",
+    "When the sequencer is down, oracle heartbeat updates cease but the last reported price remains accessible via latestRoundData",
+    "Standard staleness checks comparing block.timestamp against updatedAt fail to detect sequencer downtime because L2 block time stops advancing or the difference remains within threshold",
+    "The Chainlink sequencer uptime feed provides explicit status of the sequencer health, which must be validated before trusting oracle data",
+    "Without this validation, protocols cannot distinguish between genuinely fresh prices and stale prices frozen during an outage, leading to potential exploitation during market volatility"
+  ],
+  "metadata": {
+    "solodit_id": "55542",
+    "source_link": "https://github.com/solodit/solodit_content/blob/main/reports/Cyfrin/2025-04-24-cyfrin-yieldfi-v2.0.md",
+    "quality_score": 4,
+    "tags": [
+      "L2 Sequencer"
+    ],
+    "ingested_at": "2026-02-19T01:38:19.397332+00:00",
+    "title": "Missing L2 sequencer uptime check in `OracleAdapter`",
+    "impact": "MEDIUM"
+  }
+}

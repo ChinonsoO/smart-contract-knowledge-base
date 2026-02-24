@@ -1,0 +1,57 @@
+{
+  "entry_id": "access_control/missing_access_control#5604",
+  "category": "access_control",
+  "subcategory": "missing_access_control",
+  "vulnerability_pattern": "Privileged external actor can transfer or burn user-owned NFTs without owner/operator approval due to missing authorization checks",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Unauthorized transfer or burn of user NFTs (asset theft and/or permanent loss), including potential theft from burn address if burned token state is mishandled",
+    "date": "2022-10",
+    "severity": "MEDIUM",
+    "entry_function": "sourceTransfer(address to, uint256 tokenId) / sourceBurn(uint256 tokenId)",
+    "steps": [
+      "Attacker controls (or compromises) a privileged external contract/address that is authorized as the 'source' via an onlySource-style gate.",
+      "Attacker selects a victim-owned tokenId and calls the privileged transfer function to move the NFT from the current owner to an attacker-controlled address without any owner approval.",
+      "Alternatively, attacker calls the privileged burn function to burn the victim's token without approval, causing permanent loss.",
+      "If the implementation allows transferring tokens that are marked burned, attacker may also move tokens from the burn address by calling the privileged transfer function on a burned tokenId."
+    ],
+    "code_snippet": "function sourceBurn(uint256 tokenId) external onlySource {\n  address wallet = _tokenOwner[tokenId];\n  _burn(wallet, tokenId);\n}\n\nfunction sourceTransfer(address to, uint256 tokenId) external onlySource {\n  address wallet = _tokenOwner[tokenId];\n  _transferFrom(wallet, to, tokenId);\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Caller must pass the privileged 'onlySource' authorization check (i.e., be the designated source contract/address).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The tokenId must exist and have an owner recorded in internal ownership mapping at call time.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "STATE",
+      "condition": "For the burn-address theft variant, the tokenId is in a burned state but still has transferable ownership data unless an explicit burned-token guard prevents transfer.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The privileged functions allow transferring or burning a token based solely on internal ownership state, without checking msg.sender against owner/operator approvals.",
+    "Authorization is limited to a single privileged role ('source'), so compromise or malice of that role enables arbitrary actions over any user's tokens.",
+    "Directly invoking internal transfer/burn bypasses standard ERC721 user-consent pathways (approve/transferFrom/safeTransferFrom/burn access rules).",
+    "Adding missing state/authorization checks (e.g., require not burned for transfer, or requiring owner/operator approval) mitigates the ability to steal or destroy user NFTs."
+  ],
+  "metadata": {
+    "solodit_id": "5604",
+    "source_link": "https://code4rena.com/reports/2022-10-holograph",
+    "quality_score": 4,
+    "tags": [
+      "Access Control"
+    ],
+    "ingested_at": "2026-02-18T17:47:03.042623+00:00",
+    "title": "[M-11] Source contract can steal NFTs from users",
+    "impact": "MEDIUM"
+  }
+}

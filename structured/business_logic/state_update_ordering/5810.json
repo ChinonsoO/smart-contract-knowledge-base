@@ -1,0 +1,56 @@
+{
+  "entry_id": "business_logic/state_update_ordering#5810",
+  "category": "business_logic",
+  "subcategory": "state_update_ordering",
+  "vulnerability_pattern": "Implicit default fallback for per-item configuration causes retroactive behavior changes when the global default is updated (missing explicit state update persists as 'unset')",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Reserved token beneficiary can unintentionally change for an existing tier, redirecting reserved token allocations to an unintended recipient",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "setDefaultReservedTokenBeneficiary",
+    "steps": [
+      "A tier is created with a reserved token beneficiary equal to the current default beneficiary, so the per-tier beneficiary mapping is left unset.",
+      "Later, an authorized party updates the global default reserved token beneficiary.",
+      "Future beneficiary lookups for that tier fall back to the new default (because per-tier value is unset), causing reserved tokens for that tier to be attributed to the wrong beneficiary."
+    ],
+    "code_snippet": "if (_reservedTokenBeneficiaryOf[_nft][_tierId] == address(0)) {\n  return defaultReservedTokenBeneficiaryOf[_nft];\n}\nreturn _reservedTokenBeneficiaryOf[_nft][_tierId];\n// During tier creation, if _tierToAdd.reservedTokenBeneficiary == defaultReservedTokenBeneficiaryOf[msg.sender],\n// _reservedTokenBeneficiaryOf[msg.sender][_tierId] is not explicitly set."
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Per-tier reserved beneficiary is not stored when it equals the current global default, leaving the mapping entry at the zero/unset value",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "An authorized actor can update the global default reserved token beneficiary after tiers have been created",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "The global default is changed after the tier is created but before reserved token distribution/beneficiary resolution for that tier",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The system uses a per-tier mapping for beneficiary, but falls back to a global default when the per-tier value is unset.",
+    "Tier creation omits writing the per-tier beneficiary when it matches the current global default, encoding 'same as default' as 'unset'.",
+    "If the global default later changes, the meaning of 'unset' changes, so existing tiers that relied on the old default silently inherit the new default.",
+    "Beneficiary resolution then returns the updated global default for that tier, redirecting reserved token benefits away from the originally intended beneficiary."
+  ],
+  "metadata": {
+    "solodit_id": "5810",
+    "source_link": "https://code4rena.com/reports/2022-10-juicebox",
+    "quality_score": 5,
+    "tags": [
+      "Don't update state"
+    ],
+    "ingested_at": "2026-02-18T18:48:21.986682+00:00",
+    "title": "[M-03] Changing default reserved token beneficiary may result in wrong beneficiary for tier",
+    "impact": "MEDIUM"
+  }
+}

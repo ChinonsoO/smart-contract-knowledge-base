@@ -1,0 +1,139 @@
+{
+  "assignment": {
+    "category": "dos",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "dos.griefing"
+    ],
+    "subcategory": "griefing"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2022-11-opyn-judging/issues/219 \n\n## Found by \njoestakey, bin2chen, hyh, libratus, KingNFT, Zarf, yixxas, cccz\n\n## Summary\n\nAn attacker can permanently block the auctions by using a blocked address to fail USDC transfers, which are now required for the auction to proceed.\n\n## Vulnerability Detail\n\nSay Bob knows that one of his addresses is blocked by USDC. He has/can obtain CRAB, which he can transfer to this address.\n\nAs withdraw queue requires each transfer call to be successful, this will permanently freezes the functionality, i.e. all future auctions will be blocked.\n\nKnowing that, Bob will block the auctions when it's beneficial to him the most.\n\n## Impact\n\nnetAtPrice() and withdrawAuction() will be blocked as long as Bob's withdrawal is queued. There is no way for the owner to manually alter this state.\n\nAs auction timing can have material impact on the beneficiaries, the inability to perform netting and withdraw auction will lead to losses for them as Bob will choose the moment to execute the attack to benefit himself at the expense of the participants.\n\nSetting the severity to be high as this is permanent freeze of the core functionality fully controllable by the attacker only.\n\n## Code Snippet\n\nnetAtPrice() will be reverting at Bob's withdrawal:\n\nhttps://github.com/sherlock-audit/2022-11-opyn/blob/main/crab-netting/src/CrabNetting.sol#L389-L419\n\n```solidity\n        // process withdraws and send usdc\n        i = withdrawsIndex;\n        while (crabQuantity > 0) {\n            Receipt memory withdraw = withdraws[i];\n            if (withdraw.amount == 0) {\n                i++;\n                continue;\n            }\n            if (withdraw.amount <= crabQuantity) {\n                crabQuantity = crabQuantity - withdraw.amount;\n                crabBalance[withdraw.sender] -= withdraw.amount;\n                amountToSend = (withdraw.amount * _price) / 1e18;\n                IERC20(usdc).transfer(withdraw.sender, amountToSend);\n\n                emit CrabWithdrawn(withdraw.sender, withdraw.amount, amountToSend, i);\n\n                delete withdraws[i];\n                i++;\n            } else {\n                withdraws[i].amount = withdraw.amount - crabQuantity;\n                crabBalance[withdraw.sender] -= crabQuantity;\n                amountToSend = (crabQuantity * _price) / 1e18;\n                IERC20(usdc).transfer(withdraw.sender, amountToSend);\n\n                emit CrabWithdrawn(withdraw.sender, withdraw.amount, amountToSend, i);\n\n                crabQuantity = 0;\n            }\n        }\n        withdrawsIndex = i;\n    }\n```\n\nwithdrawAuction() similarly will fail on Bob's entry:\n\nhttps://github.com/sherlock-audit/2022-11-opyn/blob/main/crab-netting/src/CrabNetting.sol#L687-L720\n\n```solidity\n        // step 5 pay all withdrawers and mark their withdraws as done\n        uint256 remainingWithdraws = _p.crabToWithdraw;\n        uint256 j = withdrawsIndex;\n        uint256 usdcAmount;\n        while (remainingWithdraws > 0) {\n            Receipt memory withdraw = withdraws[j];\n            if (withdraw.amount == 0) {\n                j++;\n                continue;\n            }\n            if (withdraw.amount <= remainingWithdraws) {\n                // full usage\n                remainingWithdraws -= withdraw.amount;\n                crabBalance[withdraw.sender] -= withdraw.amount;\n\n                // send proportional usdc\n                usdcAmount = (((withdraw.amount * 1e18) / _p.crabToWithdraw) * usdcReceived) / 1e18;\n                IERC20(usdc).transfer(withdraw.sender, usdcAmount);\n                emit CrabWithdrawn(withdraw.sender, withdraw.amount, usdcAmount, j);\n                delete withdraws[j];\n                j++;\n            } else {\n                withdraws[j].amount -= remainingWithdraws;\n                crabBalance[withdraw.sender] -= remainingWithdraws;\n\n                // send proportional usdc\n                usdcAmount = (((remainingWithdraws * 1e18) / _p.crabToWithdraw) * usdcReceived) / 1e18;\n                IERC20(usdc).transfer(withdraw.sender, usdcAmount);\n                emit CrabWithdrawn(withdraw.sender, remainingWithdraws, usdcAmount, j);\n\n                remainingWithdraws = 0;\n            }\n        }\n        withdrawsIndex = j;\n```\n\nnetAtPrice() and withdrawAuction() unavailability and the whole withdrawal queue freeze will be permanent as `withdrawsIndex` can be changed only in netAtPrice() and withdrawAuction(), i.e. there is no way to skip any entry, including Bob's.\n\nI.e. only Bob can unstuck the system by removing the withdrawal:\n\nhttps://github.com/sherlock-audit/2022-11-opyn/blob/main/crab-netting/src/CrabNetting.sol#L319-L346\n\n```solidity\n    /**\n     * @notice withdraw Crab from queue\n     * @param _amount Crab amount to dequeue\n     */\n    function dequeueCrab(uint256 _amount) external {\n        require(!isAuctionLive, \"auction is live\");\n        crabBalance[msg.sender] = crabBalance[msg.sender] - _amount;\n        require(\n            crabBalance[msg.sender] >= minCrabAmount || crabBalance[msg.sender] == 0,\n            \"remaining amount smaller than minimum, consider removing full balance\"\n        );\n        // deQueue crab from the last, last in first out\n        uint256 toRemove = _amount;\n        uint256 lastIndexP1 = userWithdrawsIndex[msg.sender].length;\n        for (uint256 i = lastIndexP1; i > 0; i--) {\n            Receipt storage r = withdraws[userWithdrawsIndex[msg.sender][i - 1]];\n            if (r.amount > toRemove) {\n                r.amount -= toRemove;\n                toRemove = 0;\n                break;\n            } else {\n                toRemove -= r.amount;\n                delete withdraws[userWithdrawsIndex[msg.sender][i - 1]];\n            }\n        }\n        IERC20(crab).transfer(msg.sender, _amount);\n        emit CrabDeQueued(msg.sender, _amount, crabBalance[msg.sender]);\n    }\n```\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nConsider trying to transfer and skipping if there is any malfunction, for example:\n\nhttps://github.com/sherlock-audit/2022-11-opyn/blob/main/crab-netting/src/CrabNetting.sol#L389-L419\n\n```solidity\n        // process withdraws and send usdc\n        i = withdrawsIndex;\n        while (crabQuantity > 0) {\n            Receipt memory withdraw = withdraws[i];\n            if (withdraw.amount == 0) {\n                i++;\n                continue;\n            }\n            if (withdraw.amount <= crabQuantity) {\n                amountToSend = (withdraw.amount * _price) / 1e18;\n-               IERC20(usdc).transfer(withdraw.sender, amountToSend);\n+               try IERC20(usdc).transfer(withdraw.sender, amountToSend) {\n                    crabQuantity = crabQuantity - withdraw.amount;\n                    crabBalance[withdraw.sender] -= withdraw.amount;\n                    emit CrabWithdrawn(withdraw.sender, withdraw.amount, amountToSend, i);\n\n                    delete withdraws[i];                    \n+               } catch {\n+               }\n\n                i++;\n            } else {\n                amountToSend = (crabQuantity * _price) / 1e18;\n-               IERC20(usdc).transfer(withdraw.sender, amountToSend);\n+               try IERC20(usdc).transfer(withdraw.sender, amountToSend) {\n                    withdraws[i].amount = withdraw.amount - crabQuantity;\n                    crabBalance[withdraw.sender] -= crabQuantity;\n                    emit CrabWithdrawn(withdraw.sender, withdraw.amount, amountToSend, i);\n\n                    crabQuantity = 0;                 \n+               } catch {\n+                   ++i;\n+               }\n            }\n        }\n        withdrawsIndex = i;\n    }\n```\n\nThis can be paired with introduction of the onlyOwner rescue function to handle the transfer manually, say for USDC ban case: auction operator transfers to self, swaps and return the funds to depositor in another form.\n\nNotice that skipping the entry causes no harm for the withdrawer as dequeueCrab() can be run any time for it.\n\n## Discussion\n\n**sanandnarayan**\n\nhttps://github.com/opynfinance/squeeth-monorepo/pull/801\n\n**thec00n**\n\nThe owner can repay Crabv2 to users and delete the withdraw in case the auction functions fail because of a blacklisted USDC address. \n\n**sanandnarayan**\n\nthis is almost what the fix does. Instead of sending the crabV2 back, the blacklisted user can claim it / dequeue it themselves.\nAnd since we reject/delete the withdraw the auction can be resubmitted with a lesser amount / the next withdraw amounts could be used\n\n**thec00n**\n\nAh yes indeed.\n\n**jacksanford1**\n\nFix accepted",
+    "contest_id": "26",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/26",
+    "contest_prize_txt": "25000 USDC",
+    "finders_count": 8,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 5,
+    "github_link": "https://github.com/sherlock-audit/2022-11-opyn-judging/issues/219",
+    "id": "5647",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "yixxas"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "cccz"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "bin2chen"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "joestakey"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "KingNFT"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "hyh"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "libratus"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Zarf"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "USDC"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "DOS"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Blacklisted"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "92",
+    "protocol_name": "Opyn Crab Netting",
+    "protocols_protocol": {
+      "name": "Opyn Crab Netting",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "RWA"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "h-2-netting-and-withdraw-auction-can-be-frozen-permanently-sherlock-opyn-opyn-crab-netting-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Opyn",
+    "summary": "\nThis bug report addresses an issue where an attacker can permanently block the netting and withdraw auction functions by using a blocked address to fail USDC transfers, which are now required for the auction to proceed. If the attacker knows one of his addresses is blocked by USDC, he can transfer CRAB to it. As withdraw queue requires each transfer call to be successful, this will permanently freezes the functionality, meaning all future auctions will be blocked. The attacker will choose the moment to execute the attack to benefit himself at the expense of other participants.\n\nThe code snippets in the report demonstrate how netAtPrice() and withdrawAuction() will fail on the attacker's entry, and that the whole withdrawal queue freeze will be permanent as `withdrawsIndex` can be changed only in netAtPrice() and withdrawAuction(), meaning there is no way to skip any entry, including the attacker's.\n\nThe report recommends trying to transfer and skipping if there is any malfunction, as well as introducing a rescue function to handle the transfer manually, such as the owner repaying Crabv2 to users and deleting the withdraw in case the auction functions fail.\n\nFinally, the report concludes with the fix being accepted.",
+    "title": "H-2: Netting and withdraw auction can be frozen permanently"
+  }
+}

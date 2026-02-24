@@ -1,0 +1,58 @@
+{
+  "entry_id": "vault_yield/share_inflation#3556",
+  "category": "vault_yield",
+  "subcategory": "share_inflation",
+  "vulnerability_pattern": "ERC4626 First Depositor Share Inflation",
+  "exploit_instance": {
+    "protocol": "Sense",
+    "loss": "Denial of service for standard depositors; griefing via minimum deposit inflation preventing user entry",
+    "date": "2022-11",
+    "severity": "HIGH",
+    "entry_function": "mint(uint256 shares, address receiver)",
+    "steps": [
+      "Attacker mints minimal shares (e.g., 1 wei) as the first depositor when totalSupply is zero, establishing a baseline 1:1 price ratio",
+      "Attacker donates or directly transfers a large quantity of underlying assets to the vault contract, artificially inflating totalAssets() while totalSupply remains minimal",
+      "Subsequent depositors must deposit proportionally massive amounts of assets to receive any shares, or their deposits round down to zero shares due to precision loss in the share calculation formula (assets * totalSupply / totalAssets)"
+    ],
+    "code_snippet": "function previewMint(uint256 shares) public view virtual returns (uint256) {\n    uint256 supply = totalSupply;\n    return supply == 0 ? shares : shares.mulDivUp(totalAssets(), supply);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Vault totalSupply must be zero or minimal (initial deposit state)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Vault deposit/mint functions must be publicly accessible without whitelist or authentication",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must possess sufficient underlying assets to significantly inflate the price-per-share ratio",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "ERC4626 vaults calculate shares minted using the formula: shares = assets * totalSupply / totalAssets, which becomes manipulable when totalSupply is small relative to totalAssets",
+    "The first depositor can establish a minimal totalSupply (e.g., 1 share) by depositing a negligible amount of assets (1 wei)",
+    "By directly transferring (donating) assets to the vault address, the attacker increases the totalAssets balance without minting additional shares, thus artificially inflating the price per share to an arbitrarily high value",
+    "Future depositors attempting to deposit standard amounts will receive zero shares due to integer division rounding down to zero (small_assets * 1 / inflated_totalAssets = 0), effectively blocking all deposits unless users can match the manipulated high price floor"
+  ],
+  "metadata": {
+    "solodit_id": "3556",
+    "source_link": "https://github.com/sherlock-audit/2022-11-sense-judging/issues/50",
+    "quality_score": 4,
+    "tags": [
+      "ERC4626",
+      "First Depositor Issue",
+      "Initial Deposit"
+    ],
+    "ingested_at": "2026-02-19T05:15:40.341248+00:00",
+    "title": "H-1: Public vault : Initial depositor can manipulate the price per share value and future depositors are forced to deposit huge value in vault.",
+    "impact": "HIGH"
+  }
+}

@@ -1,0 +1,60 @@
+{
+  "entry_id": "governance/veto_bypass#3590",
+  "category": "governance",
+  "subcategory": "veto_bypass",
+  "vulnerability_pattern": "Mutable Parameter-Dependent Add/Subtract Mismatch",
+  "exploit_instance": {
+    "protocol": "FrankenDAO",
+    "loss": "Permanent denial of service on unstaking (locked NFTs) or residual voting power inflation",
+    "date": "2022-11",
+    "severity": "HIGH",
+    "entry_function": "Staking.unstake()",
+    "steps": [
+      "Admin configures mutable parameters (baseVotes=20, monsterMultiplier=50) that dynamically determine NFT voting power",
+      "User stakes NFT (tokenId >= 10000), contract calculates voting power as 10 using current parameters and increases user's voting balance",
+      "Admin updates monsterMultiplier to 60, increasing the calculated voting power for the same NFT to 12",
+      "User attempts to unstake NFT, contract recalculates voting power using new parameters (12) and attempts to decrease user's balance",
+      "Transaction reverts due to uint underflow because subtraction amount (12) exceeds original addition amount (10), permanently locking the staked asset"
+    ],
+    "code_snippet": "function getTokenVotingPower(uint _tokenId) public view returns (uint) {\n  uint multiplier = _tokenId < 10_000 ? PERCENT : monsterMultiplier;\n  return ((baseVotes * multiplier) / PERCENT) + stakedTimeBonus[_tokenId] + evilBonus(_tokenId);\n}\n// In _unstake():\n_decreaseVotingPower(getTokenVotingPower(_tokenId));"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Mutable governance parameters affecting voting power calculations must be modified between stake and unstake operations",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "User must hold an NFT whose voting power calculation depends on the modified parameters (e.g., non-genesis tokens subject to multiplier changes)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Privileged admin capability to update baseVotes or monsterMultiplier must be available",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Identify that voting power is calculated dynamically using mutable storage variables (monsterMultiplier, baseVotes) rather than cached values",
+    "Observe that staking adds voting power based on real-time calculation of getTokenVotingPower()",
+    "Observe that unstaking subtracts voting power using a fresh real-time calculation of getTokenVotingPower() with potentially different parameters",
+    "Deduce that if configuration parameters increase between stake and unstake, the subtraction amount exceeds the original addition amount",
+    "Conclude this mismatch causes uint underflow revert in _decreaseVotingPower, resulting in permanent asset lock or accounting corruption"
+  ],
+  "metadata": {
+    "solodit_id": "3590",
+    "source_link": "https://github.com/sherlock-audit/2022-11-frankendao-judging/issues/70",
+    "quality_score": 5,
+    "tags": [
+      "Add/Subtract Match",
+      "DAO"
+    ],
+    "ingested_at": "2026-02-19T00:54:37.485324+00:00",
+    "title": "H-2: `Staking.unstake()` doesn't decrease the original voting power that was used in `Staking.stake()`.",
+    "impact": "HIGH"
+  }
+}

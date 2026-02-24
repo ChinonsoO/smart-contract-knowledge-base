@@ -1,0 +1,61 @@
+{
+  "entry_id": "price_manipulation/l2_sequencer_downtime#6509",
+  "category": "price_manipulation",
+  "subcategory": "l2_sequencer_downtime",
+  "vulnerability_pattern": "State-commitment-bound withdrawal proving with same-index replay restriction causing permanent lockup on output root replacement",
+  "exploit_instance": {
+    "protocol": "Optimism",
+    "loss": "Permanent lock of withdrawal funds; inability to finalize withdrawals leading to stuck tokens on L2",
+    "date": "2023-01",
+    "severity": "MEDIUM",
+    "entry_function": "proveWithdrawalTransaction",
+    "steps": [
+      "User initiates withdrawal transaction on L2 and waits for it to be included in an L2 block",
+      "Proposer submits output root to L1 oracle containing the L2 block with the withdrawal transaction",
+      "User calls proveWithdrawalTransaction on L1, creating a provenWithdrawals entry bound to a specific l2OutputIndex",
+      "Challenger successfully challenges and deletes the faulty or malicious output root from L2OutputOracle",
+      "Proposer submits a replacement output root at the same index containing different L2 state without the withdrawal transaction",
+      "User attempts to reprove the withdrawal against the new output root but transaction reverts due to l2OutputIndex mismatch check",
+      "Withdrawal becomes permanently unfinalizable as the proof cannot be migrated to a new output index, locking funds indefinitely"
+    ],
+    "code_snippet": "require(\n    provenWithdrawal.timestamp == 0 ||\n        (_l2OutputIndex == provenWithdrawal.l2OutputIndex &&\n            outputRoot != provenWithdrawal.outputRoot),\n    \"OptimismPortal: withdrawal hash has already been proven\"\n);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "provenWithdrawals mapping must contain an existing proof entry with non-zero timestamp for the withdrawal hash",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Proposer role must be capable of submitting arbitrary output roots or compromised to propose replacement blocks excluding the withdrawal",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Challenge period must allow output root replacement to occur before the withdrawal finalize cooldown completes",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "L2 withdrawal proving requires binding to a specific L2 output index to prevent malicious users from infinitely resetting the withdrawal countdown timer",
+    "The contract restricts reproving to only the same output index when the output root changes, preventing migration of proofs to different indices",
+    "When an output root is challenged and replaced, the proposer may submit a new root representing different L2 state that excludes the withdrawal transaction",
+    "The reproving restriction prevents the user from re-proving the withdrawal against a future output index where the transaction legitimately exists",
+    "This creates an irreversible denial of service where the specific withdrawal hash can never be finalized and the associated funds remain permanently locked in the bridge"
+  ],
+  "metadata": {
+    "solodit_id": "6509",
+    "source_link": "https://app.sherlock.xyz/audits/contests/38",
+    "quality_score": 5,
+    "tags": [
+      "Optimism"
+    ],
+    "ingested_at": "2026-02-19T01:39:07.107460+00:00",
+    "title": "M-13: Withdrawal transactions can get stuck if output root is reproposed",
+    "impact": "MEDIUM"
+  }
+}

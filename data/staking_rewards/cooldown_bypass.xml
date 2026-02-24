@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="staking_rewards" subcategory="cooldown_bypass">
+  <vulnerability category="staking_rewards" subcategory="cooldown_bypass">
+    <pattern>Shared Cooldown State Denial of Service</pattern>
+    <exploit>
+      <protocol>Redacted Cartel</protocol>
+      <loss>Denial of Service - inability to redeem staked funds</loss>
+      <date>2022-11</date>
+      <severity>HIGH</severity>
+      <entry_function>depositGlpETH/depositGlp</entry_function>
+      <steps>
+        <step index="1">Attacker deposits minimal amount (1 wei) of GLP via deposit function into the intermediary contract</step>
+        <step index="2">Intermediary contract forwards deposit to underlying protocol, resetting the shared cooldown timestamp for the contract address</step>
+        <step index="3">Victim attempts to redeem funds via redeemPxGlp or redeemPxGlpETH during the active cooldown window</step>
+        <step index="4">Underlying protocol checks block.timestamp against last deposit time plus cooldown duration and reverts</step>
+        <step index="5">Redemption fails and user funds remain locked until cooldown expires without new deposits</step>
+      </steps>
+      <code_snippet>function _redeemPxGlp(address token, uint256 amount, uint256 minOut, address receiver) internal { ... gmxRewardRouter.unstakeAndRedeemGlp(...) ... }</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">A deposit transaction must occur within the cooldown duration prior to the redemption attempt</precondition>
+      <precondition type="state" level="REQUIRED">The underlying protocol must implement per-address cooldown tracking that updates on deposit operations</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Gas cost of deposit transactions must be sufficiently low to sustain continuous cooldown resets</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The intermediary contract aggregates multiple user deposits into a single account on the underlying protocol</step>
+      <step index="2">The underlying protocol enforces a withdrawal cooldown period that resets on each deposit for that specific account</step>
+      <step index="3">Because all users share the same account identity on the underlying protocol, any user's deposit resets the cooldown for all other users</step>
+      <step index="4">Statistical analysis shows that with normal user activity levels, the probability of redemption success approaches zero</step>
+      <step index="5">An attacker can exploit this by making frequent minimal deposits to permanently block all redemptions at low cost</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6032</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-11-redactedcartel</source_link>
+      <quality_score>5</quality_score>
+      <tags>Cooldown, Wrong Math</tags>
+      <ingested_at>2026-02-19T03:17:44.294783+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

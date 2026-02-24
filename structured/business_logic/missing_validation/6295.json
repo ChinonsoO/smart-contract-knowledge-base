@@ -1,0 +1,58 @@
+{
+  "entry_id": "business_logic/missing_validation#6295",
+  "category": "business_logic",
+  "subcategory": "missing_validation",
+  "vulnerability_pattern": "Missing validation/state update when an action depletes a bucket, failing to mark bankruptcy and leaving stale accounting state",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Future depositors receive fewer LP tokens than expected due to dilution from unaccounted bankrupt bucket state (economic loss via mis-accounting).",
+    "date": "unknown",
+    "severity": "HIGH",
+    "entry_function": "moveQuoteToken()",
+    "steps": [
+      "Start with a bucket where LP supply is non-zero (lpsRemaining != 0) and collateral is zero (bucketCollateral == 0).",
+      "Call moveQuoteToken() to move out all remaining quote tokens from the bucket so unscaledRemaining becomes 0.",
+      "Because moveQuoteToken() lacks the bankruptcy check, the bucket is not marked bankrupt (LP not zeroed, bankruptcyTime not set).",
+      "A subsequent user deposits into the bucket and receives fewer LP tokens than expected because existing LP supply should have been cleared during bankruptcy but was not."
+    ],
+    "code_snippet": "if (removeParams.bucketCollateral == 0 && unscaledRemaining == 0 && lpsRemaining != 0) {\n\temit BucketBankruptcy(params_.index, lpsRemaining);\n\tbucket.lps            = 0;\n\tbucket.bankruptcyTime = block.timestamp;\n} else {\n\tbucket.lps = lpsRemaining;\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "After the quote-token movement, the bucket must satisfy bucketCollateral == 0, unscaledRemaining == 0, and lpsRemaining != 0 for bankruptcy marking to be required.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "moveQuoteToken() must be able to remove all remaining quote tokens from the source bucket (i.e., transfer amount equals the bucket's remaining quote balance).",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "There must be a later depositor interacting with the bucket; the impact materializes as LP dilution/mispricing on deposit due to stale LP supply and missing bankruptcyTime update.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Two functions can fully deplete quote tokens from a bucket; they should have identical bankruptcy accounting effects on the source bucket.",
+    "removeQuoteToken() explicitly checks the bankrupt condition (collateral=0, quote remaining=0, LP remaining>0) and then emits an event, zeroes LP, and sets bankruptcyTime.",
+    "moveQuoteToken() can reach the same depleted-bucket state but omits this validation/state update, leaving the bucket appearing non-bankrupt in accounting.",
+    "Because the bucket's LP supply is not cleared when it should be, later deposits mint fewer LP than expected, effectively diluting the depositor and causing economic loss via incorrect state."
+  ],
+  "metadata": {
+    "solodit_id": "6295",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 4,
+    "tags": [
+      "Don't update state",
+      "Validation"
+    ],
+    "ingested_at": "2026-02-18T18:44:49.703164+00:00",
+    "title": "H-9: `moveQuoteToken()` can cause bucket to go bankrupt but it is not reflected in the accounting",
+    "impact": "HIGH"
+  }
+}

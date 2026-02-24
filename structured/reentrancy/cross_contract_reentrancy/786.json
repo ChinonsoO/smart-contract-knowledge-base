@@ -1,0 +1,61 @@
+{
+  "entry_id": "reentrancy/cross_contract_reentrancy#786",
+  "category": "reentrancy",
+  "subcategory": "cross_contract_reentrancy",
+  "vulnerability_pattern": "cross-contract reentrancy in settlement function with state-dependent validation threshold",
+  "exploit_instance": {
+    "protocol": "Kuiper",
+    "loss": "Complete drainage of basket vault funds",
+    "date": "",
+    "severity": "HIGH",
+    "entry_function": "settleAuction",
+    "steps": [
+      "Attacker creates malicious ERC20 token with reentrant hook in transferFrom function",
+      "Attacker waits for specific time after auction start to ensure newRatio calculation will be less than current ibRatio",
+      "Attacker calls settleAuction with malicious token included in inputTokens array",
+      "During token transfer, malicious contract re-enters settleAuction function recursively",
+      "Inner reentrant call updates ibRatio to lower value before returning to outer call",
+      "Outer call calculates newRatio using lowered ibRatio, reducing tokensNeeded safety check",
+      "Attacker extracts maximum allowable tokens under new threshold, repeating until vault is drained"
+    ],
+    "code_snippet": "IERC20(inputTokens[i]).safeTransferFrom(bonder, address(basket), inputQuantities[i]);"
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "newRatio must be less than current ibRatio requiring specific block timestamp after auction initiation",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Function accepts arbitrary attacker-controlled tokens in inputTokens array without validation",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Critical state variable ibRatio updated after external token transfers allowing manipulation in reentrant calls",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The settlement function performs external calls to transfer ERC20 tokens before updating the internal ibRatio state variable",
+    "Attacker supplies malicious token that callbacks into the settlement function during the transferFrom execution",
+    "Each nested reentrant call updates ibRatio to a lower value before returning control to the previous execution context",
+    "The lowered ibRatio reduces the tokensNeeded calculation in outer calls, weakening the balance validation check",
+    "Iterative reentrancy allows progressive drainage of the vault as each cycle permits extraction of additional tokens under relaxed constraints"
+  ],
+  "metadata": {
+    "solodit_id": "786",
+    "source_link": "https://code4rena.com/reports/2021-09-defiprotocol",
+    "quality_score": 5,
+    "tags": [
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:40:15.335790+00:00",
+    "title": "[H-01] Re-entrancy in settleAuction allow stealing all funds",
+    "impact": "HIGH"
+  }
+}

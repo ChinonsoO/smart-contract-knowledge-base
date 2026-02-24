@@ -1,0 +1,59 @@
+{
+  "entry_id": "arithmetic/precision_loss#769",
+  "category": "arithmetic",
+  "subcategory": "precision_loss",
+  "vulnerability_pattern": "Precision loss and unit mismatch from mixing normalized (18-decimal) amounts with raw token-decimal amounts in arithmetic comparisons/subtractions, causing inflated withdrawals for low-decimal tokens",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Attacker can withdraw an inflated amount of low-decimal output tokens (e.g., USDC/USDT) by exploiting 18-decimal normalized math against raw balances, draining vault funds",
+    "date": "unknown",
+    "severity": "HIGH",
+    "entry_function": "Vault.withdraw",
+    "steps": [
+      "Choose an output token with fewer than 18 decimals (e.g., 6-decimal stablecoin) and ensure the vault supports withdrawing it.",
+      "Call withdraw for a small share amount such that the computed internal `_amount` is in 18-decimal normalized units.",
+      "Trigger the branch where the raw on-chain token balance `_balance = balanceOf(vault)` (token decimals) is compared against normalized `_amount`, making `_balance < _amount` evaluate true unexpectedly.",
+      "The contract computes `_toWithdraw = _amount - _balance` using mismatched units, producing an oversized `_toWithdraw` and attempting to pull an inflated amount from strategies/controller.",
+      "Receive more output tokens than warranted by the burned shares, effectively stealing value from the vault."
+    ],
+    "code_snippet": "if (_balance < _amount) {\n    IController _controller = IController(manager.controllers(address(this)));\n    uint256 _toWithdraw = _amount.sub(_balance);\n    if (_controller.strategies() > 0) {\n        _controller.withdraw(_output, _toWithdraw);\n    }\n    uint256 _after = IERC20(_output).balanceOf(address(this));\n    uint256 _diff = _after.sub(_balance);\n    if (_diff < _toWithdraw) {\n        _amount = _balance.add(_diff);\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Withdrawal output token has decimals < 18 (or otherwise differs from the normalization base), so normalized `_amount` and raw `balanceOf` are in different units",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Vault/controller/strategies hold sufficient liquidity of the chosen output token so the inflated `_toWithdraw` can be (partially) satisfied",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker can call the withdraw function (i.e., it is publicly accessible to share holders)",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Some internal accounting normalizes token balances to 18 decimals, producing values in a synthetic unit rather than the token's native decimals.",
+    "Withdraw computes `_amount` using normalized accounting, but later reads `_balance` using `IERC20(_output).balanceOf`, which is in raw token units.",
+    "The code compares and subtracts these mismatched-unit quantities, so for low-decimal tokens the normalized `_amount` appears much larger than the raw `_balance`.",
+    "This yields an oversized `_toWithdraw` request to the controller/strategy, allowing a user to redeem a small share amount for an inflated amount of output tokens if liquidity exists."
+  ],
+  "metadata": {
+    "solodit_id": "769",
+    "source_link": "https://code4rena.com/reports/2021-09-yaxis",
+    "quality_score": 5,
+    "tags": [
+      "Decimals",
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T18:09:14.121620+00:00",
+    "title": "[H-08] Vault.withdraw mixes normalized and standard amounts",
+    "impact": "HIGH"
+  }
+}

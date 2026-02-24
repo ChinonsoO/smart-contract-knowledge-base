@@ -1,0 +1,57 @@
+{
+  "entry_id": "business_logic/state_update_ordering#6266",
+  "category": "business_logic",
+  "subcategory": "state_update_ordering",
+  "vulnerability_pattern": "State accounting variable not updated for all minting paths, causing redemption limits to be enforced against an incomplete state snapshot",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Users can be unable to fully redeem outstanding tokens; last redeemers may be stuck (denial of redemption / insolvency relative to accounting limits)",
+    "date": "2023-01",
+    "severity": "MEDIUM",
+    "entry_function": "redeem(address asset, uint256 amount)",
+    "steps": [
+      "Users mint redeemable tokens via asset deposits that correctly increase an internal net-deposits accounting variable.",
+      "At some point, additional tokens are minted via an alternate quote-deposit path (used to cover negative PnL) that does not increase the same net-deposits accounting variable.",
+      "Some holders redeem, which withdraws assets and decreases the net-deposits accounting variable, eventually making it lower than the remaining outstanding token supply that was partially minted via the unaccounted path.",
+      "A later holder attempts to redeem but the call reverts because the withdrawal amount exceeds the tracked net-deposits, even though total minted supply includes the untracked quote-minted portion."
+    ],
+    "code_snippet": "function _withdrawAsset(uint256 amount, address to) private {\n    if (amount > netAssetDeposits) {\n        revert InsufficientAssetDeposits(netAssetDeposits, amount);\n    }\n    netAssetDeposits -= amount;\n\n    vault.withdraw(address(assetToken), amount);\n    IERC20(assetToken).transfer(to, amount);\n}\n\nfunction redeem(address asset, uint256 amount) external onlyController returns (uint256) {\n    if (asset == assetToken) {\n        (uint256 base, ) = _openLong(amount);\n        _withdrawAsset(base, address(controller));\n        return base;\n    } else if (asset == quoteToken) {\n        revert QuoteRedeemDisabled(msg.sender);\n    } else {\n        revert UnsupportedAsset(asset);\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Some tokens must be minted through a pathway that does not update the internal net-deposits accounting variable used to gate redemptions",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Negative PnL conditions must occur so that quote-token deposits (and associated minting) are permitted and used",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Redemption is only possible through the enabled asset-token redemption branch; quote-token redemption is disabled, forcing all redemption pressure through the asset-limited path",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The system tracks redeemable capacity using an internal net-deposits variable updated on asset deposits and asset withdrawals.",
+    "An alternate minting route via quote deposits mints the same redeemable token but does not increase the net-deposits variable, creating a mismatch between supply and redeemable capacity.",
+    "Redemption enforces a hard check that the withdrawal amount cannot exceed the tracked net-deposits, so the mismatch eventually manifests as a revert for remaining redeemers.",
+    "Because quote-token redemption is disabled, users cannot switch to redeem via quote to resolve the imbalance, resulting in stranded token holders."
+  ],
+  "metadata": {
+    "solodit_id": "6266",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 4,
+    "tags": [
+      "Don't update state"
+    ],
+    "ingested_at": "2026-02-18T18:48:47.770424+00:00",
+    "title": "M-8: Redeeming all UXD tokens is not possible if some have been minted via Perp quote minting",
+    "impact": "MEDIUM"
+  }
+}

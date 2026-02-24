@@ -1,0 +1,51 @@
+{
+  "entry_id": "business_logic/incorrect_accounting#7058",
+  "category": "business_logic",
+  "subcategory": "incorrect_accounting",
+  "vulnerability_pattern": "Incorrect initial balance accounting for native asset flows causes prior contract-held funds to be treated as user-provided value, enabling over-refunds or miscomputed leftovers when reconciling post-swap balances against a starting balance that is not corrected for msg.value (or pre-deposited tokens).",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Unintended payout of previously-held native balance to caller (refund includes pre-existing funds) or failure to refund correct amount depending on path; example yields 0.1 ETH over-refund in SwapperV2 scenario.",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "_fetchBalances (via swap execution paths that compute leftovers/refunds from startingBalance/endBalance)",
+    "steps": [
+      "Contract already holds a non-zero native token balance (e.g., 0.1 ETH) before the call.",
+      "Attacker/user calls a swap/execute function sending native value (e.g., msg.value = 1 ETH) with fromAmount lower than msg.value (e.g., 0.5 ETH to be swapped).",
+      "Implementation computes starting/initial balance without subtracting msg.value (or without correcting for pre-deposited amounts), so startingBalance includes pre-existing 0.1 ETH.",
+      "After swapping 0.5 ETH, leftover/refund logic compares endBalance to the inflated startingBalance and returns an amount that improperly includes prior funds (e.g., returns 0.6 ETH instead of 0.5 ETH), transferring the pre-existing 0.1 ETH to msg.sender."
+    ],
+    "code_snippet": "for (uint256 i = 0; i < length; i++) {\n    balances[i] = LibAsset.getOwnBalance(_swapData[i].receivingAssetId);\n}\n"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Contract must have a pre-existing balance of the refunded/leftover-tracked asset (e.g., native ETH) before the call, so there is something to accidentally include in the refund calculation.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Refund/leftover logic must return funds to the caller based on (endBalance - startingBalance) or equivalent reconciliation, and the starting balance must be computed without correcting for msg.value (or other pre-deposited inputs).",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The system tracks 'initialBalances/startingBalance' and later computes leftovers/refunds by comparing post-swap balances to these starting values.",
+    "For native assets, msg.value increases the contract balance during the call; to measure only 'newly introduced funds' versus pre-existing holdings, startingBalance should be adjusted by subtracting msg.value (and similarly for pre-deposited ERC20 flows).",
+    "In the vulnerable variant, startingBalance is taken as the raw on-contract balance (includes any pre-existing funds), so the baseline is inflated relative to the user's intended contribution.",
+    "When leftovers are returned, the calculation can erroneously include previously-held funds in the refundable amount, effectively transferring prior contract balance to the caller; the provided example shows a 0.1 ETH discrepancy attributable to missing msg.value correction."
+  ],
+  "metadata": {
+    "solodit_id": "7058",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/LIFI-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T18:24:53.515392+00:00",
+    "title": "Processing of initial balances",
+    "impact": "MEDIUM"
+  }
+}

@@ -1,0 +1,129 @@
+{
+  "assignment": {
+    "category": "business_logic",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "business_logic.missing_logic"
+    ],
+    "subcategory": "missing_logic"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/129 \n\n## Found by \n8olidity, carrot, Jeiwan, obront, Ch\\_301, cergyk, rbserver\n\n## Summary\n\nWhen a user withdraws some of their underlying token, there is a check to ensure they still meet the Max LTV requirements. However, they are able to arbitrarily enter any `strategyId` that they would like for this check, which could allow them to exceed the LTV for their real strategy while passing the approval.\n\n## Vulnerability Detail\n\nWhen a user calls `IchiVaultSpell.sol#reducePosition()`, it removes some of their underlying token from the vault, increasing the LTV of any loans they have taken.\n\nAs a result, the `_validateMaxLTV(strategyId)` function is called to ensure they remain compliant with their strategy's specified LTV:\n```solidity\nfunction _validateMaxLTV(uint256 strategyId) internal view {\n    uint256 debtValue = bank.getDebtValue(bank.POSITION_ID());\n    (, address collToken, uint256 collAmount, , , , , ) = bank\n        .getCurrentPositionInfo();\n    uint256 collPrice = bank.oracle().getPrice(collToken);\n    uint256 collValue = (collPrice * collAmount) /\n        10**IERC20Metadata(collToken).decimals();\n\n    if (\n        debtValue >\n        (collValue * maxLTV[strategyId][collToken]) / DENOMINATOR\n    ) revert EXCEED_MAX_LTV();\n}\n```\nTo summarize, this check:\n- Pulls the position's total debt value\n- Pulls the position's total value of underlying tokens\n- Pulls the specified maxLTV for this strategyId and underlying token combination\n- Ensures that `underlyingTokenValue * maxLTV > debtValue`\n\nBut there is no check to ensure that this `strategyId` value corresponds to the strategy the user is actually invested in, as we can see the `reducePosition()` function:\n```solidity\nfunction reducePosition(\n    uint256 strategyId,\n    address collToken,\n    uint256 collAmount\n) external {\n    doWithdraw(collToken, collAmount);\n    doRefund(collToken);\n    _validateMaxLTV(strategyId);\n}\n```\nHere is a quick proof of concept to explain the risk:\n- Let's say a user deposits 1000 DAI as their underlying collateral.\n- They are using a risky strategy (let's call it strategy 911) which requires a maxLTV of 2X (ie `maxLTV[911][DAI] = 2e5`)\n- There is another safer strategy (let's call it strategy 411) which has a maxLTV of 5X (ie `maxLTV[411][DAI] = 4e5`)\n- The user takes the max loan from the risky strategy, borrowing $2000 USD of value. \n- They are not allowed to take any more loans from that strategy, or remove any of their collateral.\n- Then, they call `reducePosition()`, withdrawing 1600 DAI and entering `411` as the strategyId. \n- The `_validateMaxLTV` check will happen on `strategyId = 411`, and will pass, but the result will be that the user now has only 400 DAI of underlying collateral protecting $2000 USD worth of the risky strategy, violating the LTV.\n\n## Impact\n\nUsers can get around the specific LTVs and create significantly higher leverage bets than the protocol has allowed. This could cause the protocol to get underwater, as the high leverage combined with risky assets could lead to dramatic price swings without adequate time for the liquidation mechanism to successfully protect solvency.\n\n## Code Snippet\n\nhttps://github.com/sherlock-audit/2023-02-blueberry/blob/main/contracts/spell/IchiVaultSpell.sol#L266-L274\n\nhttps://github.com/sherlock-audit/2023-02-blueberry/blob/main/contracts/spell/IchiVaultSpell.sol#L101-L113\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nSince the collateral a position holds will always be the vault token of the strategy they have used, you can validate the `strategyId` against the user's collateral, as follows:\n\n```solidity\naddress positionCollToken = bank.positions(bank.POSITION_ID()).collToken;\naddress positionCollId = bank.positions(bank.POSITION_ID()).collId;\naddress unwrappedCollToken = IERC20Wrapper(positionCollToken).getUnderlyingToken(positionCollId);\nrequire(strategies[strategyId].vault == unwrappedCollToken, \"wrong strategy\");\n```",
+    "contest_id": "41",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/41",
+    "contest_prize_txt": "50000 USDC",
+    "finders_count": 7,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 4,
+    "github_link": "https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/129",
+    "id": "6642",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "cergyk"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "8olidity"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Ch\\_301"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "rbserver"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Jeiwan"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "obront"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "carrot"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Missing-Logic"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Data Validation"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "32",
+    "protocol_name": "Blueberry",
+    "protocols_protocol": {
+      "name": "Blueberry",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Leveraged Farming"
+          },
+          "score": 1
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "h-5-users-can-get-around-maxltv-because-of-lack-of-strategyid-validation-sherlock-blueberry-blueberry-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Blueberry",
+    "summary": "\nThis bug report is about an issue in the IchiVaultSpell.sol contract, which is part of the Sherlock Audit 2023-02-blueberry-judging project. The issue is that users are able to exceed their maximum Loan-to-Value (LTV) ratio by entering an arbitrary strategyId when calling the `reducePosition()` function. This means that users can take out loans with higher leverage than the protocol allows. \n\nThe `reducePosition()` function removes some of the user's underlying token from the vault, increasing the LTV of any loans they have taken. The `_validateMaxLTV(strategyId)` function is called to ensure they remain compliant with their strategy's specified LTV. This function pulls the position's total debt value, the position's total value of underlying tokens, and the specified maxLTV for the strategyId and underlying token combination, and ensures that `underlyingTokenValue * maxLTV > debtValue`. \n\nHowever, there is no check to ensure that the strategyId value corresponds to the strategy the user is actually invested in. This means that users can enter any strategyId they want, and if the maxLTV for that strategy is higher than their current LTV, the check will pass and they will be able to exceed the LTV for their real strategy.\n\nThe impact of this vulnerability is that users can get around the specific LTVs and create significantly higher leverage bets than the protocol has allowed. This could cause the protocol to get underwater, as the high leverage combined with risky assets could lead to dramatic price swings without adequate time for the liquidation mechanism to successfully protect solvency.\n\nThe recommendation is to validate the strategyId against the user's collateral, by requiring that `strategies[strategyId].vault == unwrappedCollToken`. This would ensure that users cannot enter a strategyId that does not correspond to their current strategy.",
+    "title": "H-5: Users can get around MaxLTV because of lack of strategyId validation"
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "entry_id": "business_logic/state_update_ordering#5937",
+  "category": "business_logic",
+  "subcategory": "state_update_ordering",
+  "vulnerability_pattern": "Conditional state update skipped before reward calculation, causing distribution to use stale accumulator values depending on input ordering",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Users are underpaid rewards because reward-per-share accumulator is not refreshed, so distribution uses an outdated accumulated value",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "claimRewards(address _recipient, bytes[] _blsPubKeys)",
+    "steps": [
+      "Caller provides a list of keys where the first key does not satisfy the gating condition for refreshing reward state (e.g., first key is inactive / no longer part of the reward source set).",
+      "Because the gating condition fails, the function skips the state-refresh path that would fetch new rewards and update the global per-share accumulator.",
+      "The loop still processes subsequent keys and calls the reward distribution routine, which computes payout using the stale accumulator value.",
+      "Caller receives less ETH rewards than they are eligible for at that moment (underpayment persists until a later call triggers the accumulator update)."
+    ],
+    "code_snippet": "if (i == 0 && !Syndicate(payable(liquidStakingNetworkManager.syndicate())).isNoLongerPartOfSyndicate(_blsPubKeys[i])) {\n    _claimFundsFromSyndicateForDistribution(\n        liquidStakingNetworkManager.syndicate(),\n        _blsPubKeys\n    );\n    updateAccumulatedETHPerLP();\n}\n...\n_distributeETHRewardsToUserForToken(msg.sender, address(token), token.balanceOf(msg.sender), _recipient);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Reward distribution uses a cached/global accumulator (e.g., accumulatedETHPerLPShare) that must be updated prior to payout to reflect newly unlocked rewards",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Caller can choose ordering/content of the input list such that the first element fails the update gate while later elements still proceed to distribution",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "There exist unlocked/claimable rewards not yet incorporated into the accumulator at the time of the call, making a stale accumulator value materially lower than the correct value",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The function refreshes reward state (claim + accumulator update) only inside a conditional block tied to i==0 and a status check on the first key.",
+    "When that condition is false, the function still proceeds to distribute rewards for each key, but without updating the accumulator first.",
+    "Reward payout logic that depends on an accumulator will underpay when the accumulator is stale relative to the true unlocked rewards.",
+    "Because the caller controls the key list ordering, they can unintentionally (or adversarially) trigger the stale-path by putting an inactive key first, leading to consistent underpayment until a later call updates state."
+  ],
+  "metadata": {
+    "solodit_id": "5937",
+    "source_link": "https://code4rena.com/reports/2022-11-stakehouse",
+    "quality_score": 5,
+    "tags": [
+      "Don't update state"
+    ],
+    "ingested_at": "2026-02-18T18:48:33.500370+00:00",
+    "title": "[M-29] User receives less rewards than they are eligible for if first passed BLS key is inactive",
+    "impact": "MEDIUM"
+  }
+}

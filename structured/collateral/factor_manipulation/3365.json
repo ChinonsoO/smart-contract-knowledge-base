@@ -1,0 +1,58 @@
+{
+  "entry_id": "collateral/factor_manipulation#3365",
+  "category": "collateral",
+  "subcategory": "factor_manipulation",
+  "vulnerability_pattern": "Reserve/fee buffer excluded from accounting but still included in borrowable liquidity, allowing borrowers to drain the protected buffer via normal lending flows",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Protocol reserve (liquidity backstop/compensation buffer) can be lent out and effectively removed from its intended protected role, increasing insolvency/illiquidity risk",
+    "date": "2022-08",
+    "severity": "MEDIUM",
+    "entry_function": "lendTo(address account, uint amt)",
+    "steps": [
+      "A vault maintains a reserve/buffer that is excluded from totalAssets() so LP redemptions cannot withdraw it.",
+      "A borrower with sufficient collateral/healthy account requests a borrow via the lending entry point.",
+      "The lending function transfers underlying to the borrower without ensuring post-transfer on-hand liquidity remains above the reserve amount.",
+      "In the worst case, repeated borrowing drains all on-hand underlying, including the reserve/buffer intended to remain preserved."
+    ],
+    "code_snippet": "function lendTo(address account, uint amt)\n    external\n    whenNotPaused\n    accountManagerOnly\n    returns (bool isFirstBorrow)\n{\n    updateState();\n    isFirstBorrow = (borrowsOf[account] == 0);\n\n    uint borrowShares;\n    require((borrowShares = convertAssetToBorrowShares(amt)) != 0, \"ZERO_BORROW_SHARES\");\n    totalBorrowShares += borrowShares;\n    borrowsOf[account] += borrowShares;\n\n    borrows += amt;\n    asset.safeTransfer(account, amt);\n    return isFirstBorrow;\n}\n\nfunction totalAssets() public view override returns (uint) {\n    return asset.balanceOf(address(this)) + getBorrows() - getReserves();\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Borrow must be executed through an authorized caller (accountManagerOnly) on behalf of the borrower",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Borrower must maintain sufficient collateral/health to be allowed to borrow up to the available on-hand assets",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "STATE",
+      "condition": "Contract must not be paused (whenNotPaused) and must hold underlying liquidity including the reserve at the time of borrowing",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The system intentionally excludes the reserve from totalAssets() so LP withdrawals cannot extract the buffer.",
+    "The borrowing flow increases borrows and immediately transfers underlying from the vault without any check that reserves remain untouched.",
+    "Because the transfer draws from the same on-hand balance that contains the reserve, allowed borrowers can consume the reserve as part of normal borrowing.",
+    "Draining the reserve removes the intended liquidity backstop/compensation pool and can leave the protocol illiquid when reserves are needed."
+  ],
+  "metadata": {
+    "solodit_id": "3365",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Lending Pool",
+      "Protocol Reserve"
+    ],
+    "ingested_at": "2026-02-18T18:53:42.193604+00:00",
+    "title": "M-9: Protocol Reserve Within A LToken Vault Can Be Lent Out",
+    "impact": "MEDIUM"
+  }
+}

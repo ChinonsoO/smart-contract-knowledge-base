@@ -1,0 +1,63 @@
+{
+  "entry_id": "business_logic/incorrect_state_transition#5826",
+  "category": "business_logic",
+  "subcategory": "incorrect_state_transition",
+  "vulnerability_pattern": "Premature information disclosure enables a privileged actor to manipulate the auction state transition (reveal/finalize) and inject strategic orders, causing an incorrect clearing state that violates intended reserve/price guarantees",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Buyers may pay a higher clearing price than expected; reserve/price guarantees become unreliable, reducing market trust and potentially causing economic overpayment.",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "bid()",
+    "steps": [
+      "Seller creates a sealed-bid auction where bids are encrypted to the seller's public key, enabling the seller to decrypt and learn bid prices before reveal/finalization.",
+      "After observing the highest bid prices, seller (or an alternate wallet not blocked by the simple address check) submits an additional strategic bid designed to shift the clearing price upward (wash-bid just below optimal).",
+      "When the auction ends, seller finalizes using a chosen ordering/selection of bids such that the new marginal bid sets a higher clearing price than would have occurred without the seller's intervention.",
+      "Optionally, if bids are unsatisfactory, seller refuses to reveal the private key / refuses to honor the reveal step, preventing normal state progression and undermining the auction outcome."
+    ],
+    "code_snippet": "function testAuctionSellerIncreasesClearing() public {\n    bool sellerIncreases = true;\n    (uint256 sellerBeforeQuote, uint256 sellerBeforeBase) = seller.balances();\n    uint256 aid = seller.createAuction(\n        baseToSell, reserveQuotePerBase, minimumBidQuote, startTime, endTime, unlockTime, unlockEnd, cliffPercent\n    );\n    bidder1.setAuctionId(aid);\n    bidder2.setAuctionId(aid);\n    bidder1.bidOnAuctionWithSalt(9 ether, 18e6, \"bidder1\");\n    bidder2.bidOnAuctionWithSalt(1 ether, 1e6, \"bidder2\");\n    uint256[] memory bidIndices = new uint[](2);\n    bidIndices[0] = 0;\n    bidIndices[1] = 1;\n    uint128 expectedClearingPrice = 1e6;\n    if (sellerIncreases){\n        //seller's altnerate wallet\n        bidder3.setAuctionId(aid);\n        bidder3.bidOnAuctionWithSalt(1 ether, 2e6, \"seller\");\n        bidIndices = new uint[](3);\n        bidIndices[0] = 0;\n        bidIndices[1] = 2;\n        bidIndices[2] = 1;\n        expectedClearingPrice = 2e6;\n    }\n    vm.warp(endTime + 1);\n    seller.finalize(bidIndices, 1 ether, expectedClearingPrice);\n    AuctionData memory data = auction.getAuctionData(aid);\n    emit log_named_uint(\"lowestBase\", data.lowestBase);\n    emit log_named_uint(\"lowestQuote\", data.lowestQuote);\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Seller can decrypt sealed bids before the reveal/finalize stage (bids encrypted to seller-controlled key), giving informational advantage over other participants.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Protocol allows seller to participate as a bidder via another address (only same-address check exists), enabling seller-originated bids that affect clearing price computation.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Seller can submit additional bids after learning competitors' prices but before auction end/finalization (must occur within bidding window prior to finalize).",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Seller is willing to trade off selling fewer base tokens for a higher per-unit clearing price (wash-bid may reduce fill but raise price).",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Because bids are encrypted to a seller-controlled key, the seller learns private bid values before other participants can react, breaking the sealed-bid fairness assumption.",
+    "With knowledge of the current bid curve, the seller can choose an additional bid that becomes the marginal bid, shifting the clearing price upward while still allowing the auction to clear.",
+    "A simple prohibition on bidding from the exact seller address does not prevent seller participation because the seller can use alternate addresses to submit bids.",
+    "The auction's state transition to the finalized clearing state becomes manipulable by the seller (via strategic late bidding and finalize selection), producing an incorrect/undesired clearing outcome that violates intended reserve/price expectations and can cause buyer overpayment and loss of trust."
+  ],
+  "metadata": {
+    "solodit_id": "5826",
+    "source_link": "https://code4rena.com/reports/2022-11-size",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T18:29:38.955283+00:00",
+    "title": "[M-05] Seller's ability to decrypt bids before reveal could result in a much higher clearing price than anticpated and make buyers distrust the system",
+    "impact": "MEDIUM"
+  }
+}

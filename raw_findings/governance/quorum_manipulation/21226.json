@@ -1,0 +1,178 @@
+{
+  "assignment": {
+    "category": "governance",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "governance.quorum_manipulation"
+    ],
+    "subcategory": "quorum_manipulation"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2023-06-tokensoft-judging/issues/41 \n\n## Found by \n0xDanielH, 0xDjango, 0xbranded, 0xlx, AkshaySrivastav, BenRai, Czar102, Musaka, VAD37, Yuki, caventa, dany.armstrong90, jah, jkoppel, kutugu, magellanXtrachev, ni8mare, p-tsanev, p12473, pengun, r0bert, stopthecap, twicek, y1cunhui\n## Summary\nThe \"voting power\" can be easily manipulated in the following contracts:\n- `ContinuousVestingMerkle`\n- `PriceTierVestingMerkle`\n- `PriceTierVestingSale_2_0`\n- `TrancheVestingMerkle`\n- `CrosschainMerkleDistributor`\n- `CrosschainContinuousVestingMerkle`\n- `CrosschainTrancheVestingMerkle`\n- All the contracts inheriting from the contracts listed above\n\nThis is caused by the public `initializeDistributionRecord()` function that can be recalled multiple times without any kind of access control:\n```solidity\n  function initializeDistributionRecord(\n    uint32 _domain, // the domain of the beneficiary\n    address _beneficiary, // the address that will receive tokens\n    uint256 _amount, // the total claimable by this beneficiary\n    bytes32[] calldata merkleProof\n  ) external validMerkleProof(_getLeaf(_beneficiary, _amount, _domain), merkleProof) {\n    _initializeDistributionRecord(_beneficiary, _amount);\n  }\n```\n\n## Vulnerability Detail\nThe `AdvancedDistributor` abstract contract which inherits from the `ERC20Votes`, `ERC20Permit` and `ERC20` contracts, distributes tokens to beneficiaries with voting-while-vesting and administrative controls. Basically, before the tokens are vested/claimed by a certain group of users, these users can use these ERC20 tokens to vote. These tokens are minted through the `_initializeDistributionRecord()` function:\n```solidity\n  function _initializeDistributionRecord(\n    address beneficiary,\n    uint256 totalAmount\n  ) internal virtual override {\n    super._initializeDistributionRecord(beneficiary, totalAmount);\n\n    // add voting power through ERC20Votes extension\n    _mint(beneficiary, tokensToVotes(totalAmount));\n  }\n```\nAs mentioned in the [Tokensoft Discord channel](https://discord.com/channels/812037309376495636/1130514276570906685/1130577295539707995) these ERC20 tokens minted are used to track an address's unvested token balance, so that other projects can utilize 'voting while vesting'.\n\nA user can simply call as many times as he wishes the `initializeDistributionRecord()` function with a valid merkle proof. With each call, the `totalAmount` of tokens will be minted. Then, the user simply can call `delegate()` and delegate those votes to himself, \"recording\" the inflated voting power.\n\n## Impact\nThe issue totally breaks the 'voting while vesting' design. Any DAO/project using these contracts to determine their voting power could be easily manipulated/exploited.\n\n## Code Snippet\n- https://github.com/sherlock-audit/2023-06-tokensoft/blob/main/contracts/contracts/claim/ContinuousVestingMerkle.sol#L43-L53\n- https://github.com/sherlock-audit/2023-06-tokensoft/blob/main/contracts/contracts/claim/PriceTierVestingMerkle.sol#L49-L59\n- https://github.com/sherlock-audit/2023-06-tokensoft/blob/main/contracts/contracts/claim/PriceTierVestingSale_2_0.sol#L91-L95\n- https://github.com/sherlock-audit/2023-06-tokensoft/blob/main/contracts/contracts/claim/TrancheVestingMerkle.sol#L39-L49\n- https://github.com/sherlock-audit/2023-06-tokensoft/blob/main/contracts/contracts/claim/abstract/CrosschainMerkleDistributor.sol#L46-L53\n\n## Tool used\nManual Review\n\n## Recommendation\nOnly allow users to call once the `initializeDistributionRecord()` function. Consider using a mapping to store if the function was called previously or not. Keep also in mind that fully vested and claimed users should not be able to call this function and if they do, the total amount of tokens that should be minted should be 0 or proportional/related to the amount of tokens that they have already claimed.\n\n\n\n## Discussion\n\n**cr-walker**\n\nGreat find! We need to preserve the ability to re-initialize distribution records (e.g. if a merkle root changes), so I believe something like this is the best fix:\n\n```\n  function _initializeDistributionRecord(\n    address beneficiary,\n    uint256 totalAmount\n  ) internal virtual override {\n    super._initializeDistributionRecord(beneficiary, totalAmount);\n\n    uint256 currentVotes = balanceOf(beneficiary);\n    uint256 newVotes = tokensToVotes(totalAmount);\n\n    if (currentVotes > newVotes) {\n      // reduce voting power through ERC20Votes extension\n      _burn(beneficiary, currentVotes - newVotes);\n    } else if (currentVotes < newVotes) {\n      // increase voting power through ERC20Votes extension\n      _mint(beneficiary, newVotes - currentVotes);\n    }\n  }\n  ```\n\n**cr-walker**\n\nFixed: https://github.com/SoftDAO/contracts/pull/9",
+    "contest_id": "100",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/100",
+    "contest_prize_txt": "14000 USDC",
+    "finders_count": 24,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 3.0000000000000004,
+    "github_link": "https://github.com/sherlock-audit/2023-06-tokensoft-judging/issues/41",
+    "id": "21226",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Czar102"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ni8mare"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "y1cunhui"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "twicek"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "dany.armstrong90"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "jah"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xDjango"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xDanielH"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "r0bert"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "caventa"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xbred"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xlx"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "magellanXtrachev"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "AkshaySrivastav"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "VAD37"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "p-tsanev"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Yuki"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "p12473"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "kutugu"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "jkoppel"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "stopthecap"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "pengun"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Musaka"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "BenRai"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Vote"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "996",
+    "protocol_name": "Tokensoft",
+    "protocols_protocol": {
+      "name": "Tokensoft",
+      "protocols_protocolcategoryscore": []
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "h-1-votes-balance-can-be-increased-indefinitely-in-multiple-contracts-sherlock-none-tokensoft-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": null,
+    "summary": "\nThis bug report discusses an issue found in several contracts related to the Tokensoft project. It was found by a group of independent auditors, and the issue is that the \"voting power\" can be easily manipulated. This is caused by a public `initializeDistributionRecord()` function that can be recalled multiple times without any kind of access control. The function is used to mint tokens to beneficiaries with voting-while-vesting and administrative controls, but it can be abused to increase a user's voting power indefinitely. This issue completely breaks the 'voting while vesting' design, and any DAO/project using these contracts to determine their voting power could be easily manipulated/exploited. \n\nThe recommended fix is to only allow users to call the `initializeDistributionRecord()` function once. A mapping should be used to store if the function was called previously or not, and fully vested and claimed users should not be able to call this function. If they do, the total amount of tokens that should be minted should be 0 or proportional/related to the amount of tokens that they have already claimed. This fix was implemented in a pull request on the SoftDAO Github repository.",
+    "title": "H-1: \"Votes\" balance can be increased indefinitely in multiple contracts"
+  }
+}

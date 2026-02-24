@@ -1,0 +1,139 @@
+{
+  "assignment": {
+    "category": "reentrancy",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "reentrancy.cross_contract_reentrancy"
+    ],
+    "subcategory": "cross_contract_reentrancy"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\n<https://github.com/code-423n4/2022-12-caviar/blob/0212f9dc3b6a418803dbfacda0e340e059b8aae2/src/Pair.sol#L95><br>\n<https://github.com/code-423n4/2022-12-caviar/blob/0212f9dc3b6a418803dbfacda0e340e059b8aae2/src/Pair.sol#L137><br>\n<https://github.com/code-423n4/2022-12-caviar/blob/0212f9dc3b6a418803dbfacda0e340e059b8aae2/src/Pair.sol#L172><br>\n<https://github.com/code-423n4/2022-12-caviar/blob/0212f9dc3b6a418803dbfacda0e340e059b8aae2/src/Pair.sol#L203>\n\nCurrent implementation of functions `add`, `remove`, `buy` and `sell` first transfer fractional tokens, and then base tokens.\n\nIf this base token is ERC777 (extension of ERC20), we can call this function without updating the base token balance, but updating the fractional token balance.\n\n### Impact\n\nAllows to drain funds of a pairs which implements an ERC-777 token.\n\n### Proof of Concept\n\n```diff\nfunction buy(uint256 outputAmount, uint256 maxInputAmount) public payable returns (uint256 inputAmount) {\n    // *** Checks *** //\n\n    // check that correct eth input was sent - if the baseToken equals address(0) then native ETH is used\n    require(baseToken == address(0) ? msg.value == maxInputAmount : msg.value == 0, \"Invalid ether input\");\n\n    // calculate required input amount using xyk invariant\n+   @audit Use current balances\n    inputAmount = buyQuote(outputAmount);\n\n    // check that the required amount of base tokens is less than the max amount\n    require(inputAmount <= maxInputAmount, \"Slippage: amount in\");\n\n    // *** Effects *** //\n+   @audit Modifies just fractional balance\n    // transfer fractional tokens to sender\n    _transferFrom(address(this), msg.sender, outputAmount);\n\n    // *** Interactions *** //\n\n    if (baseToken == address(0)) {\n        // refund surplus eth\n        uint256 refundAmount = maxInputAmount - inputAmount;\n        if (refundAmount > 0) msg.sender.safeTransferETH(refundAmount);\n    } else {\n\n        // transfer base tokens in\n+       @audit If an ERC-777 token is used, we can re call buy function with the same balance of base token, but with different fractional balance\n        ERC20(baseToken).safeTransferFrom(msg.sender, address(this), inputAmount);\n\n    }\n    emit Buy(inputAmount, outputAmount);\n}\n```\n\n```solidity\nfunction buyQuote(uint256 outputAmount) public view returns (uint256) {\n    return (outputAmount * 1000 * baseTokenReserves()) / ((fractionalTokenReserves() - outputAmount) * 997);\n}\n```\n\nThe buy quote is used to calculate the amount of fractional token that the user will receive, and it should be less/equal to **maxInputAmount** sent by parameter in order to achieve a successful execution of function buy.\n\nCurrent buy quote can be mathematically expressed as: $\\frac{outputAmount \\times 1000 \\times baseTokenReserves}{fractionalTokenReserves - outPutAmount} \\times 997$.\n\nThen, about sales\n\n```diff\nfunction sell(uint256 inputAmount, uint256 minOutputAmount) public returns (uint256 outputAmount) {\n    // *** Checks *** //\n\n    // calculate output amount using xyk invariant\n    outputAmount = sellQuote(inputAmount);\n\n    // check that the outputted amount of fractional tokens is greater than the min amount\n    require(outputAmount >= minOutputAmount, \"Slippage: amount out\");\n\n    // *** Effects *** //\n\n    // transfer fractional tokens from sender\n+   //@audit fractional balance is updated\n    _transferFrom(msg.sender, address(this), inputAmount);\n\n    // *** Interactions *** //\n\n    if (baseToken == address(0)) {\n        // transfer ether out\n        msg.sender.safeTransferETH(outputAmount);\n    } else {\n        // transfer base tokens out\n+       @audit If an ERC-777 token is used, we can re call sell function with the same balance of base token, but with different fractional balance.\n        ERC20(baseToken).safeTransfer(msg.sender, outputAmount);\n    }\n\n    emit Sell(inputAmount, outputAmount);\n}\n```\n\n```function sellQuote(uint256 inputAmount) public view returns (uint256) {\n    uint256 inputAmountWithFee = inputAmount * 997;\n    return (inputAmountWithFee * baseTokenReserves()) / ((fractionalTokenReserves() * 1000) + inputAmountWithFee);\n}\n```\n\nCurrent sellQuote function can be expressed mathematically as:\n\n$inputAmount = \\frac{inputAmount \\times 997 \\times baseTokenReserves}{fractionalTokenReserves \\times 1000 + inputAmountWithFee}$\n\nThen we can think next scenario to drain a pair which use an ERC-777 token as base token:\n\n1.  Let's suppose the pair has 1000 base tokens(BT777) and 1000 Fractional reserve tokens (FRT)\n2.  The attacker call buy function, all with next inputs:\n    *   outputAmount = 50\n    *   maxInputAmount = 80\n3.  The attacker implements a hook, that will be executed 6 times (using a counter inside a malicus contract) when a transfer is done, and call the buy function. After this 6 times the malicious contract is call again, but this times calls the sell function, doing a huge sell for the fractional reserve token obtained.\n\nA simulation of this attack can be visualized in next table\n\n| Operation      | outputAmount (FRT) | maxInputAmount (BT777) | BT777 reserve | FRT reserve | inputAmount (BT777 to pay) | inputAmount < maxInputAmount |\n| :------------- | ------------------ | ---------------------- | ------------- | ----------- | -------------------------- | ---------------------------: |\n| Attaker buy 1  | 50                 | 80                     | 1000          | 1000        | 52                         |                         TRUE |\n| Callback buy 2 | 50                 | 80                     | 1000          | 950         | 55                         |                         TRUE |\n| Callback buy 3 | 50                 | 80                     | 1000          | 900         | 59                         |                         TRUE |\n| Callback buy 4 | 50                 | 80                     | 1000          | 850         | 62                         |                         TRUE |\n| Callback buy 5 | 50                 | 80                     | 1000          | 800         | 66                         |                         TRUE |\n| Callback buy 6 | 50                 | 80                     | 1000          | 750         | 71                         |                         TRUE |\n| Callback buy 7 | 50                 | 80                     | 1000          | 700         | 77                         |                         TRUE |\n\nThe result of this operation is that the attaker/malicious contract has 350 FRT, while BT777 reserve still has 1000 and FRT reserve has 650 tokens. The success execution needs that the attacker pays 442 BT777 eventually.\n\nTo do this, the last operation of the malicious contract is calling sell function\n\n| Operation    | inputAmount(BT777) | minOutputAmount | BT777 reserve | FRT reserve | outputAmount (BT777 to receive) | outputAmount > minOutputAmount |\n| :----------- | ------------------ | --------------- | ------------- | ----------- | ------------------------------- | -----------------------------: |\n| calback Sell | 350                | 442             | 1000          | 650         | 536                             |                           TRUE |\n\nThe result is that the attacker now controls 536 BT777, the attacker use this balance to pay the debt of 442 BT77, with a profit of 94 BT77 tokens.\n\n### Recommended Mitigation steps\n\nAdd openzeppelin nonReentrant modifier to mentioned functions, or state clear in the documentation that this protocol should not be used with ERC777 tokens.\n\n**[outdoteth (Caviar) acknowledged and commented](https://github.com/code-423n4/2022-12-caviar-findings/issues/343#issuecomment-1372238278):**\n > Technically valid, though we don't intend to support erc777 tokens.\n\n\n\n***\n\n",
+    "contest_id": "193",
+    "contest_link": "https://code4rena.com/contests/2022-12-caviar-contest",
+    "contest_prize_txt": "$36,500 USDC",
+    "finders_count": 10,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 5,
+    "github_link": "https://github.com/code-423n4/2022-12-caviar-findings/issues/343",
+    "id": "6096",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "cozzetti"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "cccz"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "minhquanym"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "koxuan"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "gzeon"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Lambda"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "KingNFT"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "carlitox477"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "rvierdiiev"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "9svR6w"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Reentrancy"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "76",
+    "protocol_name": "Caviar",
+    "protocols_protocol": {
+      "name": "Caviar",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Indexes"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "h-01-reentrancy-in-buy-function-for-erc777-tokens-allows-buying-funds-with-considerable-discount-code4rena-caviar-caviar-contest-git",
+    "source_link": "https://code4rena.com/reports/2022-12-caviar",
+    "sponsor_link": "https://twitter.com/caviarAMM",
+    "sponsor_name": "Caviar",
+    "summary": "\nThis bug report is about a vulnerability in the functions ```add```, ```remove```, ```buy``` and ```sell``` of the code-423n4/2022-12-caviar repository. These functions first transfer fractional tokens, then base tokens, and if the base token is an ERC777 token, this function can be called repeatedly without updating the base token balance, allowing the attacker to drain funds of a pair. \n\nTo illustrate this attack, an example is given where the pair has 1000 base tokens (BT777) and 1000 fractional reserve tokens (FRT). The attacker calls the buy function with the parameters outputAmount = 50 and maxInputAmount = 80, and implements a hook that will be executed 6 times when a transfer is done. After the 6 calls, the malicious contract calls the sell function with the inputAmount = 350 and minOutputAmount = 442. The result is that the attacker now controls 536 BT777, which can be used to pay the debt of 442 BT77 and make a profit of 94 BT77 tokens.\n\nTo mitigate this vulnerability, the openzeppelin nonReentrant modifier should be added to the mentioned functions, or it should be clearly stated in the documentation that this protocol should not be used with ERC777 tokens.",
+    "title": "[H-01] Reentrancy in buy function for ERC777 tokens allows buying funds with considerable discount"
+  }
+}

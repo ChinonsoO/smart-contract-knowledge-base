@@ -1,0 +1,59 @@
+{
+  "entry_id": "business_logic/incorrect_accounting#24318",
+  "category": "business_logic",
+  "subcategory": "incorrect_accounting",
+  "vulnerability_pattern": "Incorrect accounting due to unit/decimal mismatch in oracle price computation, returning a value in the wrong denomination because of an extra or missing conversion factor",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Healthy positions can be liquidated because LP collateral is undervalued by returning LP price in ETH terms instead of USD",
+    "date": "2023-07",
+    "severity": "HIGH",
+    "entry_function": "CurveTricryptoOracle#getPrice",
+    "steps": [
+      "Oracle computes an LP token price using underlying token prices and virtualPrice, intending to output a USD-denominated value.",
+      "The result is then divided by `ethPrice`, unintentionally converting the computed USD value into an ETH-denominated value (or otherwise applying an incorrect unit conversion).",
+      "Downstream components consume the undervalued LP price as USD collateral value, reducing perceived collateralization.",
+      "Positions that are actually over-collateralized are flagged as under-collateralized and liquidated based on the incorrect accounting."
+    ],
+    "code_snippet": "(lpPrice(\n    virtualPrice,\n    base.getPrice(tokens[1]),\n    ethPrice,\n    base.getPrice(tokens[0])\n) * 1e18) / ethPrice;"
+  },
+  "constraints": [
+    {
+      "type": "ECONOMIC",
+      "condition": "The protocol must rely on this oracle output as a USD price for collateral valuation, health checks, or liquidation thresholds.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "STATE",
+      "condition": "There must exist open positions using the affected Curve TriCrypto LP as collateral (or otherwise depending on its oracle price).",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "No special privileges are needed by an attacker; the issue manifests during normal reads/usage of the oracle price.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The computation calls `lpPrice(...)` and then multiplies by `1e18` followed by a division by `ethPrice`, which is a conversion step.",
+    "If `lpPrice(...)` is already in USD (as the finding asserts), dividing by ETH/USD converts the result into ETH units, creating a denomination mismatch versus expected USD.",
+    "Using the wrong denomination for collateral pricing leads to systematic undervaluation (or misvaluation) of LP collateral when interpreted as USD.",
+    "Undervalued collateral reduces computed collateral ratios and can trigger liquidations for positions that are actually healthy, producing a high-severity business-logic accounting failure."
+  ],
+  "metadata": {
+    "solodit_id": "24318",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Decimals",
+      "Oracle",
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T18:17:27.126957+00:00",
+    "title": "H-3: CurveTricryptoOracle#getPrice contains math error that causes LP to be priced completely wrong",
+    "impact": "HIGH"
+  }
+}

@@ -1,0 +1,185 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="initialization" subcategory="reinitialization">
+  <vulnerability category="initialization" subcategory="reinitialization">
+    <pattern>Use of initializer instead of onlyInitializing in inheritable utility contracts</pattern>
+    <exploit>
+      <protocol>Rolla</protocol>
+      <loss>N/A (Initialization failure)</loss>
+      <date>2022-03</date>
+      <severity>HIGH</severity>
+      <entry_function>initializeEIP712</entry_function>
+      <steps>
+        <step index="1">Deploy concrete upgradeable contract inheriting EIP712MetaTransaction</step>
+        <step index="2">Call initialization function on the concrete contract (setting _initializing = true)</step>
+        <step index="3">Concrete initializer invokes EIP712MetaTransaction.initializeEIP712()</step>
+        <step index="4">The initializer modifier checks _initializing &amp;&amp; !isConstructor() and reverts</step>
+        <step index="5">Transaction fails preventing EIP712 domain setup and meta-transaction functionality</step>
+      </steps>
+      <code_snippet>function initializeEIP712(string memory _name, string memory _version)
+    public
+    initializer
+{
+    name = _name;
+    version = _version;
+    __EIP712_init(_name, _version);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Contract inherits from Initializable and uses _initializing state variable</precondition>
+      <precondition type="access" level="REQUIRED">Initialization occurs through proxy deployment (non-constructor context)</precondition>
+      <precondition type="state" level="REQUIRED">Parent contract function uses initializer modifier while child calls it during active initialization</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">EIP712MetaTransaction is designed as an inheritable utility contract for EIP712 meta-transactions</step>
+      <step index="2">Using initializer modifier creates a conflict when called during parent initialization due to reentrancy protection</step>
+      <step index="3">During initialization, _initializing flag is true, causing initializer modifier to require constructor context to avoid revert</step>
+      <step index="4">Proxy deployments operate outside constructor context, triggering the revert condition in the nested initializer check</step>
+      <step index="5">Solution requires replacing initializer with onlyInitializing to permit execution during active initialization context</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>1684</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-03-rolla</source_link>
+      <quality_score>5</quality_score>
+      <tags>Initializer, initializer modifier, onlyInitializing modifier</tags>
+      <ingested_at>2026-02-19T00:58:42.846803+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="initialization" subcategory="reinitialization">
+    <pattern>Reentrancy during initialization allowing state slot overwrite</pattern>
+    <exploit>
+      <protocol>Holograph</protocol>
+      <loss>Potential unauthorized asset transfer / Rugpull vector</loss>
+      <date>2022-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>HolographFactory.deployHolographableContract</entry_function>
+      <steps>
+        <step index="1">Attacker deploys malicious source contract containing a reentrant init function that stores the caller and reenters the holographer</step>
+        <step index="2">Factory creates new holographable token triggering initialization which delegates to an enforcer contract</step>
+        <step index="3">Enforcer makes external call to source contract's init function before the initialized flag is set</step>
+        <step index="4">Source contract reenters the Holographer.init function and overwrites critical storage slots including _holographSlot</step>
+        <step index="5">Compromised token treats attacker-controlled addresses as privileged bridge/operator enabling unauthorized transfers</step>
+      </steps>
+      <code_snippet>function init(bytes memory initPayload) external returns(bytes4) {
+    assembly {
+        sstore(holographer.slot, caller())
+    }
+    bytes memory initCode = abi.encode(abi.encode(uint32(1), address(this), bytes32(&quot;0xabc&quot;), address(this)), bytes(&quot;0x0&quot;)); 
+    holographer.call(abi.encodeWithSignature(&quot;init(bytes)&quot;, initCode));
+    return InitializableInterface.init.selector;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Initialization completion flag is set after external contract call</precondition>
+      <precondition type="access" level="REQUIRED">Attacker controls code executed during the initialization phase (source contract init)</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">Critical storage slots (admin, implementation, registry) remain writable during reentrant calls</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The initialization routine delegates execution to an enforcer contract which makes an external call to the source contract</step>
+      <step index="2">The initialized flag is not set before this external call, leaving the contract in a vulnerable intermediate state</step>
+      <step index="3">The source contract exploits this timing window by reentering the initialization function to overwrite the _holographSlot storage variable</step>
+      <step index="4">By controlling the _holographSlot address, the attacker can return arbitrary bridge and operator addresses from getBridge() and getOperator()</step>
+      <step index="5">This allows the attacker to bypass allowance requirements and perform unauthorized transfers of holographed tokens</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5603</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-10-holograph</source_link>
+      <quality_score>4</quality_score>
+      <tags>Initialization</tags>
+      <ingested_at>2026-02-19T00:59:15.228610+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="initialization" subcategory="reinitialization">
+    <pattern>Missing Zero-Address Validation for Critical Dependencies in Initialization</pattern>
+    <exploit>
+      <protocol>Juicebox</protocol>
+      <loss>State manipulation (arbitrary creditsOf assignment), potential unauthorized minting privileges</loss>
+      <date>2022-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>initialize</entry_function>
+      <steps>
+        <step index="1">Attacker calls initialize with _store=address(0) and empty/default parameters (empty strings, zero address, empty arrays, false flags) to bypass all conditional storage write operations</step>
+        <step index="2">Attacker gains contract ownership via _transferOwnership executed at the end of initialization</step>
+        <step index="3">Attacker invokes didPay with crafted data to arbitrarily increase creditsOf mapping for target addresses without interacting with the zero-address store</step>
+        <step index="4">Attacker re-initializes the contract with a valid non-zero _store address to restore normal functionality and conceal the state manipulation</step>
+      </steps>
+      <code_snippet>function initialize(
+    uint256 _projectId,
+    IJBDirectory _directory,
+    string memory _name,
+    string memory _symbol,
+    IJBFundingCycleStore _fundingCycleStore,
+    string memory _baseUri,
+    IJBTokenUriResolver _tokenUriResolver,
+    string memory _contractUri,
+    JB721PricingParams memory _pricing,
+    IJBTiered721DelegateStore _store,
+    JBTiered721Flags memory _flags
+  ) public override {
+    require(address(this) != codeOrigin);
+    require(address(store) == address(0));
+    JB721Delegate._initialize(_projectId, _directory, _name, _symbol);
+    fundingCycleStore = _fundingCycleStore;
+    store = _store;
+    // ... conditional store calls skipped when _store is zero address
+    _transferOwnership(msg.sender);
+  }</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Contract must be in uninitialized state (existing store address equals zero)</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must execute initialize transaction before legitimate deployer/owner</precondition>
+      <precondition type="state" level="REQUIRED">Initialization function lacks explicit validation that _store parameter is not zero address</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Target state variables (creditsOf) are modifiable through functions that do not depend on the store contract</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The initialization function contains a guard (require(address(store) == address(0))) to prevent re-initialization but fails to validate that the input _store parameter is non-zero</step>
+      <step index="2">By passing address(0) as _store alongside empty/default values for other parameters, all conditional store interactions (recordSetBaseUri, recordAddTiers, etc.) are bypassed without reverting</step>
+      <step index="3">Ownership transfer executes unconditionally at the end of initialization, granting the attacker administrative privileges over the contract</step>
+      <step index="4">The attacker can manipulate isolated storage variables like creditsOf through entry points such as didPay that operate independently of the uninitialized store dependency</step>
+      <step index="5">The contract permits subsequent re-initialization with a valid _store address, allowing the attacker to restore normal operation while retaining the manipulated state</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5808</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-10-juicebox</source_link>
+      <quality_score>4</quality_score>
+      <tags>Initialization</tags>
+      <ingested_at>2026-02-19T01:00:03.922386+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="initialization" subcategory="reinitialization">
+    <pattern>Missing initializer modifier on upgradeable contract initialization function allowing reinitialization</pattern>
+    <exploit>
+      <protocol>The Graph</protocol>
+      <loss>Potential draining of all escrowed GRT tokens</loss>
+      <date>2022-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>initialize</entry_function>
+      <steps>
+        <step index="1">Attacker compromises or gains direct access to the implementation contract bypassing the proxy pattern</step>
+        <step index="2">Attacker invokes the initialize function to overwrite critical state variables (controller/owner) with attacker-controlled addresses</step>
+        <step index="3">Attacker leverages new administrative privileges to approve maximum token allowance for malicious spender contracts</step>
+        <step index="4">Attacker drains all assets from the escrow contract to attacker-controlled addresses via approved transfers</step>
+      </steps>
+      <code_snippet>function initialize(address _controller) external onlyImpl {
+    Managed._initialize(_controller);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Attacker must have direct access to the implementation contract bypassing the proxy</precondition>
+      <precondition type="state" level="REQUIRED">Contract must allow reinitialization due to missing initializer modifier or equivalent initialization state lock</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">Contract must hold valuable assets that can be transferred or approved by the owner/governor role</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The initialize function lacks the initializer modifier which prevents multiple initializations in upgradeable contracts</step>
+      <step index="2">Implementation contracts in upgradeable proxy patterns exist as standalone contracts that can be called directly outside the proxy delegation context</step>
+      <step index="3">Without initialization guards, calling initialize overwrites the controller/owner state variable to an attacker-controlled address</step>
+      <step index="4">With ownership privileges, the attacker can approve unlimited token spending and transfer all escrowed assets to themselves</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6178</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-10-thegraph</source_link>
+      <quality_score>4</quality_score>
+      <tags>Initializer</tags>
+      <ingested_at>2026-02-19T01:00:52.484175+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

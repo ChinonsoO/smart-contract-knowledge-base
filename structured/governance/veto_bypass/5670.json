@@ -1,0 +1,65 @@
+{
+  "entry_id": "governance/veto_bypass#5670",
+  "category": "governance",
+  "subcategory": "veto_bypass",
+  "vulnerability_pattern": "Incomplete State Rollback on Governance Veto",
+  "exploit_instance": {
+    "protocol": "FrankenDAO",
+    "loss": "Reputation score inflation; malicious proposer retains undeserved community voting power bonuses after veto",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "veto(uint256 _proposalId)",
+    "steps": [
+      "Attacker submits proposal to governance contract, triggering increment of proposalsCreated counter in userCommunityScoreData",
+      "Proposal accumulates sufficient votes and transitions to Queued state, triggering increment of proposalsPassed counter",
+      "Guardian identifies proposal as malicious and invokes veto() to nullify the proposal",
+      "Veto function updates proposal state to vetoed but omits decrement operations for proposalsCreated and proposalsPassed counters",
+      "Attacker retains permanent reputation bonuses despite the proposal being vetoed, enabling reputation farming"
+    ],
+    "code_snippet": "function veto(uint256 _proposalId) external onlyGuardian {\n    Proposal storage proposal = proposals[_proposalId];\n    require(state(_proposalId) != ProposalState.Executed, \"Already executed\");\n    proposal.vetoed = true;\n    emit ProposalVetoed(_proposalId);\n    // Missing: decrement userCommunityScoreData[proposal.proposer].proposalsCreated\n    // Missing: decrement userCommunityScoreData[proposal.proposer].proposalsPassed\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Proposal must have reached Queued state to have incremented proposalsPassed counter",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Proposal must have been created and verified to have incremented proposalsCreated counter",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Caller must possess Guardian or veto authority role to execute veto function",
+      "required": false,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Proposal must have passed voting threshold to accrue proposalsPassed bonuses",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Governance protocols incentivize participation by tracking proposer reputation through metrics like proposalsCreated and proposalsPassed, which contribute to community voting power calculations",
+    "The veto mechanism serves as an emergency brake to nullify malicious or dangerous proposals that have successfully passed through the standard governance process",
+    "When a proposal is vetoed, the protocol intention is to completely neutralize all effects of that proposal, including any benefits or reputation gains accrued by the malicious proposer",
+    "The vulnerability arises from a state synchronization error where the veto function updates the proposal's vetoed flag but fails to reverse the accounting operations that incremented the proposer's reputation scores",
+    "This incomplete state transition allows attackers to farm reputation scores by submitting proposals that will be vetoed, undermining the integrity of the governance reputation system and potentially gaining undue influence in future votes"
+  ],
+  "metadata": {
+    "solodit_id": "5670",
+    "source_link": "https://github.com/sherlock-audit/2022-11-frankendao-judging/issues/9",
+    "quality_score": 4,
+    "tags": [
+      "Veto"
+    ],
+    "ingested_at": "2026-02-19T00:56:58.443271+00:00",
+    "title": "M-10: Veto function should decrease proposalsPassed (and possibly proposalsCreated)",
+    "impact": "MEDIUM"
+  }
+}

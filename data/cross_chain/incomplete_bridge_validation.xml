@@ -1,0 +1,342 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="cross_chain" subcategory="incomplete_bridge_validation">
+  <vulnerability category="cross_chain" subcategory="incomplete_bridge_validation">
+    <pattern>Cross-chain bridge fails to clear per-token transfer approvals during burn/mint or lock migration, allowing a previously-approved operator to seize the asset after it is re-materialized on another chain</pattern>
+    <exploit>
+      <protocol>Codehawks</protocol>
+      <loss>Attacker can steal ownership of a bridged lock/NFT (and thus its underlying value) from the recipient after it returns or appears on a chain where prior approvals persist</loss>
+      <date/>
+      <severity>HIGH</severity>
+      <entry_function>handleOutgoingRESDL(address,uint256,address)</entry_function>
+      <steps>
+        <step index="1">Attacker owns lockId and sets an approval for an alternate address they control (approved operator for that tokenId).</step>
+        <step index="2">Lock is bridged out via the bridge flow that calls handleOutgoingRESDL; the contract deletes lock ownership/state but does not delete the tokenId approval.</step>
+        <step index="3">Victim becomes owner of the same lockId when the lock is bridged/minted back on the original chain (or re-created on another chain).</step>
+        <step index="4">Previously-approved attacker-controlled operator calls transferFrom(victim, attacker, lockId) and steals the lock because the stale approval is still valid.</step>
+      </steps>
+      <code_snippet>function handleOutgoingRESDL(
+    address _sender,
+    uint256 _lockId,
+    address _sdlReceiver
+)
+    external
+    onlyCCIPController
+    onlyLockOwner(_lockId, _sender)
+    updateRewards(_sender)
+    updateRewards(ccipController)
+    returns (Lock memory)
+{
+    Lock memory lock = locks[_lockId];
+
+    delete locks[_lockId].amount;
+    delete lockOwners[_lockId];
+    balances[_sender] -= 1;
+
+    uint256 totalAmount = lock.amount + lock.boostAmount;
+    effectiveBalances[_sender] -= totalAmount;
+    effectiveBalances[ccipController] += totalAmount;
+
+    sdlToken.safeTransfer(_sdlReceiver, lock.amount);
+
+    emit OutgoingRESDL(_sender, _lockId);
+
+    return lock;
+}
+// Missing: delete tokenApprovals[_lockId];</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">A tokenId-specific approval (or equivalent operator allowance) is stored and remains set when the lock is bridged out and later re-instantiated/returned with the same tokenId.</precondition>
+      <precondition type="access" level="REQUIRED">Attacker controls an address that is approved for the specific tokenId (not necessarily an all-operator approval), enabling transferFrom without victim consent after victim becomes owner.</precondition>
+      <precondition type="timing" level="REQUIRED" inferred="true">Victim must bridge the lock back (or otherwise cause the lockId to exist again on a chain where the stale approval mapping is still present) before the attacker attempts the theft.</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">There is positive value to stealing the lock (e.g., underlying locked tokens/boost/rewards or resale value), making the attack profitable.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The outgoing bridge handler deletes ownership and some lock state but does not clear the per-token approval for the lockId.</step>
+      <step index="2">Per-token approvals allow the approved address to call transferFrom for that tokenId regardless of current owner, until cleared.</step>
+      <step index="3">After cross-chain transfer, the same lockId can be re-created and assigned to a new owner (the victim) while the stale approval entry still points to the attacker-controlled operator.</step>
+      <step index="4">The attacker then uses the still-valid approval to transfer the tokenId from the victim to themselves, stealing the bridged asset.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>29738</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Approve, Cross Chain</tags>
+      <ingested_at>2026-02-18T18:55:31.014266+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="cross_chain" subcategory="incomplete_bridge_validation">
+    <pattern>Bridge receive-hook is conditionally skipped due to missing/empty cross-chain payload, leaving transferred native assets unaccounted and withdrawable via unrelated contract features</pattern>
+    <exploit>
+      <protocol>Sherlock (Tapioca / LayerZero + Stargate integration)</protocol>
+      <loss>All rebalanced native ETH can be drained from the destination token contract balance</loss>
+      <date>2024-02</date>
+      <severity>HIGH</severity>
+      <entry_function>Balancer.sol rebalancing path calling routerETH.swapETH(...)</entry_function>
+      <steps>
+        <step index="1">Protocol initiates a cross-chain rebalance of a native-asset-holding token using an ETH router that performs a swap with an empty payload.</step>
+        <step index="2">On the destination chain, the bridge transfers ETH to the destination contract address, but does not invoke the contract's receive-hook because the payload length is zero.</step>
+        <step index="3">Native ETH remains stuck as raw balance on the destination contract instead of being deposited into the intended vault/accounting module.</step>
+        <step index="4">Attacker triggers a contract function that can spend/drain the contract's native balance (e.g., sending a message with a native-drop option funded by the contract balance) to move the stuck ETH to an attacker-controlled address.</step>
+      </steps>
+      <code_snippet>if (_payload.length &gt; 0) {
+    try IStargateReceiver(_to).sgReceive{gas: _dstGasForCall}(
+        _srcChainId, _srcAddress, _nonce, pool.token(), amountLD, _payload
+    ) {
+    } catch (bytes memory reason) {
+        cachedSwapLookup[_srcChainId][_srcAddress][_nonce] = CachedSwap(pool.token(), amountLD, _to, _payload);
+        emit CachedSwapSaved(_srcChainId, _srcAddress, _nonce, pool.token(), amountLD, _to, _payload, reason);
+    }
+}
+</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Destination contract must be able to receive native assets and retain them as a raw balance when the bridge does not call the receive-hook/accounting path</precondition>
+      <precondition type="state" level="REQUIRED">Cross-chain router/bridge path used must send an empty (or otherwise non-calling) payload so the destination receive-hook is skipped</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Attacker must have access to some callable function or mechanism that can cause the contract to spend its own native balance to an attacker-controlled address (e.g., a native-drop/message option paid from contract balance)</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The rebalance uses an ETH swap router that explicitly supplies an empty payload, which signals the bridge/router that no destination callback should be executed.</step>
+      <step index="2">The bridge/router logic only calls the destination contract's receive-hook when the payload is non-empty, so the hook is skipped in this flow.</step>
+      <step index="3">Without the hook, the destination contract does not forward native ETH into the intended vault/accounting function, leaving ETH as an untracked contract balance.</step>
+      <step index="4">Once native ETH accumulates on the contract, any callable pathway that can spend contract-held native funds (directly or via message options funded by the contract) enables theft of the entire stranded balance.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>31060</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>LayerZero</tags>
+      <ingested_at>2026-02-18T18:55:47.157108+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="cross_chain" subcategory="incomplete_bridge_validation">
+    <pattern>Cross-chain bridge computes delivery gas/fee parameters using source-chain (or global) configuration instead of destination-chain specific values, causing underpriced messages that can revert on the target chain and strand assets due to missing failure handling/retry paths.</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Destination execution (lzReceive-triggered processing) can revert due to underfunded gas, leaving the bridged NFT/message stuck in limbo with no recovery path; alternatively users overpay and waste excess gas.</loss>
+      <date>2022-10</date>
+      <severity>HIGH</severity>
+      <entry_function>LayerZeroModule.send(uint256,uint256,uint32,address,uint256,bytes)</entry_function>
+      <steps>
+        <step index="1">Attacker/user initiates a cross-chain NFT/message transfer that uses LayerZeroModule.send to dispatch a payload to a destination chain.</step>
+        <step index="2">The module encodes LayerZero relayer adapter parameters using global/source-derived `_baseGas()` and `_gasPerByte()` rather than destination-chain specific baseGas/gasPerByte.</step>
+        <step index="3">On a destination chain where opcode/relayer costs are higher, LayerZero underprices delivery; the destination-side lzReceive/crossChainMessage execution runs out of gas and reverts.</step>
+        <step index="4">Because failed lzReceive is not handled with fault-proof logging/retry state, no useful failure event/recovery mechanism is emitted and the NFT/message remains stuck.</step>
+      </steps>
+      <code_snippet>lZEndpoint.send{value: msgValue}(
+  uint16(_interfaces().getChainId(ChainIdType.HOLOGRAPH, uint256(toChain), ChainIdType.LAYERZERO)),
+  abi.encodePacked(address(this), address(this)),
+  crossChainPayload,
+  payable(msgSender),
+  address(this),
+  abi.encodePacked(uint16(1), uint256(_baseGas() + (crossChainPayload.length * _gasPerByte())))
+);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Destination chain has different effective gas requirements (e.g., higher opcode costs and/or LayerZero relayer config) than the source/global `_baseGas` and `_gasPerByte` values assume.</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Message fee (`msgValue`) is sized based on the miscomputed adapter gas, so delivery is underfunded relative to destination execution needs.</precondition>
+      <precondition type="access" level="AMPLIFYING">send can only be called by the operator module (`require(msg.sender == address(_operator()))`), so the exploit manifests via normal operator-mediated bridging flows rather than arbitrary external calls.</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">At the time of bridging, the destination-side relayer/baseGas settings differ from the global values used in encoding, making the underpricing observable.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">LayerZero delivery gas is encoded via relayer adapter parameters that depend on baseGas and gasPerByte for the destination environment.</step>
+      <step index="2">The implementation builds these parameters using `_baseGas()` and `_gasPerByte()` which are global getters, not keyed per destination chain.</step>
+      <step index="3">If destination execution requires more gas than encoded, the destination receive path can revert due to insufficient gas, preventing message finalization.</step>
+      <step index="4">The code path does not make lzReceive fault-proof (e.g., reserved gas to emit failure events / persist retry state), so reverts can strand assets without an on-chain recovery signal.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5588</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-10-holograph</source_link>
+      <quality_score>5</quality_score>
+      <tags>Gas Limit, LayerZero</tags>
+      <ingested_at>2026-02-18T18:56:01.780609+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="cross_chain" subcategory="incomplete_bridge_validation">
+    <pattern>Cross-chain replay due to missing chain-specific domain separation in signed or replayable deployment/initialization data</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Attacker can replay a deployment/creation action on a different chain to recreate an intended address/instance and steal funds sent there (cross-chain replay similar to the Wintermute Gnosis Safe incident).</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>deployLPToken(address,address,string,string)</entry_function>
+      <steps>
+        <step index="1">A user (or relayer) triggers a token deployment flow on the wrong network, producing parameters and an on-chain action that is valid on multiple chains.</step>
+        <step index="2">An attacker observes the deployment intent/parameters and replays the same action on the target/correct chain because the data lacks chain-specific binding (no chain id/domain separation).</step>
+        <step index="3">The attacker creates the same intended contract instance/address on the target chain before or instead of the user and positions it to receive assets.</step>
+        <step index="4">Funds that are later sent/bridged to the expected address on the target chain become controllable by the attacker, resulting in theft.</step>
+      </steps>
+      <code_snippet>function deployLPToken(
+    address _deployer,
+    address _transferHookProcessor,
+    string calldata _tokenSymbol,
+    string calldata _tokenName
+) external returns (address) {
+    require(address(_deployer) != address(0), &quot;Zero address&quot;);
+    require(bytes(_tokenSymbol).length != 0, &quot;Symbol cannot be zero&quot;);
+    require(bytes(_tokenName).length != 0, &quot;Name cannot be zero&quot;);
+
+    address newInstance = Clones.clone(lpTokenImplementation);
+    ILPTokenInit(newInstance).init(
+        _deployer,
+        _transferHookProcessor,
+        _tokenSymbol,
+        _tokenName
+    );
+
+    emit LPTokenDeployed(newInstance);
+
+    return newInstance;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">The deployment/initialization intent is not domain-separated by chain identifier (e.g., no inclusion/check of chain id), so the same action/parameters are valid across chains.</precondition>
+      <precondition type="timing" level="REQUIRED" inferred="true">Attacker must be able to replay/execute the deployment on the target chain before the legitimate user deploys there or before funds are sent to the expected address.</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Attacker can observe or learn the deployment parameters/intent (e.g., from public transactions, UI, or off-chain messages) and can submit transactions on the target chain.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The deployment function accepts initialization data that does not include any chain-specific discriminator.</step>
+      <step index="2">Without chain id/domain separation, a deployment intent or action can be replayed on another chain while remaining semantically valid.</step>
+      <step index="3">A replay on the correct chain can let an attacker instantiate the same intended contract/address (or an equivalent instance) ahead of the victim.</step>
+      <step index="4">If users or bridges send funds to the expected address on the target chain, the attacker-controlled instance can receive/control those funds, producing a cross-chain replay theft scenario.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5922</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-11-stakehouse</source_link>
+      <quality_score>4</quality_score>
+      <tags>Cross Chain</tags>
+      <ingested_at>2026-02-18T18:56:17.750999+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="cross_chain" subcategory="incomplete_bridge_validation">
+    <pattern>Cross-chain replay due to incomplete domain separation in signature/hash validation (missing chain identifier and contract-specific fields), enabling the same authorization to be reused on a different chain or context.</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Paymaster-sponsored transactions can be replayed across chains (or across contexts) causing unintended sponsored execution and potential fund drain of the sponsor; can also lead to unexpected behavior from replayed operations.</loss>
+      <date>2023-01</date>
+      <severity>MEDIUM</severity>
+      <entry_function>VerifyingSingletonPaymaster.getHash(UserOperation)</entry_function>
+      <steps>
+        <step index="1">Attacker obtains or creates a valid signed UserOperation/paymaster authorization where the signature is computed over a hash that omits chain-specific domain separation (e.g., no chainId).</step>
+        <step index="2">Attacker submits the same UserOperation payload on another chain (or equivalent environment) where the verifying signer address is the same and verification uses the same hashing scheme.</step>
+        <step index="3">Because the hash/signature do not bind to the chain (and may not bind to the verifying contract address or a paymaster-specific nonce), verification succeeds again, allowing replayed sponsored execution and repeated sponsor cost.</step>
+        <step index="4">Attacker repeats submissions to amplify impact until sponsor limits/nonces are hit (or if absent/mis-scoped, continues draining sponsor funds).</step>
+      </steps>
+      <code_snippet>function getHash(UserOperation calldata userOp)
+    public view returns (bytes32) {
+        //can't use userOp.hash(), since it contains also the paymasterAndData itself.
+        return keccak256(abi.encode(
+                userOp.getSender(),
+                userOp.nonce,
+                keccak256(userOp.initCode),
+                keccak256(userOp.callData),
+                userOp.callGasLimit,
+                userOp.verificationGasLimit,
+                userOp.preVerificationGas,
+                userOp.maxFeePerGas,
+                userOp.maxPriorityFeePerGas
+                // missing: block.chainid, address(this), and/or paymaster-specific nonce/id
+            ));
+    }</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Attacker can submit/relay a previously signed operation (or acquire a valid signature) to the verification endpoint on another chain/context.</precondition>
+      <precondition type="state" level="REQUIRED">The signature/hash validation omits chain-scoped (and ideally contract-scoped) domain fields such as `block.chainid` and `address(this)`, so the same signature remains valid across chains/instances.</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">The verifying signer key/address is the same across the affected deployments (e.g., same verifier used on multiple chains), enabling identical signature checks to pass elsewhere.</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">There is sponsor value at risk (e.g., paymaster deposits/funds) and replayed acceptance results in the sponsor paying gas or subsidizing execution multiple times.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Replay resistance for signed operations relies on domain separation; a core domain element for multi-chain systems is the chain identifier.</step>
+      <step index="2">The described hashing function used for signature verification does not include `block.chainid`, so the same signed payload can verify on a different chain where the verifier logic and signer are unchanged.</step>
+      <step index="3">Because the hash is also not explicitly bound to the verifying contract address and may not include a paymaster-specific nonce/id, signatures can be replayed across deployments/contexts beyond a single instance.</step>
+      <step index="4">Successful replay primarily harms the sponsor component that honors the signature (e.g., repeated subsidized execution), leading to unintended spending and unpredictable behavior from repeated operation acceptance.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6449</solodit_id>
+      <source_link>https://code4rena.com/reports/2023-01-biconomy</source_link>
+      <quality_score>5</quality_score>
+      <tags>Account Abstraction, Cross Chain, Replay Attack</tags>
+      <ingested_at>2026-02-18T18:56:36.253916+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="cross_chain" subcategory="incomplete_bridge_validation">
+    <pattern>Bridge destination validation uses the wrong chain-id namespace (EVM chainid vs bridge-specific chain id), causing incorrect same-chain checks and misrouting; recipient/address encoding assumes EVM format, so transfers to non-EVM destinations can become unrecoverable.</pattern>
+    <exploit>
+      <protocol>LiFi (Wormhole integration, Spearbit audit)</protocol>
+      <loss>User funds can be bridged to an unintended chain or to an incompatible (non-EVM) destination format, potentially becoming unrecoverable/locked.</loss>
+      <date>unknown</date>
+      <severity>MEDIUM</severity>
+      <entry_function>_startBridge</entry_function>
+      <steps>
+        <step index="1">An attacker or careless user directly calls the bridging contract (bypassing any UI/API validation) and supplies a destination chain id value that is valid in the bridge's chain-id namespace but mismatched with EVM `block.chainid` semantics.</step>
+        <step index="2">The contract performs an incorrect same-network check (`block.chainid == toChainId`) and fails to prevent an unintended route (or incorrectly permits a route that should be blocked).</step>
+        <step index="3">The recipient is encoded as an EVM address (`bytes32(uint256(uint160(recipient)))`), which is incompatible for non-EVM destination chains; the bridge forwards the message/transfer using this malformed recipient representation.</step>
+        <step index="4">Assets arrive on the wrong chain or cannot be claimed by the intended recipient on the destination, resulting in permanent loss or funds stuck in the bridging flow.</step>
+      </steps>
+      <code_snippet>function _startBridge(WormholeData memory _wormholeData) private {
+    if (block.chainid == _wormholeData.toChainId) revert CannotBridgeToSameNetwork();
+}
+
+bytes32(uint256(uint160(_wormholeData.recipient)))</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Caller can directly interact with the bridging contract without relying on off-chain UI/API chain-id and recipient validation.</precondition>
+      <precondition type="state" level="REQUIRED">Destination chain identifiers provided to the contract are expected to be bridge-specific chain IDs, but the contract compares them against EVM `block.chainid` without a translation/mapping.</precondition>
+      <precondition type="state" level="AMPLIFYING">Bridging to a non-EVM destination (or any destination requiring non-EVM address formats) is possible at the protocol level, but the contract encodes the recipient as an EVM address cast to bytes32.</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">A non-trivial amount is bridged such that misrouting or unclaimable delivery results in meaningful loss to the user.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Bridge protocols often use their own chain-id namespaces that do not match EVM `block.chainid` values, so direct equality checks can be semantically incorrect.</step>
+      <step index="2">Using an incorrect chain-id comparison can cause the contract to mis-validate destination selection (e.g., fail to detect same-network bridging or misinterpret the target), enabling misrouting when inputs come from direct contract calls.</step>
+      <step index="3">Encoding the recipient as an EVM `address` cast to `bytes32` implicitly assumes the destination supports EVM-style 20-byte addresses; non-EVM chains require different address representations, leading to unclaimable transfers.</step>
+      <step index="4">Because bridge transfers are typically irreversible once executed, misrouting or malformed recipient encoding can make funds unrecoverable, matching the described loss scenario and medium severity.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7053</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/LIFI-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Chain ID, Wormhole</tags>
+      <ingested_at>2026-02-18T18:56:54.840774+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="cross_chain" subcategory="incomplete_bridge_validation">
+    <pattern>Bridge root propagation loops over multiple external bridge adapters and reverts the entire update when any single bridge call fails, causing network-wide liveness failure due to incomplete per-bridge failure isolation/validation.</pattern>
+    <exploit>
+      <protocol>Connext (Spearbit audit)</protocol>
+      <loss>Denial of service / cross-chain messaging liveness failure: aggregated root propagation halts for all chains if any single bridge call reverts, requiring manual intervention (e.g., removing connector) to restore operation.</loss>
+      <date>unknown</date>
+      <severity>MEDIUM</severity>
+      <entry_function>RootManager.propagate</entry_function>
+      <steps>
+        <step index="1">A supported chain's external bridge/AMB contract becomes unavailable or intentionally reverts (e.g., bridge paused or misconfigured).</step>
+        <step index="2">An operator or automated system calls `RootManager.propagate` to send the latest aggregated root to all supported chains.</step>
+        <step index="3">During the loop, the call to the failing chain's AMB reverts, causing `RootManager.propagate` to revert entirely.</step>
+        <step index="4">Because the transaction reverts, no roots are propagated to any chains in that attempt, and repeated attempts continue failing until the problematic connector/bridge is handled manually or the external bridge resumes.</step>
+      </steps>
+      <code_snippet>function propagate(...) external {
+  // loops through hub connectors for each supported chain
+  for (uint256 i = 0; i &lt; hubConnectors.length; i++) {
+    // external call into that chain's AMB/bridge adapter to send aggregated root
+    amb.sendMessage(hubConnectors[i], aggregatedRoot);
+    // if any sendMessage reverts, entire propagate reverts
+  }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">At least one configured bridge/AMB endpoint for a supported chain reverts on message send (e.g., paused bridge, misconfiguration, or external outage).</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">An authorized caller (or any permitted caller per protocol configuration) can invoke `RootManager.propagate` such that the propagation loop executes.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">`RootManager.propagate` performs a loop over multiple chain connectors and makes external calls to third-party bridge/AMB contracts.</step>
+      <step index="2">External bridge calls are not guaranteed to succeed; they may revert due to pausing, outages, or configuration issues outside the protocol's control.</step>
+      <step index="3">Because the function does not isolate failures (no try/catch or low-level call handling), any single revert aborts the whole propagation transaction.</step>
+      <step index="4">Aborting the propagation prevents roots from being sent to all chains, creating a cross-chain liveness failure that persists until manual remediation or the external bridge recovers.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7155</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/ConnextNxtp-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Bridge</tags>
+      <ingested_at>2026-02-18T18:57:11.906433+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

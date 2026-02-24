@@ -1,0 +1,65 @@
+{
+  "entry_id": "signature/replay_attack#36240",
+  "category": "signature",
+  "subcategory": "replay_attack",
+  "vulnerability_pattern": "Signature and Merkle Proof Replay via Missing Consumption State",
+  "exploit_instance": {
+    "protocol": "Beanstalk: The Finale",
+    "loss": "Unlimited accumulation of stalk and roots tokens",
+    "date": "Not specified",
+    "severity": "HIGH",
+    "entry_function": "redeemDepositsAndInternalBalances",
+    "steps": [
+      "Attacker obtains a valid signature and Merkle proof for legitimate deposit redemption",
+      "Calls the entry function with valid parameters which passes signature and Merkle verification",
+      "Contract credits stalk and roots to the receiver without marking the proof or signature as consumed",
+      "Attacker resubmits the identical transaction multiple times before the deadline to multiply their balance"
+    ],
+    "code_snippet": "function verifyDepositsAndInternalBalances(...) internal pure {\n    bytes32 leaf = keccak256(abi.encode(account, deposits, internalBalances, ownerRoots));\n    require(MerkleProof.verify(proof, MERKLE_ROOT, leaf), \"...\");\n    // Missing: isRedeemed[leaf] check and storage\n}\n\nfunction verifySignature(...) internal view {\n    require(block.timestamp <= deadline, \"...\");\n    // Missing: nonce check and storage\n    bytes32 structHash = keccak256(abi.encode(REDEEM_DEPOSIT_TYPE_HASH, owner, reciever, deadline));\n    // ...\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Contract does not store consumed leaf hashes or signature nonces in persistent storage",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Function is externally callable without access control preventing repeated calls by the same or different addresses",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Block timestamp is within the signature deadline window",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The redemption logic adds value to user balances rather than only transferring fixed amounts",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The function computes a leaf hash from deposit data and verifies it against a Merkle root without storing the leaf",
+    "The signature verification only checks deadline and validity but lacks a nonce mapping to prevent reuse",
+    "Because no state marks these cryptographic proofs as consumed, the same calldata can be resubmitted successfully",
+    "Each successful execution increments the recipient's stalk and roots balances, allowing unlimited accumulation",
+    "The vulnerability combines missing replay protection in both signature verification and Merkle proof validation"
+  ],
+  "metadata": {
+    "solodit_id": "36240",
+    "source_link": "https://github.com/Cyfrin/2024-05-beanstalk-the-finale",
+    "quality_score": 5,
+    "tags": [
+      "Merkle Tree",
+      "Replay Attack"
+    ],
+    "ingested_at": "2026-02-19T03:12:59.441450+00:00",
+    "title": "Successful transactions are not stored, causing a replay attack on ``redeemDepositsAndInternalBalances``",
+    "impact": "HIGH"
+  }
+}

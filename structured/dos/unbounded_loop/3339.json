@@ -1,0 +1,69 @@
+{
+  "entry_id": "dos/unbounded_loop#3339",
+  "category": "dos",
+  "subcategory": "unbounded_loop",
+  "vulnerability_pattern": "Flash Loan Induced Threshold Violation for Forced Settlement",
+  "exploit_instance": {
+    "protocol": "Notional",
+    "loss": "Denial of Service (Vault locked, protocol fee loss, user profit realization blocked)",
+    "date": "2022-09",
+    "severity": "MEDIUM",
+    "entry_function": "TwoTokenPoolUtils._joinPoolAndStake",
+    "steps": [
+      "Flash loan large amount of assets to manipulate liquidity pool state",
+      "Join external liquidity pool to inflate total LP token supply, raising the dynamic threshold",
+      "Enter target vault with minimal position (now allowed due to inflated threshold)",
+      "Exit external liquidity pool to deflate total supply back to original level",
+      "Vault holdings now exceed the recalculated threshold (20% of reduced supply)",
+      "Trigger permissionless emergency settlement to sell excess vault holdings",
+      "Vault enters locked state preventing new entries, forcing existing users to exit"
+    ],
+    "code_snippet": "uint256 bptThreshold = strategyContext.vaultSettings._bptThreshold(poolContext.basePool.pool.totalSupply());\nuint256 bptHeldAfterJoin = strategyContext.totalBPTHeld + bptMinted;\nif (bptHeldAfterJoin > bptThreshold) revert Errors.BalancerPoolShareTooHigh(bptHeldAfterJoin, bptThreshold);"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Emergency settlement function must be permissionless (callable by any external account)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Total supply of LP tokens must be manipulable via flash loans or large capital",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Vault enters irreversible locked state after emergency settlement (totalAssetCash != 0)",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Zero or minimal fees for entering and exiting vault without borrowing",
+      "required": false,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The vault enforces a maximum holdings threshold calculated as a percentage of the external LP token total supply",
+    "Total supply is external mutable state that can be temporarily inflated using flash loans",
+    "By inflating supply before entry, the attacker raises the absolute threshold limit above the vault's current holdings plus entry amount",
+    "After entry, deflating the supply causes the vault's holdings to exceed the newly calculated (lower) threshold percentage",
+    "The permissionless emergency settlement mechanism allows anyone to trigger de-risking when the threshold is exceeded, which locks the vault",
+    "Locked vault state prevents new deposits and forces existing users to exit proportionally, achieving permanent DOS with minimal cost"
+  ],
+  "metadata": {
+    "solodit_id": "3339",
+    "source_link": "https://github.com/sherlock-audit/2022-09-notional-judging/issues/66",
+    "quality_score": 5,
+    "tags": [
+      "DOS",
+      "Denial-Of-Service"
+    ],
+    "ingested_at": "2026-02-18T23:58:37.337267+00:00",
+    "title": "M-14: Attackers Can DOS Balancer Vaults By Bypassing The BPT Threshold",
+    "impact": "MEDIUM"
+  }
+}

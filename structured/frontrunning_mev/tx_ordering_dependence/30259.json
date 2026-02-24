@@ -1,0 +1,58 @@
+{
+  "entry_id": "frontrunning_mev/tx_ordering_dependence#30259",
+  "category": "frontrunning_mev",
+  "subcategory": "tx_ordering_dependence",
+  "vulnerability_pattern": "Mutable Order Parameter Front-Running",
+  "exploit_instance": {
+    "protocol": "Init Capital",
+    "loss": "Executor asset theft",
+    "date": "2024-01",
+    "severity": "HIGH",
+    "entry_function": "fillOrder",
+    "steps": [
+      "Executor submits fillOrder transaction to execute an existing order based on current limitPrice_e36",
+      "Order creator monitors mempool and front-runs the fill transaction by updating limitPrice_e36 to an extreme value",
+      "fillOrder executes with the manipulated limit price, calculating an inflated amtOut using _calculateFillOrderInfo",
+      "Executor transfers excessive output tokens to the order creator, resulting in direct asset loss"
+    ],
+    "code_snippet": "if (_marginPos.isLongBaseAsset) {\n    amtOut = collTokenAmt - repayAmt * ONE_E36 / _order.limitPrice_e36;\n} else {\n    amtOut = collTokenAmt - (repayAmt * _order.limitPrice_e36 / ONE_E36);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Order storage parameters (limitPrice_e36) must be mutable after order creation",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Order creator must be able to execute update transaction before fillOrder executes (front-running capability)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Order creator must retain authorization to modify order parameters until execution",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The fillOrder function calculates the output token amount (amtOut) based on the current value of limitPrice_e36 stored in contract state",
+    "This limit price is not validated against the executor's expected slippage bounds or original value at execution time",
+    "The order creator can modify this state variable via updateOrder between the executor's transaction submission and block inclusion",
+    "By manipulating limitPrice_e36 higher or lower depending on the long/short position type, the creator maximizes the amtOut calculation",
+    "This forces the executor to transfer more tokens than economically anticipated, resulting in direct loss of executor assets"
+  ],
+  "metadata": {
+    "solodit_id": "30259",
+    "source_link": "https://code4rena.com/reports/2024-01-init-capital-invitational",
+    "quality_score": 4,
+    "tags": [
+      "Front-Running"
+    ],
+    "ingested_at": "2026-02-19T00:27:27.677241+00:00",
+    "title": "[H-03] `fillOrder` executor can be front-run by the order creator by changing order's `limitPrice_e36`, the executor's assets can be stolen",
+    "impact": "HIGH"
+  }
+}

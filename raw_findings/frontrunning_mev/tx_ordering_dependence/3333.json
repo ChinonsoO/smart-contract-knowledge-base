@@ -1,0 +1,94 @@
+{
+  "assignment": {
+    "category": "frontrunning_mev",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "frontrunning_mev.tx_ordering_dependence"
+    ],
+    "subcategory": "tx_ordering_dependence"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2022-09-notional-judging/issues/82 \n\n## Found by \nxiaoming90\n\n## Summary\n\nMalicious users can deny Notional Treasury from receiving fees when rewards are reinvested.\n\n## Vulnerability Detail\n\nThe `claimRewardTokens` function will harvest the reward tokens from the Aura Pool, and the reward tokens will be transferred to the Balancer Vault. At lines 77-78, a portion of the reward tokens would be sent to the `FEE_RECEIVER`. After clarifying with the sponsor, it was understood that the `FEE_RECEIVER` would be set to Notional Treasury so that it would receive some of the accrued reward tokens.\n\nhttps://github.com/sherlock-audit/2022-09-notional/blob/main/leveraged-vaults/contracts/vaults/balancer/mixins/AuraStakingMixin.sol#L61\n\n```solidity\nFile: AuraStakingMixin.sol\n61:     function claimRewardTokens() external returns (uint256[] memory claimedBalances) {\n62:         uint16 feePercentage = BalancerVaultStorage.getStrategyVaultSettings().feePercentage;\n63:         IERC20[] memory rewardTokens = _rewardTokens();\n64: \n65:         uint256 numRewardTokens = rewardTokens.length;\n66: \n67:         claimedBalances = new uint256[](numRewardTokens);\n68:         for (uint256 i; i < numRewardTokens; i++) {\n69:             claimedBalances[i] = rewardTokens[i].balanceOf(address(this));\n70:         }\n71: \n72:         AURA_REWARD_POOL.getReward(address(this), true);\n73:         for (uint256 i; i < numRewardTokens; i++) {\n74:             claimedBalances[i] = rewardTokens[i].balanceOf(address(this)) - claimedBalances[i];\n75: \n76:             if (claimedBalances[i] > 0 && feePercentage != 0 && FEE_RECEIVER != address(0)) {\n77:                 uint256 feeAmount = claimedBalances[i] * feePercentage / BalancerConstants.VAULT_PERCENT_BASIS;\n78:                 rewardTokens[i].checkTransfer(FEE_RECEIVER, feeAmount);\n79:                 claimedBalances[i] -= feeAmount;\n80:             }\n81:         }\n82: \n83:         emit BalancerEvents.ClaimedRewardTokens(rewardTokens, claimedBalances);\n84:     }\n```\n\nWithin the `claimRewardTokens` function, it will call the ` AURA_REWARD_POOL.getReward` to harvest the reward tokens. Within the `claimRewardTokens` function, it also uses the pre-balance and post-balance of the reward tokens to check the actual amount of reward tokens that are transferred into the vault.\n\nHowever, the issue is that anyone can claim reward tokens from Aura Pool on behalf of any address. Following is the implementation of the `getReward` function taken from Aura's BaseRewardPool4626 contract called by the vault for reference. \n\nhttps://etherscan.io/address/0xdcee1c640cc270121faf145f231fd8ff1d8d5cd4\n\n```solidity\n/**\n * @dev Gives a staker their rewards, with the option of claiming extra rewards\n * @param _account     Account for which to claim\n * @param _claimExtras Get the child rewards too?\n */\nfunction getReward(address _account, bool _claimExtras) public updateReward(_account) returns(bool){\n    uint256 reward = earned(_account);\n    if (reward > 0) {\n        rewards[_account] = 0;\n        rewardToken.safeTransfer(_account, reward);\n        IDeposit(operator).rewardClaimed(pid, _account, reward);\n        emit RewardPaid(_account, reward);\n    }\n\n    //also get rewards from linked rewards\n    if(_claimExtras){\n        for(uint i=0; i < extraRewards.length; i++){\n            IRewards(extraRewards[i]).getReward(_account);\n        }\n    }\n    return true;\n}\n\nmodifier updateReward(address account) {\n    rewardPerTokenStored = rewardPerToken();\n    lastUpdateTime = lastTimeRewardApplicable();\n    if (account != address(0)) {\n        rewards[account] = earned(account);\n        userRewardPerTokenPaid[account] = rewardPerTokenStored;\n    }\n    _;\n}\n\nfunction earned(address account) public view returns (uint256) {\n    return\n        balanceOf(account)\n            .mul(rewardPerToken().sub(userRewardPerTokenPaid[account]))\n            .div(1e18)\n            .add(rewards[account]);\n}\n```\n\nAssume that a malicious user front runs a call to claim rewards tokens. When a keeper calls the ` AURA_REWARD_POOL.getReward` to harvest the reward tokens, it will return no reward tokens, and therefore the difference between the pre-balance and post-balance of the reward tokens will amount to zero. Therefore, no reward tokens will be sent to the `FEE_RECEIVER` (Notional Treasury) as a fee.\n\n#### Proof-of-Concept\n\nThe `test_claim_rewards_success` test case shows that under normal circumstances, the Notional treasury will receive a portion of the accrued BAL and AURA as fees.\n\nThe `test_claim_rewards_success_frontrun` test case shows that if the `getReward` is front-run by an attacker, the Notional treasury will receive nothing.\n\nThe following is the test script and its result. \n\n```python\nimport pytest\nfrom brownie import ZERO_ADDRESS, Wei, accounts, interface\nfrom tests.fixtures import *\nfrom tests.balancer.helpers import enterMaturity, get_metastable_amounts\nfrom scripts.common import get_univ3_single_data, get_univ3_batch_data, DEX_ID, TRADE_TYPE\n\nchain = Chain()\n\ndef test_claim_rewards_success(StratStableETHstETH):\n    (env, vault) = StratStableETHstETH\n    primaryBorrowAmount = 100e8\n    depositAmount = 50e18\n    enterMaturity(env, vault, 1, 0, depositAmount, primaryBorrowAmount, accounts[0])\n    chain.sleep(3600 * 24 * 365)\n    chain.mine()\n    feeReceiver = vault.getStrategyContext()[\"baseStrategy\"][\"feeReceiver\"]\n    feePercentage = vault.getStrategyContext()[\"baseStrategy\"][\"vaultSettings\"][\"feePercentage\"] / 1e2\n    assert env.tokens[\"BAL\"].balanceOf(vault.address) == 0\n    assert env.tokens[\"AURA\"].balanceOf(vault.address) == 0\n    assert env.tokens[\"BAL\"].balanceOf(feeReceiver) == 0\n    assert env.tokens[\"AURA\"].balanceOf(feeReceiver) == 0\n\n    vault.claimRewardTokens({\"from\": accounts[1]})\n\n    # Test that the fee receiver received portion of the rewards as fee\n    assert env.tokens[\"BAL\"].balanceOf(feeReceiver) > 0\n    assert env.tokens[\"AURA\"].balanceOf(feeReceiver) > 0\n\ndef test_claim_rewards_success_frontrun(StratStableETHstETH):\n    (env, vault) = StratStableETHstETH\n    primaryBorrowAmount = 100e8\n    depositAmount = 50e18\n    enterMaturity(env, vault, 1, 0, depositAmount, primaryBorrowAmount, accounts[0])\n    chain.sleep(3600 * 24 * 365)\n    chain.mine()\n    feeReceiver = vault.getStrategyContext()[\"baseStrategy\"][\"feeReceiver\"]\n    feePercentage = vault.getStrategyContext()[\"baseStrategy\"][\"vaultSettings\"][\"feePercentage\"] / 1e2\n    assert env.tokens[\"BAL\"].balanceOf(vault.address) == 0\n    assert env.tokens[\"AURA\"].balanceOf(vault.address) == 0\n    assert env.tokens[\"BAL\"].balanceOf(feeReceiver) == 0\n    assert env.tokens[\"AURA\"].balanceOf(feeReceiver) == 0\n\n    auraPool = interface.IAuraRewardPool(vault.getStrategyContext()[\"stakingContext\"][\"auraRewardPool\"])\n    auraPool.getReward(vault.address, True, {\"from\": accounts[5]}) # Attacker frontrun the getReward\n    vault.claimRewardTokens({\"from\": accounts[1]})\n\n    # Test that the fee receiver received nothing due the frontrunning\n    assert env.tokens[\"BAL\"].balanceOf(feeReceiver) == 0\n    assert env.tokens[\"AURA\"].balanceOf(feeReceiver) == 0\n```\n\n```bash\n\u276f brownie test tests/balancer/rewards/test_rewards_stable_eth_steth.py --network mainnet-fork\nBrownie v1.18.1 - Python development framework for Ethereum\n\n=============================================================================================== test session starts ===============================================================================================\nplatform linux -- Python 3.8.10, pytest-6.2.5, py-1.11.0, pluggy-1.0.0\nplugins: eth-brownie-1.18.1, hypothesis-6.27.3, forked-1.4.0, xdist-1.34.0, web3-5.27.0\ncollected 2 items                                                                                                                                                                                                 \nAttached to local RPC client listening at '127.0.0.1:8545'...\n\ntests/balancer/rewards/test_rewards_stable_eth_steth.py ..                                                                                                                                                  [100%]\n\n========================================================================================== 2 passed, 1 warning in 5.72s ===========================================================================================\n```\n\n## Impact\n\nNotional Treasury will not receive a portion of the accrued reward tokens as fees. Loss of assets for Notional protocol and its governance token holders.\n\n## Code Snippet\n\nhttps://github.com/sherlock-audit/2022-09-notional/blob/main/leveraged-vaults/contracts/vaults/balancer/mixins/AuraStakingMixin.sol#L61\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nIt is recommended not to use the pre-balance and post-balance of the reward tokens when claiming reward tokens. A more robust internal accounting scheme needs to be implemented to keep track of actual reward tokens received from the pool so that the appropriate amount of the accrued reward tokens can be sent to the Notional Treasury.\n\n#### Reference\n\nA similar high-risk issue was found in the past audit report\n\n- https://code4rena.com/reports/2022-01-notional/#h-01-treasury-cannot-claim-comp-tokens--comp-tokens-are-stuck\n\n## Discussion\n\n**jeffywu**\n\n@weitianjie2000 having some internal accounting seems reasonable here.\n\n**T-Woodward**\n\nThink low severity is reasonable here\n\n**Evert0x**\n\n@T-Woodward why is this a low? Seems like a loss for Notional Treasury and NOTE token holders\n\n**T-Woodward**\n\nYeah I mean I just don't see it as such a big deal. No loss to user funds. If it started to happen we could just upgrade it out\n\n**jeffywu**\n\nI think given that the CodeArena issue was graded a High, I think Medium is ok as a severity here. I couldn't find the severity guidelines as a reference. The net effect here would be a small loss for the Notional Treasury and NOTE token.",
+    "contest_id": "2",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/2",
+    "contest_prize_txt": "100000 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 5,
+    "github_link": "https://github.com/sherlock-audit/2022-09-notional-judging/issues/82",
+    "id": "3333",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "xiaoming90"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Front-Running"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "137",
+    "protocol_name": "Notional",
+    "protocols_protocol": {
+      "name": "Notional",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Bridge"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield Aggregator"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-8-malicious-users-can-deny-notional-treasury-from-receiving-fee-sherlock-notional-notional-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Notional",
+    "summary": "\nThis bug report details an issue where malicious users can deny Notional Treasury from receiving fees when rewards are reinvested. The issue lies in the `claimRewardTokens` function within the `AuraStakingMixin.sol` contract, which calls the ` AURA_REWARD_POOL.getReward` to harvest the reward tokens. Any user can claim reward tokens from Aura Pool on behalf of any address, and if the `getReward` is front-run by an attacker, the Notional treasury will receive nothing. This would result in a loss of assets for Notional protocol and its governance token holders.\n\nThe proof-of-concept provided in the report shows that the Notional treasury will receive nothing if the `getReward` is front-run by an attacker. It is recommended not to use the pre-balance and post-balance of the reward tokens when claiming reward tokens, and to implement a more robust internal accounting scheme to keep track of actual reward tokens received from the pool.\n\nThe severity of this issue is assessed as medium, as it would result in a small loss for Notional Treasury and NOTE token holders.",
+    "title": "M-8: Malicious Users Can Deny Notional Treasury From Receiving Fee"
+  }
+}

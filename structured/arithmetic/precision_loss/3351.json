@@ -1,0 +1,57 @@
+{
+  "entry_id": "arithmetic/precision_loss#3351",
+  "category": "arithmetic",
+  "subcategory": "precision_loss",
+  "vulnerability_pattern": "Precision loss and decimal-scaling error in arithmetic when normalizing values, caused by dividing by a raw decimals count instead of 10^decimals, leading to orders-of-magnitude mispricing",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Potential drain of lender/liquidity reserves due to massively overvalued cToken collateral valuation",
+    "date": "2022-08",
+    "severity": "HIGH",
+    "entry_function": "CTokenOracle.sol#getCErc20Price",
+    "steps": [
+      "Identify that the oracle computes a cToken price using exchangeRateStored(), but incorrectly scales by dividing by IERC20(underlying).decimals() rather than 10 ** decimals.",
+      "Supply/deposit a small amount of the affected interest-bearing token into a lending/liquidity system that relies on this oracle for collateral valuation.",
+      "Because the oracle overprices the supplied token by many orders of magnitude, borrow or withdraw against the inflated collateral value.",
+      "Repeat or maximize borrowing/withdrawals until available reserves across affected pools are depleted."
+    ],
+    "code_snippet": "function getCErc20Price(ICToken cToken, address underlying) internal view returns (uint) {\n    /*\n        cToken Exchange rates are scaled by 10^(18 - 8 + underlying token decimals) so to scale\n        the exchange rate to 18 decimals we must multiply it by 1e8 and then divide it by the\n        number of decimals in the underlying token. Finally to find the price of the cToken we\n        must multiply this value with the current price of the underlying token\n    */\n    return cToken.exchangeRateStored()\n        .mulDivDown(1e8 , IERC20(underlying).decimals())\n        .mulWadDown(oracle.getPrice(underlying));\n}\n\n// Recommended fix:\n// .mulDivDown(1e8 , 10 ** IERC20(underlying).decimals())"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "A market/pool must use this oracle-derived cToken price for collateral valuation, borrowing limits, or share pricing",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "There must be sufficient reserves/liquidity available to borrow/withdraw so the inflated collateral can be converted into real assets",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must be able to acquire and deposit at least a minimal amount of the affected cToken",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The function attempts to normalize an exchange rate to 18 decimals using underlying token decimals, but uses the raw decimals value as a divisor.",
+    "Token decimals represent an exponent for a base-10 scaling factor, so the correct divisor is 10 ** decimals, not decimals itself.",
+    "Dividing by a small integer (e.g., 6 or 18) instead of a large power of ten massively increases the computed price, creating a systemic overvaluation.",
+    "If downstream lending or liquidity mechanisms trust this price for collateral checks, an attacker can deposit a small amount, appear overcollateralized, and drain reserves via borrowing/withdrawal."
+  ],
+  "metadata": {
+    "solodit_id": "3351",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Decimals"
+    ],
+    "ingested_at": "2026-02-18T18:01:05.254017+00:00",
+    "title": "H-3: CTokenOracle.sol#getCErc20Price contains critical math error",
+    "impact": "HIGH"
+  }
+}

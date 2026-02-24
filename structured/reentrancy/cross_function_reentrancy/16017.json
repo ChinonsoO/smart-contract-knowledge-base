@@ -1,0 +1,57 @@
+{
+  "entry_id": "reentrancy/cross_function_reentrancy#16017",
+  "category": "reentrancy",
+  "subcategory": "cross_function_reentrancy",
+  "vulnerability_pattern": "cross-function reentrancy through erc777 callback hooks during partial state updates in iterative transfers",
+  "exploit_instance": {
+    "protocol": "Reserve",
+    "loss": "Theft of collateral funds and bypass of prorata withdrawal limits",
+    "date": "",
+    "severity": "MEDIUM",
+    "entry_function": "redeem()",
+    "steps": [
+      "Attacker registers callback hook on ERC777 or hook-enabled basket token to receive execution during transfers",
+      "Attacker calls redeem() which decrements basketsNeeded state but initiates iterative token transfers before updating all balances",
+      "Hook executes during first token transfer, allowing reentrancy while basketsNeeded is reduced but BackingManager balances remain unredeemed",
+      "Attacker reenters redeem() again to bypass prorata share bounds, or manageTokens() to trigger excess asset distribution based on stale balances"
+    ],
+    "code_snippet": "basketsNeeded = basketsNeeded_ - baskets;\n// ...\nfor (uint256 i = 0; i < erc20length; ++i) {\n    IERC20Upgradeable(erc20s[i]).safeTransferFrom(\n        address(backingManager),\n        redeemer,\n        amounts[i]\n    );\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Critical accounting state (basketsNeeded) is updated before completion of all external token transfers in iterative loop",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "At least one basket token implements callback hooks (ERC777, ERC677, or similar) allowing external code execution during transfers",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Protocol is under-collateralized or has specific balance ratios that trigger distribution logic when combined with stale state",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "State variable tracking collateral obligations (basketsNeeded) is decremented prior to completion of all asset transfers in the function",
+    "External calls are performed within an iterative loop over multiple tokens, allowing execution of attacker-controlled code mid-loop",
+    "During callback execution, the contract exhibits inconsistent state: updated obligation counter with unredeemed token balances still present in backing manager",
+    "Attacker leverages this temporal state inconsistency to extract value by either bypassing prorata withdrawal limits or triggering erroneous excess asset redistribution"
+  ],
+  "metadata": {
+    "solodit_id": "16017",
+    "source_link": "https://code4rena.com/reports/2023-01-reserve",
+    "quality_score": 4,
+    "tags": [
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:43:03.211727+00:00",
+    "title": "[M-07] Attacker can steal RToken holders\u2019 funds by performing reentrancy attack during redeem() function token transfers",
+    "impact": "MEDIUM"
+  }
+}

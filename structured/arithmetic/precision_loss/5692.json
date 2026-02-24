@@ -1,0 +1,58 @@
+{
+  "entry_id": "arithmetic/precision_loss#5692",
+  "category": "arithmetic",
+  "subcategory": "precision_loss",
+  "vulnerability_pattern": "Using a fixed, hardcoded swap input amount for pricing/validation causes precision and scale mismatches across tokens (decimals and unit price), leading to excessive slippage, reverts, and denial-of-service in collateral valuation.",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Denial-of-service on LP collateral valuation can trap user deposits, prevent liquidations, and enable risk-free borrowing by making positions unliquidatable (bad debt risk).",
+    "date": "2022-11",
+    "severity": "HIGH",
+    "entry_function": "router.getAmountOut(HUNDRED_TOKENS, token1, USDC) (used during deposit receipt deployment/price checks and indirectly blocking Vault actions via priceLiquidity)",
+    "steps": [
+      "Attacker deposits collateral into an LP that includes a high-value token (e.g., WBTC/USDC) while liquidity is sufficient for the protocol's fixed-size swap check.",
+      "Attacker borrows against a portion of the LP position using vault actions that depend on LP pricing.",
+      "Attacker removes/withdraws remaining LP liquidity (or waits for liquidity to dry up) so that swapping the fixed amount (e.g., 100 tokens) exceeds allowable slippage and makes pricing revert.",
+      "Because collateral valuation reverts, liquidation and other vault actions that require pricing fail, leaving the attacker effectively safe from liquidation while keeping the borrowed funds."
+    ],
+    "code_snippet": "//check swap value of 100tokens to USDC to protect against flash loan attacks\nuint256 amountOut; //amount received by trade\nbool stablePool; //if the traded pool is stable or volatile.\n(amountOut, stablePool) = router.getAmountOut(HUNDRED_TOKENS, token1, USDC);"
+  },
+  "constraints": [
+    {
+      "type": "ECONOMIC",
+      "condition": "The token/LP must be sufficiently high-value or low-liquidity such that swapping the fixed amount (e.g., 100 whole tokens) produces large price impact and fails slippage assumptions.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Protocol operations (vault actions, liquidation) must depend on an on-chain pricing path that calls priceLiquidity/getAmountOut and will revert if the swap quote violates slippage/returns zero.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "Liquidity must be available at deposit/borrow time but later reduced (by the attacker withdrawing liquidity or by market conditions) so the fixed-size swap check becomes infeasible.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Collateral pricing/validation attempts to quote a swap of a constant-sized amount (100 tokens) into USDC as a safety check.",
+    "Token unit scales differ widely (decimals and per-token price); a fixed token count is not value-normalized, so the same '100 tokens' can represent vastly different notional sizes.",
+    "For high-value tokens or thin liquidity pools, quoting/swapping that fixed size incurs massive slippage or fails router assumptions, causing the quote or subsequent slippage checks to revert.",
+    "Because vault actions and liquidation depend on successful pricing, these reverts can freeze positions, trap deposits, and be exploited to create unliquidatable debt by intentionally reducing liquidity after borrowing."
+  ],
+  "metadata": {
+    "solodit_id": "5692",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic",
+      "Decimals"
+    ],
+    "ingested_at": "2026-02-18T18:04:52.503486+00:00",
+    "title": "H-9: Swapping 100 tokens in DepositReceipt_ETH and DepositReciept_USDC breaks usage of WBTC LP and other high value tokens",
+    "impact": "HIGH"
+  }
+}

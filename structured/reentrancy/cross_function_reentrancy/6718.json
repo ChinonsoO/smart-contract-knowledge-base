@@ -1,0 +1,64 @@
+{
+  "entry_id": "reentrancy/cross_function_reentrancy#6718",
+  "category": "reentrancy",
+  "subcategory": "cross_function_reentrancy",
+  "vulnerability_pattern": "cross_function_reentrancy_state_overwrite",
+  "exploit_instance": {
+    "protocol": "Hats Protocol",
+    "loss": "unauthorized_module_addition",
+    "date": "2023-02",
+    "severity": "HIGH",
+    "entry_function": "execTransaction",
+    "steps": [
+      "Attacker initiates Safe transaction triggering checkTransaction() which stores hash of current modules in _existingModulesHash and increments _guardEntries counter",
+      "During execution, attacker uses Multicall to add malicious module and reenters execTransaction() before outer execution completes",
+      "Reentrant call triggers checkTransaction() again, overwriting _existingModulesHash with hash that includes the newly added malicious module",
+      "Inner transaction executes and checkAfterExecution() validates current modules against the overwritten hash, passing the check and decrementing counter",
+      "Outer transaction completes and checkAfterExecution() validates against the same overwritten hash, allowing the malicious module addition to persist undetected"
+    ],
+    "code_snippet": "function checkTransaction(...) {\n    (address[] memory modules,) = safe.getModulesPaginated(SENTINEL_OWNERS, enabledModuleCount);\n    _existingModulesHash = keccak256(abi.encode(modules));\n    _guardEntries++;\n}\nfunction checkAfterExecution(bytes32 txHash, bool success) external {\n    _guardEntries--;\n    (address[] memory modules,) = safe.getModulesPaginated(SENTINEL_OWNERS, enabledModuleCount + 1);\n    if (keccak256(abi.encode(modules)) != _existingModulesHash) {\n        revert SignersCannotChangeModules();\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Contract serves as Zodiac Guard on a Safe",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker controls sufficient signers to meet Safe threshold",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Reentrancy protection implemented as increment/decrement counter rather than boolean lock",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Reentrant call occurs between checkTransaction and checkAfterExecution of outer transaction",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The guard mechanism stores a snapshot of Safe modules in _existingModulesHash during checkTransaction() to validate integrity in checkAfterExecution()",
+    "The reentrancy protection uses a counter incremented in checkTransaction and decremented in checkAfterExecution, which fails to prevent reentrancy as it only guards against underflow on unbalanced calls",
+    "An attacker can reenter via Multicall during the execution phase, triggering a nested checkTransaction() call that overwrites _existingModulesHash with the post-exploitation module state",
+    "When checkAfterExecution() runs for both inner and outer transactions, both compare against the overwritten hash containing the malicious module, causing the invariant check to pass despite the unauthorized addition"
+  ],
+  "metadata": {
+    "solodit_id": "6718",
+    "source_link": "https://github.com/sherlock-audit/2023-02-hats-judging/issues/41",
+    "quality_score": 5,
+    "tags": [
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:57:59.950345+00:00",
+    "title": "H-7: Signers can bypass checks to add new modules to a safe by abusing reentrancy",
+    "impact": "HIGH"
+  }
+}

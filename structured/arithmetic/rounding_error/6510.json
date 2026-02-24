@@ -1,0 +1,60 @@
+{
+  "entry_id": "arithmetic/rounding_error#6510",
+  "category": "arithmetic",
+  "subcategory": "rounding_error",
+  "vulnerability_pattern": "Division-before-multiplication precision loss in scaling calculations",
+  "exploit_instance": {
+    "protocol": "Numoen",
+    "loss": "0.5 USDC extracted without cost (scalable to larger amounts)",
+    "date": "2023-01",
+    "severity": "HIGH",
+    "entry_function": "swap",
+    "steps": [
+      "Attacker identifies a pool with low-decimal tokens (6 decimals) and high-precision liquidity (>24 decimals)",
+      "Attacker initiates a swap to withdraw a precise amount of token0 that should violate the invariant",
+      "The invariant() function calculates scale0 with division-before-multiplication, causing precision loss that masks the reserve depletion",
+      "The invariant check incorrectly passes due to rounding errors, allowing the swap to succeed",
+      "Attacker receives free tokens while the corrupted invariant reports the state as valid"
+    ],
+    "code_snippet": "uint256 scale0 = FullMath.mulDiv(amount0, 1e18, liquidity) * token0Scale;"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Target token must have low decimals (e.g., 6) relative to liquidity magnitude (>24 decimals)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Withdrawal amount must fall within the rounding error margin of the scaling calculation",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must have access to call the swap() function",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The invariant calculation performs FullMath.mulDiv(amount0, 1e18, liquidity) * token0Scale, executing division before the final multiplication",
+    "When liquidity has high decimals and token0 has low decimals, the intermediate division result loses significant precision through rounding",
+    "This precision loss causes the scaled values (scale0, scale1) to remain constant despite meaningful changes in underlying reserve amounts",
+    "Consequently, the invariant check (a + b >= c + d) returns true even when actual reserves violate the intended mathematical relationship",
+    "An attacker can exploit this by withdrawing amounts that fit within the rounding error, extracting value without triggering the invariant revert"
+  ],
+  "metadata": {
+    "solodit_id": "6510",
+    "source_link": "https://code4rena.com/reports/2023-01-numoen",
+    "quality_score": 4,
+    "tags": [
+      "Precision Loss",
+      "Rounding"
+    ],
+    "ingested_at": "2026-02-18T23:11:46.224081+00:00",
+    "title": "[H-01] Precision loss in the invariant function can lead to loss of funds",
+    "impact": "HIGH"
+  }
+}

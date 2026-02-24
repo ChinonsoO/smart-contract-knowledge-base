@@ -1,0 +1,109 @@
+{
+  "assignment": {
+    "category": "token_integration",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "token_integration.nonstandard_approve"
+    ],
+    "subcategory": "nonstandard_approve"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\n<https://github.com/code-423n4/2022-11-redactedcartel/blob/03b71a8d395c02324cb9fdaf92401357da5b19d1/src/PirexGmx.sol#L269-L293>\n\n<https://github.com/code-423n4/2022-11-redactedcartel/blob/03b71a8d395c02324cb9fdaf92401357da5b19d1/src/PirexGmx.sol#L346-L355>\n\n### Impact\n\nFunction `configureGmxState()` of `PirexGmx` is for configuring GMX contract state but logic is using `safeApprove()` improperly, it won't reset approval amount for old `stakedGmx` address This would cause 4 problem:\n\n1.  Different behavior in `setContract()` and `configureGmxState()` for handling `stakeGmx` address changes. in `setContract()` the logic reset approval for old address to zero but in `configureGmxState()` the logic don't reset old address GMX spending approval.\n2.  The call to this function would revert if `stakeGmx` address didn't changed but other addresses has been changed so `owner` can't use this to configure contract.\n3.  Contract won't reset approval for old `stakedGmx` address which is a threat because contract in that address can steal all the GMX balance any time in the future if that old address had been compromised.\n4.  Contract won't reset approval for old `stakedGmx` address, if `owner` use `configureGmxState()` to change the `stakeGmx` value then it won't be possible to set `stakedGmx` value to previous ones by using either `configureGmxState()` or `setContract()` and contract would be in broken state.\n\n### Proof of Concept\n\nThis is `configureGmxState()` code in `PirexGmx`:\n\n        /**\n            @notice Configure GMX contract state\n         */\n        function configureGmxState() external onlyOwner whenPaused {\n            // Variables which can be assigned by reading previously-set GMX contracts\n            rewardTrackerGmx = RewardTracker(gmxRewardRouterV2.feeGmxTracker());\n            rewardTrackerGlp = RewardTracker(gmxRewardRouterV2.feeGlpTracker());\n            feeStakedGlp = RewardTracker(gmxRewardRouterV2.stakedGlpTracker());\n            stakedGmx = RewardTracker(gmxRewardRouterV2.stakedGmxTracker());\n            glpManager = gmxRewardRouterV2.glpManager();\n            gmxVault = IVault(IGlpManager(glpManager).vault());\n\n            emit ConfigureGmxState(\n                msg.sender,\n                rewardTrackerGmx,\n                rewardTrackerGlp,\n                feeStakedGlp,\n                stakedGmx,\n                glpManager,\n                gmxVault\n            );\n\n            // Approve GMX to enable staking\n            gmx.safeApprove(address(stakedGmx), type(uint256).max);\n        }\n\nAs you can see it just sets the approval for new `stakeGmx` address and doesn't do anything about spending approval of old `stakeGmx` address.\n\nThis is part of the `setContract()` code that handels `stakeGmx`:\n\n            if (c == Contracts.StakedGmx) {\n                // Set the current stakedGmx (pending change) approval amount to 0\n                gmx.safeApprove(address(stakedGmx), 0);\n\n                stakedGmx = RewardTracker(contractAddress);\n\n                // Approve the new stakedGmx contract address allowance to the max\n                gmx.safeApprove(contractAddress, type(uint256).max);\n                return;\n            }\n\nAs you can see it resets the spending approval of old `stakedGmx` address to zero and then give unlimited spending approval for new address.\n\nSo the impact #1 is obvious that the code for same logic in two different functions don't behave similarly.\n\nFunction `configureGmxState()` is used for configuring GMX contract state but if `owner` uses this function one time then it won't be possible to call this function the second time if `stakedGmx` wasn't changed. For example in this scenario:\n\n1.  Owner calls `configureGmxState()` to set values for GMX contract addresses.\n2.  Then address of one of contract changes in GMX (`stakedGmx` stayed the same) and owner wants to call `configureGmxState()` to reset the values of variables to correct ones.\n3.  Owner call to `configureGmxState()` would fail because `stakedGmx` address didn't change and in the line `  gmx.safeApprove(address(stakedGmx), type(uint256).max); ` contract tries to set non zero approval for `stakedGmx` but it already has non zero spending allowance. (`safeApprove()` would revert if the current spending allowance is not zero and the new allowance is not zero either).\n\nSo the impact #2 would happen and calls to this function in some scenarios would fail and it won't be functional.\n\nBecause function `configureGmxState()` doesn't reset the old `stakeGmx` addresses GMX token spending approval to 0x0 so it would be possible to lose all GMX balance of `PirexGmx` contract if the old `stakeGmx` addresses are compromised. For example in this scenario:\n\n1.  GMX protocol get hacked (either by a bug or leaking some private keys) and `stakeGmx` contract control would be in hacker's hand.\n2.  GMX deploy new contracts and `stakeGmx` address changes in `GMX.()`\n3.  owner of `PirexGmx` calls `configureGmxState()` to reset the values of GMX contracts addresses in `PirexGmx`.\n4.  Function `configureGmxState()` logic would change the GMX contract addresses but it won't set GMX token spending approval for old `stakeGmx` address to zero.\n5.  Hacker who control the old `stakeGmx` address would use his access to that address contract to withdraw GMX balance of `PirexGmx`.\n\nB`PirexGmx` won't set approval for old `stakeGmx` contract so it would be possible for that old `stakeGmx` address to transfer GMX balance of `PirexGmx` anytime in future. The bug in old `stakeGmx` contract or leakage of private keys of `stakeGmx` address (private key who can become the owner or admin of that contract) can happen after migrating GMX and Pirex contracts too. This is impact #3 scenario.\n\nIn scenario #4, contract would be stuck in unrecoverable state. The problem is that if `configureGmxState()` gets used more than once and `stakeGmx` variable's value has been changes more than once then it won't be possible to set `stakeGmx` value to old values either with `configureGmxState()` or `setContract()` and the contract won't be useful. The scenario is this: (`safeApprove()` won't allow to set non-zero approval for address that has already non-zero approval amount. See the OZ implementation)\n\n1.  GMX protocol changes its `stakeGmx` contract address from old address to new (for any reason, they got hacked or they are migrating or ....)\n2.  `owner` of `PirexGmx` calls `configureGmxState()` to update GMX protocol's contract address in `PirexGmx` contract and the logic would update the values of variables. (The GMX spending approval for old and new `stakeGmx` address would be max value).\n3.  GMX protocol changes `stakeGmx` contract address from new value to old value (for any reason, they decided to roll back to old address).\n4.  Owner tries to call `configureGmxState()` to reupdate GMX protocol's address in `PirexGmx` but the call would revert because the code tries to call `safeApprove()` for address that has already non-zero allowance.\n5.  Owner can't call `setContract()` to update value of `stakeGmx` variable because this function tries to call `safeApprove()` to set non-zero approval value for address that already has non-zero allowance.\n\nSo in this state `owner` can't recover `PirexGmx` contract and because contract has wrong value for `stakeGmx` it won't be functional and it would stay in broken state.\n\n### Tools Used\n\nVIM\n\n#### Recommended Mitigation Steps\n\nLike `setContract()`, function `configureGmxState()` should set approval for old `PirexGmx` to zero first.\n\n**[drahrealm (Redacted Cartel) confirmed, but disagreed with severity and commented](https://github.com/code-423n4/2022-11-redactedcartel-findings/issues/214#issuecomment-1342982421):**\n > The method was meant to be called only once (ie. right before unpausing the contract to make it live). To make it clearer, we will change the method name to `initializeGmxState` instead.\n\n**[Picodes (judge) commented](https://github.com/code-423n4/2022-11-redactedcartel-findings/issues/214#issuecomment-1365204292):**\n> Maybe you could add a flag to prevent the method from being called multiple times as well.\n\n***\n\n",
+    "contest_id": "183",
+    "contest_link": "https://code4rena.com/contests/2022-11-redacted-cartel-contest",
+    "contest_prize_txt": "$90,500 USDC",
+    "finders_count": 4,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 3,
+    "github_link": "https://github.com/code-423n4/2022-11-redactedcartel-findings/issues/214",
+    "id": "6046",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "unforgiven"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Jeiwan"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "eierina"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "imare"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Approve Max"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "97",
+    "protocol_name": "Redacted Cartel",
+    "protocols_protocol": {
+      "name": "Redacted Cartel",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Staking Pool"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-09-broken-logic-in-configuregmxstate-of-pirexgmx-contract-because-it-doesnt-properly-call-safeapprove-for-stakedgmx-address-code4rena-redacted-cartel-redacted-cartel-contest-git",
+    "source_link": "https://code4rena.com/reports/2022-11-redactedcartel",
+    "sponsor_link": "https://twitter.com/redactedcartel",
+    "sponsor_name": "Redacted Cartel",
+    "summary": "\nThis bug report is about the function `configureGmxState()` of `PirexGmx` that is used for configuring GMX contract state. The bug is that the logic is using `safeApprove()` improperly, it won't reset the approval amount for old `stakedGmx` address. This would cause four problems. \n\nThe first problem is that the code for same logic in two different functions does not behave similarly. The second problem is that the call to this function would fail if `stakedGmx` address didn't change but other addresses have been changed. The third problem is that the contract won't reset approval for old `stakedGmx` address which is a threat because the contract in that address can steal all the GMX balance any time in the future if the old address has been compromised. The fourth problem is that if `owner` uses `configureGmxState()` to change the `stakeGmx` value then it won't be possible to set `stakedGmx` value to previous ones by using either `configureGmxState()` or `setContract()` and the contract would be in a broken state.\n\nThe recommended mitigation step is that like `setContract()`, function `configureGmxState()` should set approval for old `PirexGmx` to zero first.",
+    "title": "[M-09] broken logic in `configureGmxState()` of PirexGmx contract because it doesn't properly call `safeApprove()` for stakedGmx address"
+  }
+}

@@ -1,0 +1,65 @@
+{
+  "entry_id": "frontrunning_mev/sandwich_attack#6621",
+  "category": "frontrunning_mev",
+  "subcategory": "sandwich_attack",
+  "vulnerability_pattern": "sandwich_attack_on_exchange_rate_update",
+  "exploit_instance": {
+    "protocol": "Carapace",
+    "loss": "Approximately 9.09% profit on deposited principal (9,090 underlying tokens on 100,000 deposit in example scenario)",
+    "date": "2023-02",
+    "severity": "HIGH",
+    "entry_function": "accruePremiumAndExpireProtections",
+    "steps": [
+      "Attacker monitors mempool for accruePremiumAndExpireProtections transaction that will increase totalSTokenUnderlying by adding accrued premiums",
+      "Attacker front-runs by calling deposit() to mint sToken shares at the current lower exchange rate before the premium accrual",
+      "accruePremiumAndExpireProtections() executes, adding premium to totalSTokenUnderlying without minting new shares, thereby increasing the exchange rate",
+      "Attacker back-runs by calling withdraw() using a previously submitted withdrawal request to redeem shares at the new higher exchange rate",
+      "Attacker receives more underlying tokens than originally deposited, extracting value from the premium meant for long-term liquidity providers"
+    ],
+    "code_snippet": "function accruePremiumAndExpireProtections() external { ... totalSTokenUnderlying += _accruedPremium; ... } function deposit(uint256 _underlyingAmount, address _receiver) external { ... uint256 _sTokenShares = convertToSToken(_underlyingAmount); totalSTokenUnderlying += _underlyingAmount; _safeMint(_receiver, _sTokenShares); ... } function withdraw(uint256 _sTokenShares) external { ... uint256 _underlyingAmount = convertToUnderlying(_sTokenShares); totalSTokenUnderlying -= _underlyingAmount; _safeTransfer(msg.sender, _underlyingAmount); ... }"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "ProtectionPool must be in a phase allowing deposits (not OpenToBuyers phase)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attacker must be able to observe and front-run the accruePremiumAndExpireProtections transaction in the public mempool",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Attacker must have an active withdrawal request submitted at least two cycles prior (or satisfy withdrawal lockup requirements)",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Accrued premium amount must exceed transaction costs (gas fees for deposit, accrual trigger, and withdrawal) plus desired profit margin",
+      "required": false,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The accruePremiumAndExpireProtections function atomically increases totalSTokenUnderlying by adding accrued premiums without minting corresponding new shares",
+    "This action increases the exchange ratio of underlying tokens per share, effectively distributing value to existing shareholders proportionally",
+    "An attacker can exploit this by depositing underlying tokens immediately before the accrual execution to obtain shares at the lower pre-accrual exchange rate",
+    "After the accrual executes and raises the exchange rate, the attacker withdraws the same shares to receive a greater amount of underlying tokens than originally deposited",
+    "This violates the fair distribution principle by allowing instantaneous arbitrage of the premium accrual mechanism without requiring the attacker to maintain capital exposure for the intended duration"
+  ],
+  "metadata": {
+    "solodit_id": "6621",
+    "source_link": "https://github.com/sherlock-audit/2023-02-carapace-judging/issues/26",
+    "quality_score": 4,
+    "tags": [
+      "Sandwich Attack"
+    ],
+    "ingested_at": "2026-02-19T00:14:21.576703+00:00",
+    "title": "H-12: Sandwich attack to accruePremiumAndExpireProtections()",
+    "impact": "HIGH"
+  }
+}

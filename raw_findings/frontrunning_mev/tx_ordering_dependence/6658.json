@@ -1,0 +1,134 @@
+{
+  "assignment": {
+    "category": "frontrunning_mev",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "frontrunning_mev.tx_ordering_dependence"
+    ],
+    "subcategory": "tx_ordering_dependence"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/130 \n\n## Found by \nrvierdiiev, obront, koxuan, ctf\\_sec, tives, cergyk, berndartmueller, 0x52\n\n## Summary\n\nWhen a user withdraws their position through the `IchiVaultSpell`, part of the unwinding process is to trade one of the released tokens for the other, so the borrow can be returned. This trade is done on Uniswap V3. The parameters are set in such a way that there is no slippage protection, so any MEV bot could see this transaction, aggressively sandwich attack it, and steal the majority of the user's funds.\n\n## Vulnerability Detail\n\nUsers who have used the `IchiVaultSpell` to take positions in Ichi will eventually choose to withdraw their funds. They can do this by calling `closePosition()` or `closePositionFarm()`, both of which call to `withdrawInternal()`, which follows loosely the following logic:\n- sends the LP tokens back to the Ichi vault for the two underlying tokens (one of which was what was borrowed)\n- swaps the non-borrowed token for the borrowed token on UniV3, to ensure we will be able to pay the loan back\n- withdraw our underlying token from the Compound fork\n- repay the borrow token loan to the Compound fork\n- validate that we are still under the maxLTV for our strategy\n- send the funds (borrow token and underlying token) back to the user\n\nThe issue exists in the swap, where Uniswap is called with the following function:\n```solidity\nif (amountToSwap > 0) {\n    swapPool = IUniswapV3Pool(vault.pool());\n    swapPool.swap(\n        address(this),\n        !isTokenA,\n        int256(amountToSwap),\n        isTokenA\n            ? UniV3WrappedLibMockup.MAX_SQRT_RATIO - 1 \n            : UniV3WrappedLibMockup.MIN_SQRT_RATIO + 1, \n        abi.encode(address(this))\n    );\n}\n```\nThe 4th variable is called `sqrtPriceLimitX96` and it represents the square root of the lowest or highest price that you are willing to perform the trade at. In this case, we've hardcoded in that we are willing to take the worst possible rate (highest price in the event we are trading 1 => 0; lowest price in the event we are trading 0 => 1). \n\nThe `IchiVaultSpell.sol#uniswapV3SwapCallback()` function doesn't enforce any additional checks. It simply sends whatever delta is requested directly to Uniswap.\n```solidity\nfunction uniswapV3SwapCallback(\n    int256 amount0Delta,\n    int256 amount1Delta,\n    bytes calldata data\n) external override {\n    if (msg.sender != address(swapPool)) revert NOT_FROM_UNIV3(msg.sender);\n    address payer = abi.decode(data, (address));\n\n    if (amount0Delta > 0) {\n        if (payer == address(this)) {\n            IERC20Upgradeable(swapPool.token0()).safeTransfer(\n                msg.sender,\n                uint256(amount0Delta)\n            );\n        } else {\n            IERC20Upgradeable(swapPool.token0()).safeTransferFrom(\n                payer,\n                msg.sender,\n                uint256(amount0Delta)\n            );\n        }\n    } else if (amount1Delta > 0) {\n        if (payer == address(this)) {\n            IERC20Upgradeable(swapPool.token1()).safeTransfer(\n                msg.sender,\n                uint256(amount1Delta)\n            );\n        } else {\n            IERC20Upgradeable(swapPool.token1()).safeTransferFrom(\n                payer,\n                msg.sender,\n                uint256(amount1Delta)\n            );\n        }\n    }\n}\n```\nWhile it is true that there is an `amountRepay` parameter that is inputted by the user, it is not sufficient to protect users. Many users will want to make only a small repayment (or no repayment) while unwinding their position, and thus this variable will only act as slippage protection in the cases where users intend to repay all of their returned funds.\n\nWith this knowledge, a malicious MEV bot could watch for these transactions in the mempool. When it sees such a transaction, it could perform a \"sandwich attack\", trading massively in the same direction as the trade in advance of it to push the price out of whack, and then trading back after us, so that they end up pocketing a profit at our expense.\n\nBecause many of the ICHI token pairs have small amounts of liquidity (for example, ICHI-WBTC has under $350k), such an attack could feasible take the majority of the funds, leaving the user with close to nothing. See more details on liquidity here: https://info.uniswap.org/#/tokens/0x111111517e4929d3dcbdfa7cce55d30d4b6bc4d6\n\n## Impact\n\nUsers withdrawing their funds through the `IchiVaultSpell` who do not plan to repay all of the tokens returned from Uniswap could be sandwich attacked, losing their funds by receiving very little of their borrowed token back from the swap.\n\n## Code Snippet\n\nhttps://github.com/sherlock-audit/2023-02-blueberry/blob/main/contracts/spell/IchiVaultSpell.sol#L300-L317\n\nhttps://github.com/sherlock-audit/2023-02-blueberry/blob/main/contracts/spell/IchiVaultSpell.sol#L407-L442\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nHave the user input a slippage parameter to ensure that the amount of borrowed token they receive back from Uniswap is in line with what they expect. \n\nAlternatively, use the existing oracle system to estimate a fair price and use that value in the `swap()` call.",
+    "contest_id": "41",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/41",
+    "contest_prize_txt": "50000 USDC",
+    "finders_count": 8,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 5,
+    "github_link": "https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/130",
+    "id": "6658",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "cergyk"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0x52"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "koxuan"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "berndartmueller"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "tives"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "rvierdiiev"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "obront"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ctf\\_sec"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Slippage"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Front-Running"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "32",
+    "protocol_name": "Blueberry",
+    "protocols_protocol": {
+      "name": "Blueberry",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Leveraged Farming"
+          },
+          "score": 1
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-11-withdrawals-from-ichivaultspell-have-no-slippage-protection-so-can-be-frontrun-stealing-all-user-funds-sherlock-blueberry-blueberry-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Blueberry",
+    "summary": "\nThis bug report is about an issue with the `IchiVaultSpell` in the Ichi protocol, which is used to withdraw user funds. When a user withdraws their position through the `IchiVaultSpell`, part of the unwinding process is to trade one of the released tokens for the other, so the borrow can be returned. This trade is done on Uniswap V3. Without slippage protection, any MEV bot could see this transaction and perform a \"sandwich attack\", trading massively in the same direction as the trade in advance of it to push the price out of whack, and then trading back after, so that they end up pocketing a profit at the user's expense. This could result in users losing their funds, as many of the ICHI token pairs have small amounts of liquidity.\n\nThe bug was found by rvierdiiev, obront, koxuan, ctf\\_sec, tives, cergyk, berndartmueller, and 0x52. It was found through manual review.\n\nThe recommendation is to have the user input a slippage parameter to ensure that the amount of borrowed token they receive back from Uniswap is in line with what they expect. Alternatively, use the existing oracle system to estimate a fair price and use that value in the `swap()` call.",
+    "title": "M-11: Withdrawals from IchiVaultSpell have no slippage protection so can be frontrun, stealing all user funds"
+  }
+}

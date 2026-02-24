@@ -1,0 +1,57 @@
+{
+  "entry_id": "reentrancy/cross_contract_reentrancy#18297",
+  "category": "reentrancy",
+  "subcategory": "cross_contract_reentrancy",
+  "vulnerability_pattern": "Cross-contract reentrancy via callback hook across independent guard instances",
+  "exploit_instance": {
+    "protocol": "Sudoswap LSSVM2",
+    "loss": "Potential theft of NFTs or accounting manipulation (theoretical, no confirmed exploit)",
+    "date": "N/A",
+    "severity": "MEDIUM",
+    "entry_function": "_takeNFTsFromSender",
+    "steps": [
+      "Attacker initiates NFT swap on Pair A, triggering _takeNFTsFromSender which invokes ERC1155 callback to attacker contract",
+      "Attacker's callback reenters via Pair B (different contract instance with separate reentrancy guard) to transfer NFTs to _assetRecipient",
+      "Control returns to Pair A where balanceOf difference check incorrectly validates NFTs from Pair B as coming from the original sender",
+      "Pair A proceeds with swap logic despite not having received the expected NFTs from the legitimate source"
+    ],
+    "code_snippet": "function _takeNFTsFromSender(IERC1155 _nft, uint256 numNFTs, bool isRouter, address routerCaller) ... {\n    ...\n    if (isRouter) {\n        ...\n        uint256 beforeBalance = _nft.balanceOf(_assetRecipient, _nftId);\n        ...\n        router.pairTransferERC1155From(...); // reentrancy with other pair\n        require((_nft.balanceOf(_assetRecipient, _nftId) - beforeBalance) == numNFTs, ...); // circumvented , !\n    } else {\n        ...\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Two pair contracts must be deployed referencing the same ERC1155 token ID",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "isRouter flag must be true (whitelisted or permissionless router) to enable callback execution context",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Reentrant transfer via second pair must complete before the balanceOf difference check executes",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The validation logic relies on checking the difference in recipient balance before and after the transfer to verify NFT receipt",
+    "Each pair contract maintains its own independent reentrancy guard, allowing reentrancy into a different pair instance without triggering the guard on the first pair",
+    "ERC1155 callback hooks (onERC1155BatchReceived) provide the necessary execution context for the attacker to initiate the cross-contract reentrant call",
+    "The second pair's NFT transfer inflates the recipient's balance, which satisfies the first pair's validation check erroneously when execution resumes"
+  ],
+  "metadata": {
+    "solodit_id": "18297",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/SudoswapLSSVM2-Spearbit-Security-Review.pdf",
+    "quality_score": 4,
+    "tags": [
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:18:25.973268+00:00",
+    "title": "balanceOf() can be circumvented via reentrancy and two pairs",
+    "impact": "MEDIUM"
+  }
+}

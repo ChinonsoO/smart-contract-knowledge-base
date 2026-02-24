@@ -1,0 +1,60 @@
+{
+  "entry_id": "dos/unbounded_loop#8854",
+  "category": "dos",
+  "subcategory": "unbounded_loop",
+  "vulnerability_pattern": "unbounded_iteration_over_dynamic_user_balance",
+  "exploit_instance": {
+    "protocol": "RabbitHole",
+    "loss": "Transaction fees lost due to out-of-gas revert; permanent inability to claim accrued rewards without burning assets",
+    "date": "2023-01",
+    "severity": "MEDIUM",
+    "entry_function": "Quest.claim",
+    "steps": [
+      "User accumulates a large number of receipt tokens either through extensive protocol participation or via token transfers from a griefer seeking to cause denial of service",
+      "User invokes the claim() function to redeem rewards for tokens associated with a specific quest",
+      "The claim function internally calls getOwnedTokenIdsOfQuest which iterates through the entire set of tokens owned by the user to filter those matching the target questId",
+      "Gas consumption grows linearly with the number of owned tokens, eventually exceeding the block gas limit during the unbounded loop iteration",
+      "Transaction reverts with an out-of-gas error, resulting in lost transaction fees and denial of the reward claiming functionality"
+    ],
+    "code_snippet": "function getOwnedTokenIdsOfQuest(string memory questId_, address claimingAddress_) external view returns (uint[] memory) {\n  uint tokenCount = balanceOf(claimingAddress_);\n  // ...\n  for (uint i = 0; i < tokenCount; i++) {\n    uint tokenId = tokenOfOwnerByIndex(claimingAddress_, i);\n    if (keccak256(bytes(questIdForTokenId[tokenId])) == keccak256(bytes(questId_))) {\n      // add to array\n    }\n  }\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Target user must possess a sufficiently large number of tokens such that iterating through the entire balance exceeds the block gas limit",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Tokens must be transferable, allowing attackers to artificially inflate a victim's balance to trigger the denial of service condition",
+      "required": false,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "The gas cost of the unbounded iteration must exceed the block gas limit (or the user's specified gas limit) to cause transaction failure",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The claim function relies on enumerating all tokens owned by a user to identify those eligible for reward redemption for a specific quest",
+    "This enumeration process requires iterating through the complete dynamic array of user-owned tokens, which grows unbounded as the user participates in more quests or receives transfers",
+    "As the token balance increases, the gas consumption of the iteration grows linearly without an upper bound check, eventually approaching or exceeding the block gas limit",
+    "Once the gas required for the loop exceeds the available limit, the transaction necessarily reverts, causing denial of service for legitimate reward claims and resulting in economic loss through wasted transaction fees",
+    "The vulnerability is exacerbated by the fact that third parties can force this state on unwilling victims by transferring tokens to them, making the attack vector viable for griefing"
+  ],
+  "metadata": {
+    "solodit_id": "8854",
+    "source_link": "https://code4rena.com/reports/2023-01-rabbithole",
+    "quality_score": 5,
+    "tags": [
+      "DOS",
+      "Denial-Of-Service"
+    ],
+    "ingested_at": "2026-02-19T00:08:37.756620+00:00",
+    "title": "[M-03] DOS risk if enough tokens are minted in Quest.claim can lead, at least, to transaction fee lost",
+    "impact": "MEDIUM"
+  }
+}

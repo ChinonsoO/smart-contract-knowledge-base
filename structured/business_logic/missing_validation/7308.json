@@ -1,0 +1,66 @@
+{
+  "entry_id": "business_logic/missing_validation#7308",
+  "category": "business_logic",
+  "subcategory": "missing_validation",
+  "vulnerability_pattern": "Missing validation on redemption readiness allows withdrawals to be executed before required reserves are received, enabling value dilution via unsolicited asset transfers",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Early redeemers receive fewer assets than owed (diluted redemption), shifting value to remaining share holders; attacker cost is a small asset transfer used to trigger premature redemption pricing",
+    "date": "unknown",
+    "severity": "HIGH",
+    "entry_function": "redeem/withdraw",
+    "steps": [
+      "A user exits the main vault flow and receives proxy shares representing a pending withdrawal.",
+      "An attacker transfers a small amount of the underlying asset to the proxy contract, making totalAssets() > 0 without the expected reserve transfer occurring.",
+      "The user is tricked into calling redeem/withdraw on the proxy while reserves are not yet received, so pricing uses an incorrectly low totalAssets/base.",
+      "Later, the legitimate reserve transfer arrives, and the remaining proxy share holders receive an outsized portion because earlier shares were redeemed too cheaply."
+    ],
+    "code_snippet": "Anytime there is a withdrawal pending (i.e., someone holds WithdrawProxy shares), shares may be redeemed as long as totalAssets() > 0 and s.finalAuctionEnd == 0. totalAssets() can also be increased to a non-zero value by anyone transferring WETH to the contract."
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Redemptions are permitted when totalAssets() > 0 and finalAuctionEnd == 0, even if the expected reserve transfer has not yet been received",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "An arbitrary third party can transfer the underlying asset to the proxy, causing totalAssets() to become non-zero without going through the intended reserve-transfer pathway",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "A user must redeem before the legitimate reserve transfer arrives (i.e., during the pending-withdrawal window)",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker does not need privileged roles; only needs ability to send the underlying token to the proxy and rely on the user calling redeem/withdraw",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The proxy\u2019s redemption gate relies on an inferred signal (totalAssets() > 0) rather than an explicit 'reserves received / withdrawals open' flag.",
+    "totalAssets() can be manipulated upward by unsolicited token transfers, satisfying the gate without the protocol-delivered reserve being present.",
+    "If redeem/withdraw is executed in this premature state, share-to-asset conversion is computed against an incomplete asset base, underpaying the redeemer.",
+    "When the expected reserves later arrive, remaining shares represent a larger claim than they should, transferring value from early redeemers to later redeemers/holders."
+  ],
+  "metadata": {
+    "solodit_id": "7308",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Astaria-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic",
+      "EIP-4626",
+      "ERC4626",
+      "Validation"
+    ],
+    "ingested_at": "2026-02-18T18:47:38.144435+00:00",
+    "title": "WithdrawProxy allows redemptions before PublicVault callstransferWithdrawReserve",
+    "impact": "HIGH"
+  }
+}

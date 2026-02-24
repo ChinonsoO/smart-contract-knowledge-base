@@ -1,0 +1,58 @@
+{
+  "entry_id": "frontrunning_mev/tx_ordering_dependence#6658",
+  "category": "frontrunning_mev",
+  "subcategory": "tx_ordering_dependence",
+  "vulnerability_pattern": "missing_slippage_protection_dex_swap",
+  "exploit_instance": {
+    "protocol": "Blueberry",
+    "loss": "Majority of user withdrawal funds stolen via sandwich attack",
+    "date": "2023-02",
+    "severity": "MEDIUM",
+    "entry_function": "closePosition() / closePositionFarm() -> withdrawInternal()",
+    "steps": [
+      "User initiates position withdrawal triggering token swap on Uniswap V3",
+      "Contract executes swap with sqrtPriceLimitX96 set to extreme values (MIN/MAX) providing zero slippage protection",
+      "MEV bot detects transaction in mempool and executes sandwich attack (front-run trade to push price, back-run to profit)",
+      "User receives drastically reduced output tokens while attacker captures the price difference as profit"
+    ],
+    "code_snippet": "swapPool.swap(\n    address(this),\n    !isTokenA,\n    int256(amountToSwap),\n    isTokenA\n        ? UniV3WrappedLibMockup.MAX_SQRT_RATIO - 1 \n        : UniV3WrappedLibMockup.MIN_SQRT_RATIO + 1, \n    abi.encode(address(this))\n);"
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "Transaction must be pending in public mempool visible to block builders",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Swap amount must be large enough relative to pool liquidity to create profitable price manipulation",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "User must not be repaying full debt amount (amountRepay parameter insufficient)",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Identified that Uniswap V3 swap function is called with sqrtPriceLimitX96 hardcoded to MIN_SQRT_RATIO+1 or MAX_SQRT_RATIO-1, which are the absolute price boundaries",
+    "Recognized that setting price limits to extremes effectively disables slippage protection, accepting any output amount",
+    "Observed that the swap callback function transfers exact delta amounts requested by the pool without validating minimum return expectations",
+    "Concluded that transaction ordering dependence allows MEV bots to sandwich the unprotected swap, extracting value through price manipulation before and after execution"
+  ],
+  "metadata": {
+    "solodit_id": "6658",
+    "source_link": "https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/130",
+    "quality_score": 5,
+    "tags": [
+      "Front-Running",
+      "Slippage"
+    ],
+    "ingested_at": "2026-02-19T00:38:38.718787+00:00",
+    "title": "M-11: Withdrawals from IchiVaultSpell have no slippage protection so can be frontrun, stealing all user funds",
+    "impact": "MEDIUM"
+  }
+}

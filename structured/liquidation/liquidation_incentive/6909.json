@@ -1,0 +1,59 @@
+{
+  "entry_id": "liquidation/liquidation_incentive#6909",
+  "category": "liquidation",
+  "subcategory": "liquidation_incentive",
+  "vulnerability_pattern": "Liquidation Dependency on Immediate Collateral Liquidity",
+  "exploit_instance": {
+    "protocol": "Morpho",
+    "loss": "Bad debt accumulation, liquidation denial-of-service",
+    "date": "N/A",
+    "severity": "MEDIUM",
+    "entry_function": "liquidate (ExitPositionsManager)",
+    "steps": [
+      "Borrower becomes undercollateralized, triggering liquidation eligibility",
+      "Liquidator initiates liquidation which repays debt and attempts synchronous withdrawal of underlying collateral from external money market",
+      "Collateral pool lacks sufficient liquidity due to high utilization or malicious draining via frontrunning",
+      "Underlying protocol withdrawal reverts due to insufficient liquidity available",
+      "Liquidation transaction fails atomically, preventing bad debt clearance and allowing borrower to retain insolvent position"
+    ],
+    "code_snippet": "// ExitPositionsManager.sol#L277\nfunction liquidate(address borrower, address collateralAsset, uint256 amount) external {\n    // ... debt repayment logic ...\n    _withdrawFromPool(collateralAsset, amount); // Reverts if pool illiquid\n    // Transfer underlying to liquidator\n    IERC20(collateralAsset).transfer(msg.sender, amount);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Collateral asset pool in underlying protocol must have insufficient liquidity to cover the seized collateral amount",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Liquidity exhaustion must exist at the time of liquidation execution (either naturally or via frontrunning)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must possess sufficient collateral to borrow entire available pool liquidity if actively inducing the condition",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Liquidation mechanism requires synchronous withdrawal of underlying collateral assets from external money market during the liquidation transaction",
+    "External money market enforces liquidity constraints that prevent withdrawal when pool utilization reaches 100% or available liquidity is insufficient",
+    "Liquidation transaction reverts atomically when the collateral withdrawal operation fails, preventing the debt repayment and position cleanup from completing",
+    "Inability to process liquidations leads to protocol insolvency as underwater positions and bad debt cannot be cleared from the system"
+  ],
+  "metadata": {
+    "solodit_id": "6909",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/MorphoV1-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "DOS",
+      "Liquidation"
+    ],
+    "ingested_at": "2026-02-19T01:23:31.113925+00:00",
+    "title": "Cannot liquidate Morpho users if no liquidity on the pool",
+    "impact": "MEDIUM"
+  }
+}

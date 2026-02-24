@@ -1,0 +1,59 @@
+{
+  "entry_id": "business_logic/state_update_ordering#3627",
+  "category": "business_logic",
+  "subcategory": "state_update_ordering",
+  "vulnerability_pattern": "reentrancy via external token transfer before state update (checks-effects-interactions violation)",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "attacker can withdraw/refund token funds twice (steal tokenX) when tokenX is ERC777",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "resolveQueuedTrades()",
+    "steps": [
+      "resolveQueuedTrades() calls _openQueuedTrade(queueId, price) for a queued trade.",
+      "_openQueuedTrade() performs an external call tokenX.transfer(queuedTrade.user, queuedTrade.totalFee - revisedFee) before updating queuedTrade.isQueued to false.",
+      "If tokenX is ERC777, the transfer triggers a tokensReceived hook that re-enters the router and calls cancelQueuedTrade()/#cancelQueuedTrade while queuedTrade.isQueued is still true.",
+      "The re-entrant cancel path refunds/returns tokenX based on queuedTrade still being queued, then control returns to _openQueuedTrade which finally sets queuedTrade.isQueued = false, resulting in excess payout/refund to the attacker."
+    ],
+    "code_snippet": "function _openQueuedTrade(uint256 queueId, uint256 price) internal {\n    ...\n    if (revisedFee < queuedTrade.totalFee) {\n        tokenX.transfer(\n            queuedTrade.user,\n            queuedTrade.totalFee - revisedFee\n        );\n    }\n\n    queuedTrade.isQueued = false;\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "queuedTrade.isQueued is updated after the external token transfer, so during the external call it remains true and re-entrant logic can treat the trade as still queued",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "tokenX transfer must be able to invoke a callback during transfer (e.g., ERC777 tokensReceived) enabling re-entrancy in the same transaction",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "attacker controls queuedTrade.user (or otherwise can cause re-entrant calls from the token receiver hook) and can call the cancel function reachable during re-entrancy",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The function makes an external call (token transfer) before applying the state change that marks the queued trade as processed.",
+    "ERC777 transfers can execute receiver hooks that allow re-entering the contract during the transfer interaction.",
+    "Because isQueued remains true during the external call, re-entrant execution can invoke cancellation/refund paths that rely on isQueued being true.",
+    "After re-entrant refund/cancel, the original function continues and finalizes the trade, enabling the attacker to receive both the refund/cancel payout and the original transfer difference, leading to token theft."
+  ],
+  "metadata": {
+    "solodit_id": "3627",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "CEI",
+      "ERC777",
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-18T18:47:53.267765+00:00",
+    "title": "M-1: resolveQueuedTrades() ERC777 re-enter to steal funds",
+    "impact": "MEDIUM"
+  }
+}

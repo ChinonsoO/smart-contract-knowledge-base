@@ -1,0 +1,58 @@
+{
+  "entry_id": "business_logic/missing_logic#6640",
+  "category": "business_logic",
+  "subcategory": "missing_logic",
+  "vulnerability_pattern": "Missing withdrawal/refund logic for user-owned assets during position unwind, causing residual tokens to remain trapped in the contract",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Withdrawing users do not receive the requested LP tokens; the LP tokens remain stuck in the contract, resulting in loss of access to funds.",
+    "date": "2023-02",
+    "severity": "HIGH",
+    "entry_function": "closePosition() / closePositionFarm() -> withdrawInternal()",
+    "steps": [
+      "User closes a position and specifies an `amountLpWithdraw` to keep as LP tokens instead of unwinding into constituent tokens.",
+      "Contract removes LP collateral and withdraws from the vault such that `amountLpWithdraw` is intentionally left as LP tokens held by the contract.",
+      "Contract repays debt, validates LTV, and refunds only borrow token and collateral token to the user.",
+      "Contract omits refunding the remaining LP tokens, leaving them trapped in the spell contract permanently."
+    ],
+    "code_snippet": "doRefund(borrowToken);\ndoRefund(collToken);\n// Missing: doRefund(address(vault));"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "User must close a position via the withdrawal flow and choose to retain some LP tokens (i.e., `amountLpWithdraw > 0`) rather than fully unwinding into underlying tokens.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The withdrawal logic computes and preserves a residual LP balance in the contract (e.g., withdraws `balanceOf(this) - amountLpWithdraw`) so that LP tokens remain held after vault withdrawal.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Caller must be authorized to close/withdraw their position using the exposed close functions; no special privileges beyond a normal withdrawing user are needed.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The withdrawal routine intentionally keeps `amountLpWithdraw` as LP tokens by withdrawing only `balanceOf(this) - amountLpWithdraw` from the vault.",
+    "After debt repayment and LTV validation, the contract refunds only the borrow token and the collateral token to the user.",
+    "No refund path exists for the leftover LP tokens, despite them being user-owned assets as part of the withdrawal intent.",
+    "Therefore, any LP tokens retained by design at the end of the withdrawal flow remain in the contract balance and become inaccessible to the withdrawing user."
+  ],
+  "metadata": {
+    "solodit_id": "6640",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Deposit/Reward tokens",
+      "Missing-Logic"
+    ],
+    "ingested_at": "2026-02-18T18:37:13.060939+00:00",
+    "title": "H-3: LP tokens are not sent back to withdrawing user",
+    "impact": "HIGH"
+  }
+}

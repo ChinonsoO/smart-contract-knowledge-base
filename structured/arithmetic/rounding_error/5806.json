@@ -1,0 +1,63 @@
+{
+  "entry_id": "arithmetic/rounding_error#5806",
+  "category": "arithmetic",
+  "subcategory": "rounding_error",
+  "vulnerability_pattern": "Rounding up a computed entitlement from 0 to 1 on first-mint allows an attacker to obtain a non-negligible share of value with near-zero input, enabling economic extraction (honeypot/rug) through redemption based on inflated initial allocation.",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Attacker can redeem freshly rounded-up reserved tokens to siphon most of the first contributor's payment (example: ~1001 out of 1100 contributed).",
+    "date": "2022-10",
+    "severity": "HIGH",
+    "entry_function": "mintReservesFor",
+    "steps": [
+      "Deploy/launch a project with many similar-priced tiers and set a very low non-zero reserve rate (e.g., 1%) with full redemption (e.g., 100%).",
+      "Wait for the first victim contribution to mint a user-facing reward in one tier.",
+      "Immediately call mintReservesFor to mint 1 reserved token in each other tier due to the 'round up to 1' branch when no token has been minted yet.",
+      "Redeem the newly minted reserved tokens to capture a large fraction of the pool weight/value funded by the victim."
+    ],
+    "code_snippet": "// No token minted yet? Round up to 1.\nif (_storedTier.initialQuantity == _storedTier.remainingQuantity) return 1;"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "For targeted tiers, no tokens have been minted yet (initialQuantity == remainingQuantity), triggering the round-up-to-1 path.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Reserve rate must be non-zero so that reserved tokens can be minted, and redemption must allow extracting value (e.g., high/100% redemption rate).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker controls the project/operator allowed to call the reserved-minting flow and perform redemption of reserved tokens.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attack is executed immediately after the first victim contribution, before users can react (e.g., withdraw or vote) or safeguards change state.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The implementation rounds a calculated outstanding reserved amount from 0 up to 1 when no tokens have been minted in a tier, creating a discontinuity at the initial state.",
+    "With many tiers, minting 1 reserved token per tier can accumulate large total weight compared to the victim's single purchased tier, despite a very low reserve rate.",
+    "Because redemption value is proportional to token weight, the attacker can redeem these rounded-up reserved tokens to extract most of the first contributor's funds without meaningful capital input.",
+    "The exploit relies on arithmetic/rounding behavior (0->1) rather than needing governance delays or explicitly dangerous configuration flags, so it can be executed instantly as a honeypot."
+  ],
+  "metadata": {
+    "solodit_id": "5806",
+    "source_link": "https://code4rena.com/reports/2022-10-juicebox",
+    "quality_score": 5,
+    "tags": [
+      "Rounding"
+    ],
+    "ingested_at": "2026-02-18T18:12:34.109504+00:00",
+    "title": "[H-04] Reserved token rounding can be abused to honeypot and steal user's funds",
+    "impact": "HIGH"
+  }
+}

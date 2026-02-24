@@ -1,0 +1,65 @@
+{
+  "entry_id": "business_logic/incorrect_accounting#7028",
+  "category": "business_logic",
+  "subcategory": "incorrect_accounting",
+  "vulnerability_pattern": "Front-running share accounting updates that redistribute profits/losses pro-rata without deposit/exit timing isolation, enabling users to capture unearned gains or evade socialized losses by transacting immediately before oracle/accounting state updates.",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Economic unfairness: late depositors can dilute and harvest previously accrued profits; early exiters can avoid negative rebase/slashing losses, shifting losses to remaining holders and secondary-market buyers.",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "OracleManager.setBeaconData",
+    "steps": [
+      "Attacker monitors mempool/off-chain signals for an imminent oracle/accounting update that will pull profits or apply a balance decrease (e.g., slashing).",
+      "If a positive update is expected, attacker deposits immediately before the update to receive shares priced on the pre-profit state, then benefits from the subsequent increase applied across all shares.",
+      "If a negative update is expected, attacker withdraws or sells shares on a secondary market immediately before the update so they do not bear the forthcoming loss applied across remaining shares.",
+      "After the oracle update, attacker realizes profit (positive case) or avoids loss (negative case), leaving other holders with diluted gains or concentrated losses."
+    ],
+    "code_snippet": "// River.1.sol#L27 (referenced in finding)\n// OracleManager.setBeaconData triggers accounting updates:\n// - pulls staking profits from ELFeeRecipient into the system\n// - updates BeaconValidatorBalanceSum (can increase or decrease)\nfunction setBeaconData(/* ... */) external /* oracle */ {\n    // updates system-wide balance basis used for share value\n    BeaconValidatorBalanceSum = /* new sum, may include rewards or slashing */;\n    // subsequent share price/accounting effects apply pro-rata\n}\n"
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "User can deposit/withdraw (or sell on secondary markets) in close temporal proximity to the oracle/accounting update, with no snapshot/epoch-based isolation of share pricing.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The oracle update can materially change the system's accounted backing (profit pull-in or slashing decrease), affecting per-share value for all holders.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Share mint/burn and secondary-market pricing do not enforce a mechanism to attribute rewards/losses to the correct holding period (e.g., no time-weighting/vesting/epochs), so gains/losses are socialized across current holders at update time.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "OracleManager.setBeaconData is callable by authorized oracle(s), and its call timing is at least partially predictable/observable to market participants (e.g., daily cadence or mempool visibility).",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Shares represent a pro-rata claim on total system ETH balance, so any system-wide balance update changes per-share value for all current holders.",
+    "Profits are incorporated when the oracle calls the update function, creating discrete moments where value is redistributed via accounting rather than continuously per depositor.",
+    "Because deposits before a positive update are minted at a pre-update price, an attacker can join just in time to receive profits they did not help earn (front-run profit distribution).",
+    "Because losses (e.g., slashing) are applied when the accounting sum decreases, an attacker can exit just before the update to avoid their intended share of the loss (front-run loss realization).",
+    "The issue is primarily economic/business-logic incorrect accounting: timing of entry/exit is not reflected in reward/loss attribution, enabling value transfer between cohorts of users."
+  ],
+  "metadata": {
+    "solodit_id": "7028",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/LiquidCollective-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic",
+      "Front-Running"
+    ],
+    "ingested_at": "2026-02-18T18:24:28.992680+00:00",
+    "title": "OracleManager.setBeaconData possible front running attacks",
+    "impact": "MEDIUM"
+  }
+}

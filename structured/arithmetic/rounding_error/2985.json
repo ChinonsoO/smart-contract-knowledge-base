@@ -1,0 +1,62 @@
+{
+  "entry_id": "arithmetic/rounding_error#2985",
+  "category": "arithmetic",
+  "subcategory": "rounding_error",
+  "vulnerability_pattern": "Integer division rounding down when deriving a per-unit price from a total price, causing the unit price to be understated (possibly to zero) and enabling underpayment in subsequent buy/sell calculations.",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Fraction sellers (including the proposer if they hold fractions) can be paid less than intended; in extreme cases fractions can be bought for 0 wei due to a rounded-down per-fraction price, shifting value to buyers or to post-buyout cashers.",
+    "date": "unknown",
+    "severity": "HIGH",
+    "entry_function": "start(address _vault) payable",
+    "steps": [
+      "Initialize a vault with a large totalSupply such that buyoutPrice / totalSupply rounds down to 0 or an unexpectedly small integer.",
+      "Start a buyout by depositing ETH, which computes fractionPrice = buyoutPrice / totalSupply using integer division.",
+      "Buy fractions during the live buyout using msg.value equal to fractionPrice * amount (potentially 0), acquiring fractions for free or far below the intended price."
+    ],
+    "code_snippet": "uint256 buyoutPrice = (msg.value * 100) / (100 - ((depositAmount * 100) / totalSupply));\nuint256 fractionPrice = buyoutPrice / totalSupply;\n...\nif (msg.value != fractionPrice * _amount) revert InvalidPayment();"
+  },
+  "constraints": [
+    {
+      "type": "ECONOMIC",
+      "condition": "Total supply must be large relative to the buyout price so that buyoutPrice / totalSupply rounds down significantly (including to zero).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The auction must be in the LIVE state so buy/sell of fractions is allowed under the computed price.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "An attacker must be able to call the fraction purchase function and pay exactly the rounded-down computed amount (including 0) to satisfy the payment check.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "Purchases must occur before the rejection/buyout period ends (i.e., prior to end/cash finalization).",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "EVM integer division truncates toward zero, so computing a unit price as buyoutPrice / totalSupply can lose nearly 1 unit of precision per fraction and can become 0 when the true price is in (0,1).",
+    "The module later multiplies this truncated fractionPrice by the amount to determine required payment, propagating the rounding loss into user-facing pricing.",
+    "When fractionPrice becomes 0, the payment check permits buying arbitrary amounts for 0 wei, transferring fractions without compensation to the seller/pool.",
+    "Even when fractionPrice is merely understated (e.g., half the intended value), the leftover ETH (buyoutPrice - fractionPrice * totalSupply) is redistributed later, distorting incentives and reducing buyout success likelihood while harming sellers."
+  ],
+  "metadata": {
+    "solodit_id": "2985",
+    "source_link": "https://code4rena.com/reports/2022-07-fractional",
+    "quality_score": 5,
+    "tags": [
+      "Rounding"
+    ],
+    "ingested_at": "2026-02-18T18:09:28.356085+00:00",
+    "title": "[H-04] Division rounding can make fraction-price lower than intended (down to zero)",
+    "impact": "HIGH"
+  }
+}

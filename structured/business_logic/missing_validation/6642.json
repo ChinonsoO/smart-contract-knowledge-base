@@ -1,0 +1,58 @@
+{
+  "entry_id": "business_logic/missing_validation#6642",
+  "category": "business_logic",
+  "subcategory": "missing_validation",
+  "vulnerability_pattern": "Missing validation that a user-supplied identifier corresponds to the position's actual strategy/context, allowing security checks (e.g., risk limits) to be evaluated against an arbitrary, more permissive configuration.",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Allows bypass of per-strategy MaxLTV checks, enabling excessive leverage and potential bad debt/under-collateralized positions if prices move and liquidation cannot keep up.",
+    "date": "unknown",
+    "severity": "HIGH",
+    "entry_function": "IchiVaultSpell.reducePosition(uint256 strategyId, address collToken, uint256 collAmount)",
+    "steps": [
+      "Open a position using a strategy with a strict MaxLTV and borrow up to that strategy's limit.",
+      "Call reducePosition to withdraw a large portion of underlying collateral, which would normally violate the strict strategy's MaxLTV.",
+      "Provide a different, more permissive strategyId in the reducePosition call so _validateMaxLTV reads a higher maxLTV mapping entry and the check passes.",
+      "End with a position whose real strategy collateralization is below its intended limit, increasing insolvency risk on adverse price movement."
+    ],
+    "code_snippet": "function reducePosition(\n    uint256 strategyId,\n    address collToken,\n    uint256 collAmount\n) external {\n    doWithdraw(collToken, collAmount);\n    doRefund(collToken);\n    _validateMaxLTV(strategyId);\n}\n\nfunction _validateMaxLTV(uint256 strategyId) internal view {\n    uint256 debtValue = bank.getDebtValue(bank.POSITION_ID());\n    (, address collToken, uint256 collAmount, , , , , ) = bank\n        .getCurrentPositionInfo();\n    uint256 collPrice = bank.oracle().getPrice(collToken);\n    uint256 collValue = (collPrice * collAmount) /\n        10**IERC20Metadata(collToken).decimals();\n\n    if (\n        debtValue >\n        (collValue * maxLTV[strategyId][collToken]) / DENOMINATOR\n    ) revert EXCEED_MAX_LTV();\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Attacker must have an existing position with outstanding debt so that reducing collateral meaningfully increases LTV.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "STATE",
+      "condition": "There exists at least one other strategyId whose configured maxLTV for the relevant collateral token is higher (more permissive) than the position's real strategy.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Caller can invoke reducePosition on their position without additional authorization checks that bind strategyId to the position's collateral/strategy.",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "reducePosition accepts strategyId as a user-controlled input and forwards it directly into _validateMaxLTV.",
+    "_validateMaxLTV consults maxLTV[strategyId][collToken] to determine the allowed debt-to-collateral limit, but does not verify that strategyId matches the strategy actually used by the position.",
+    "Because the position's debtValue and collValue are computed from the current position, an attacker can change only the maxLTV parameter by choosing a different strategyId.",
+    "Selecting a strategyId with a higher maxLTV makes the inequality pass even after withdrawing too much collateral, leaving the position over-leveraged relative to its true strategy and increasing the chance of under-collateralization and protocol bad debt."
+  ],
+  "metadata": {
+    "solodit_id": "6642",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Data Validation",
+      "Missing-Logic"
+    ],
+    "ingested_at": "2026-02-18T18:45:03.774962+00:00",
+    "title": "H-5: Users can get around MaxLTV because of lack of strategyId validation",
+    "impact": "HIGH"
+  }
+}

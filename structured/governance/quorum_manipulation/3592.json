@@ -1,0 +1,59 @@
+{
+  "entry_id": "governance/quorum_manipulation#3592",
+  "category": "governance",
+  "subcategory": "quorum_manipulation",
+  "vulnerability_pattern": "Incorrect Vote Deduction on Delegated Unstake",
+  "exploit_instance": {
+    "protocol": "FrankenDAO",
+    "loss": "Permanent token lockup and vote power misattribution",
+    "date": "2022-11",
+    "severity": "HIGH",
+    "entry_function": "Staking#_unstake",
+    "steps": [
+      "Victim stakes tokens and receives voting power in the governance system",
+      "Victim approves attacker (or third party) to manage their staked tokens via ERC721 approval",
+      "Attacker stakes their own tokens to establish a voting power balance",
+      "Attacker calls unstake function passing victim's token IDs while being msg.sender",
+      "Contract removes voting power from attacker (msg.sender) instead of victim (owner)",
+      "Attacker's tokens become permanently locked as subsequent unstake attempts underflow their vote balance"
+    ],
+    "code_snippet": "votesFromOwnedTokens[msg.sender] -= lostVotingPower;\ntokenVotingPower[getDelegate(msg.sender)] -= lostVotingPower;"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "msg.sender must be authorized to unstake on behalf of owner (isApprovedForAll or getApproved)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Owner must have active staked tokens with associated voting power",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Caller must possess their own staked tokens to suffer vote balance underflow",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The staking contract implements delegated unstaking allowing approved operators to unstake tokens on behalf of owners",
+    "During vote accounting, the contract incorrectly references msg.sender instead of the token owner when deducting lostVotingPower",
+    "This creates a state mismatch where the token owner retains voting power despite no longer holding the staked tokens",
+    "The delegated caller loses voting power without transferring tokens, resulting in an underflow vulnerability that permanently locks their assets"
+  ],
+  "metadata": {
+    "solodit_id": "3592",
+    "source_link": "https://github.com/sherlock-audit/2022-11-frankendao-judging/issues/30",
+    "quality_score": 5,
+    "tags": [
+      "Vote"
+    ],
+    "ingested_at": "2026-02-19T00:50:28.628632+00:00",
+    "title": "H-4: Staking#_unstake removes votes from wrong person if msg.sender != owner",
+    "impact": "HIGH"
+  }
+}

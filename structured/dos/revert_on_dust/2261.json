@@ -1,0 +1,58 @@
+{
+  "entry_id": "dos/revert_on_dust#2261",
+  "category": "dos",
+  "subcategory": "revert_on_dust",
+  "vulnerability_pattern": "unbounded_gas_dos_via_dust_deposits",
+  "exploit_instance": {
+    "protocol": "FactoryDAO",
+    "loss": "Unbounded gas costs for owner (DoS)",
+    "date": "2022-05",
+    "severity": "MEDIUM",
+    "entry_function": "deposit",
+    "steps": [
+      "Attacker calls deposit() repeatedly with dust amounts (e.g., 1 wei) to create numerous receipts",
+      "Pool reaches endTime, preventing new deposits but leaving totalDepositsWei > 0 due to dust receipts",
+      "Owner attempts to call withdrawExcessRewards() which reverts due to totalDepositsWei != 0",
+      "Owner must iterate through each dust receipt calling withdraw(), incurring gas costs linear with receipt count"
+    ],
+    "code_snippet": "require(pool.totalDepositsWei == 0, 'Cannot withdraw until all deposits are withdrawn');"
+  },
+  "constraints": [
+    {
+      "type": "ECONOMIC",
+      "condition": "No minimum deposit amount enforced; accepts dust values (1 wei)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "totalDepositsWei tracks sum of all deposits and must be zero for excess withdrawal",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Pool must be ended (block.timestamp > endTime) for forced withdrawals to be relevant",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The target function withdrawExcessRewards requires global state totalDepositsWei to be exactly zero",
+    "The deposit function allows arbitrary minimum amounts without validation, enabling dust deposits",
+    "Each dust deposit creates a distinct receipt that contributes to totalDepositsWei and requires individual withdrawal",
+    "The linear cost of clearing N dust receipts creates unbounded gas expenditure for the owner, preventing timely access to excess rewards"
+  ],
+  "metadata": {
+    "solodit_id": "2261",
+    "source_link": "https://code4rena.com/reports/2022-05-factorydao",
+    "quality_score": 4,
+    "tags": [
+      "DOS",
+      "Dust"
+    ],
+    "ingested_at": "2026-02-18T23:47:25.951900+00:00",
+    "title": "[M-18] DoS: Attacker may significantly increase the cost of withdrawExcessRewards() by creating a significant number of excess receipts",
+    "impact": "MEDIUM"
+  }
+}

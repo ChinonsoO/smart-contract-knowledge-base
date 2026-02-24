@@ -1,0 +1,109 @@
+{
+  "assignment": {
+    "category": "vault_yield",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "vault_yield.first_depositor"
+    ],
+    "subcategory": "first_depositor"
+  },
+  "finding": {
+    "auditfirm_id": "6",
+    "auditfirms_auditfirm": {
+      "logo_square": "spearbit_square.png",
+      "name": "Spearbit"
+    },
+    "bookmarked": false,
+    "content": "## ERC4626 Clone Analysis\n\n## Severity\n**Medium Risk**\n\n## Context\n`ERC4626-Cloned.sol#L130`\n\n## Description\nAside from storage layout/getters, the context above notes the other major departure from Solmate's ERC4626 implementation. The modification requires the initial mint to cost 10 full WETH.\n\n### Code Snippet\n```solidity\nfunction mint(\n    uint256 shares,\n    address receiver\n) public virtual returns (uint256 assets) {\n    // assets is 10e18, or 10 WETH, whenever totalSupply() == 0\n    assets = previewMint(shares); // No need to check for rounding error, previewMint rounds up.\n    // Need to transfer before minting or ERC777s could reenter.\n    // minter transfers 10 WETH to the vault\n    ERC20(asset()).safeTransferFrom(msg.sender, address(this), assets);\n    // shares received are based on user input\n    _mint(receiver, shares);\n    emit Deposit(msg.sender, receiver, assets, shares);\n    afterDeposit(assets, shares);\n}\n```\n\nAstaria highlighted that the code diff from Solmate is in relation to this finding from the previous Sherlock audit. However, the deposit is still unchanged, and the initial deposit may be 1 wei worth of WETH, in return for 1 wad worth of vault shares.\n\nFurthermore, the previously cited issue may still surface by calling `mint` in a way that sets the price per share high (e.g., 10 shares for 10 WETH produces a price per of 1:1e18). Albeit, it comes at a higher cost to the minter to set the initial price that high.\n\n## Recommendation\n- Revert the hardcoding of `10e18` in `previewMint` and `previewWithdraw`; this will require the first minting to be at a 1:1 asset to share price.\n- Prevent share price manipulation by adding a condition in each of `mint` and `deposit` that reverts if `assets` (when depositing) or `shares` (when minting) are not above the minimum asset amount when `totalSupply() == 0`. This comes at the cost of a duplicate storage read.\n\nFor WETH vaults, the minimum asset amount for the initial deposit can be a small amount, such as 100 gwei, so long as shares are issued 1:1 for the first mint/deposit.",
+    "contest_id": "",
+    "contest_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Astaria-Spearbit-Security-Review.pdf",
+    "contest_prize_txt": "",
+    "finders_count": 4,
+    "firm_logo_square": "spearbit_square.png",
+    "firm_name": "Spearbit",
+    "general_score": 4,
+    "github_link": "",
+    "id": "7321",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Zach Obront"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Sawmon and Natalie"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Blockdev"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Noah Marconi"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "First Depositor Issue"
+        }
+      }
+    ],
+    "kind": "PDF",
+    "pdf_link": "https://solodit-bucket.s3.amazonaws.com/storage/reports/spearbit/Astaria-Spearbit-Security-Review.pdf",
+    "pdf_page_from": 38,
+    "protocol_id": "41",
+    "protocol_name": "Astaria",
+    "protocols_protocol": {
+      "name": "Astaria",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "RWA"
+          },
+          "score": 1
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Staking Pool"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "NFT Lending"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "first-vault-deposit-can-cause-excessive-rounding-spearbit-astaria-pdf",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Astaria-Spearbit-Security-Review.pdf",
+    "sponsor_link": "",
+    "sponsor_name": "",
+    "summary": "\nThis bug report is about an issue with the ERC4626-Cloned.sol#L130 code. The modification requires the initial mint to cost 10 full WETH, but the deposit is still unchanged and the initial deposit may be 1 wei worth of WETH, in return for 1 wad worth of vault shares. This issue may still surface by calling mint in a way that sets the price per share high. \n\nThe recommendation is to revert the hardcoding of 10e18 in previewMint and previewWithdraw, so that the first minting is 1:1 asset to share price. To prevent share price manipulation, a condition should be added in each of mint and deposit reverting if assets (when depositing) or shares (when minting) are not above the minimum asset amount when totalSupply() == 0. This comes at the cost of a duplicate storage read. For WETH vaults, the minimum asset amount for initial deposit can be a small amount, such as 100 gwei so long as shares are issued 1:1 for the first mint/deposit.",
+    "title": "First vault deposit can cause excessive rounding"
+  }
+}

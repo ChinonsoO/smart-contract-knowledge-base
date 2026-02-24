@@ -1,0 +1,60 @@
+{
+  "entry_id": "liquidation/liquidation_incentive#5688",
+  "category": "liquidation",
+  "subcategory": "liquidation_incentive",
+  "vulnerability_pattern": "safety_lock_preventing_collateral_management_and_self_liquidation",
+  "exploit_instance": {
+    "protocol": "Isomorph",
+    "loss": "Unfair liquidation penalties paid to liquidators and accumulated interest during position freeze",
+    "date": "2022-11",
+    "severity": "HIGH",
+    "entry_function": "_checkIfCollateralIsActive",
+    "steps": [
+      "Oracle price becomes stale or circuit breaker activates in the collateral liquidity pool",
+      "User attempts to add collateral to maintain collateralization ratio or close loan entirely to avoid liquidation",
+      "Contract reverts transaction due to stale price or active circuit breaker check in _checkIfCollateralIsActive",
+      "User position becomes eligible for liquidation while system remains frozen and interest accrues",
+      "Upon system resumption, user is forcibly liquidated and pays liquidation incentive to liquidator despite attempting to prevent it"
+    ],
+    "code_snippet": "function _checkIfCollateralIsActive(bytes32 _currencyKey) internal view override {\n    ILiquidityPoolAvalon LiquidityPool = ILiquidityPoolAvalon(collateralBook.liquidityPoolOf(_currencyKey));\n    bool isStale;\n    uint circuitBreakerExpiry;\n    (, isStale, circuitBreakerExpiry) = LiquidityPool.getTokenPriceWithCheck();\n    require( !(isStale), \"Global Cache Stale, can't trade\");\n    require(circuitBreakerExpiry < block.timestamp, \"Lyra Circuit Breakers active, can't trade\");\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Oracle price is stale OR circuit breaker expiry timestamp is greater than current block timestamp",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "User has outstanding debt/loan that accrues interest during the freeze period",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Duration of stale price or circuit breaker exceeds user's grace period before liquidation threshold is breached",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Safety mechanisms including stale price checks and circuit breakers are implemented to prevent trading based on manipulated prices",
+    "These protective checks are applied indiscriminately to all vault interactions including collateral addition and full loan closure which do not require current price validation",
+    "Users are blocked from improving their collateralization ratio or exiting their position during the safety lock, while interest continues to accrue on their debt",
+    "When the safety lock eventually releases, the user's position may be underwater and eligible for liquidation",
+    "The user is forcibly liquidated and must pay the liquidation incentive/bonus to the liquidator, resulting in a loss that could have been avoided if collateral management were permitted during the lock"
+  ],
+  "metadata": {
+    "solodit_id": "5688",
+    "source_link": "https://github.com/sherlock-audit/2022-11-isomorph-judging/issues/69",
+    "quality_score": 5,
+    "tags": [
+      "Liquidation",
+      "Stale Price"
+    ],
+    "ingested_at": "2026-02-19T01:20:22.733868+00:00",
+    "title": "H-5: Users are unable close or add to their Lyra vault positions when price is stale or circuit breaker is tripped",
+    "impact": "HIGH"
+  }
+}

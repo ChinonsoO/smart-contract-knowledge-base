@@ -1,0 +1,229 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="timing" subcategory="deadline_expiry">
+  <vulnerability category="timing" subcategory="deadline_expiry">
+    <pattern>Race Condition Between Off-Chain State Snapshot and On-Chain Access Control</pattern>
+    <exploit>
+      <protocol>Stake Link</protocol>
+      <loss>Theft of staked assets via double claiming of LSD tokens</loss>
+      <date>N/A</date>
+      <severity>MEDIUM</severity>
+      <entry_function>depositQueuedTokens</entry_function>
+      <steps>
+        <step index="1">User calls depositQueuedTokens to deposit queued tokens into the staking pool, triggering the need for an off-chain accounting update</step>
+        <step index="2">Off-chain system captures state data via getAccountData before invoking pauseForUpdate, creating a race condition window</step>
+        <step index="3">User exploits the timing window by calling unqueueTokens to withdraw queued tokens before the contract is paused</step>
+        <step index="4">Contract is paused via pauseForUpdate and updateDistribution is executed using the stale snapshot that includes the already-unqueued tokens</step>
+        <step index="5">User claims LSD tokens for the queued amount they already withdrew, effectively stealing from the protocol</step>
+      </steps>
+      <code_snippet>it('off-chain mechanism in an incorrect order can lead to user funds being stolen', async () =&gt; {
+  // depositQueuedTokens called, making room for accounting update
+  await sq.connect(signers[1]).depositQueuedTokens();
+  
+  // Wrong order: getAccountData called BEFORE pauseForUpdate
+  var a_data = await sq.getAccountData();
+  
+  // User unqueues while contract still unpaused
+  await sq.connect(signers[1]).unqueueTokens(0, 0, [], toEther(500));
+  
+  // Pause happens too late
+  await sq.pauseForUpdate();
+  
+  // Distribution updated with stale data
+  await sq.updateDistribution(tree.root, ..., toEther(500), toEther(500));
+  
+  // User claims for tokens they already unqueued
+  await sq.connect(signers[1]).claimLSDTokens(toEther(500), toEther(500), tree.getProof(1));
+});</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">Off-chain state snapshot (getAccountData) must be captured before on-chain pause (pauseForUpdate) is enforced</precondition>
+      <precondition type="state" level="REQUIRED">Contract is in unpaused state when getAccountData is invoked, allowing unqueueTokens to execute</precondition>
+      <precondition type="access" level="REQUIRED">User has active queued token balance available to unqueue during the race condition window</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The protocol relies on off-chain oracle calculations for accounting that require a consistent state view to construct the Merkle tree</step>
+      <step index="2">The intended workflow requires pausing the contract before capturing state to prevent mutations, but this ordering is not enforced atomically on-chain</step>
+      <step index="3">When depositQueuedTokens is called, it necessitates an accounting update but leaves the contract unpaused, allowing a window between state reading and pausing</step>
+      <step index="4">If the off-chain system reads state before pausing, users can front-run the pause operation by unqueueing tokens, invalidating the snapshot data while the Merkle tree is computed with stale values</step>
+      <step index="5">The updateDistribution function executes with stale data, crediting users for token amounts they no longer hold in the queue, resulting in unauthorized minting of LSD tokens and loss of protocol funds</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>21188</solodit_id>
+      <source_link>https://github.com/solodit/solodit_content/blob/main/reports/Cyfrin/2023-08-25-cyfrin-stake-link.md</source_link>
+      <quality_score>5</quality_score>
+      <tags>Admin, Pause, Timing</tags>
+      <ingested_at>2026-02-19T03:25:12.939927+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="timing" subcategory="deadline_expiry">
+    <pattern>Cross-chain timestamp comparison without clock synchronization</pattern>
+    <exploit>
+      <protocol>Renzo</protocol>
+      <loss>Denial of service on price updates; stale oracle data preventing accurate valuation</loss>
+      <date>2024-04</date>
+      <severity>MEDIUM</severity>
+      <entry_function>_updatePrice</entry_function>
+      <steps>
+        <step index="1">L1 bridge encodes price data with current L1 block.timestamp via abi.encode</step>
+        <step index="2">Cross-chain messaging protocol transmits data from L1 to L2 destination bridge</step>
+        <step index="3">L2 bridge receives message and invokes _updatePrice with L1-derived timestamp</step>
+        <step index="4">Contract validates timestamp by comparing against L2 block.timestamp</step>
+        <step index="5">Transaction reverts with InvalidTimestamp when L1 timestamp exceeds L2 timestamp due to sequencer drift</step>
+      </steps>
+      <code_snippet>if (_timestamp &gt; block.timestamp) {
+    revert InvalidTimestamp(_timestamp);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">L1 block.timestamp is greater than L2 block.timestamp at execution time</precondition>
+      <precondition type="state" level="REQUIRED">Cross-chain message containing L1 timestamp is pending execution on L2</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Message sender is authorized bridge contract on L2</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Smart contracts on different chains often assume temporal consistency between block.timestamps across networks</step>
+      <step index="2">L2 sequencers (Arbitrum, Optimism) maintain independent clocks that may drift up to 24 hours behind or 1 hour ahead of L1 time</step>
+      <step index="3">The validation logic treats the source chain timestamp as a deadline that must not exceed the destination chain's current time</step>
+      <step index="4">When sequencer downtime or clock skew causes L2 time to lag behind L1, the future-timestamp check incorrectly rejects valid updates</step>
+      <step index="5">This creates a liveness failure where legitimate price updates cannot be processed until L2 clock catches up, breaking price feed functionality</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>33501</solodit_id>
+      <source_link>https://code4rena.com/reports/2024-04-renzo</source_link>
+      <quality_score>5</quality_score>
+      <tags>Timing, block.number vs block.timestamp</tags>
+      <ingested_at>2026-02-19T03:26:09.247216+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="timing" subcategory="deadline_expiry">
+    <pattern>Missing transaction deadline validation in automated market maker operations</pattern>
+    <exploit>
+      <protocol>Caviar</protocol>
+      <loss>User funds extracted via MEV sandwich attacks or significant value degradation due to stale slippage tolerance in executed pending transactions</loss>
+      <date>2022-12</date>
+      <severity>MEDIUM</severity>
+      <entry_function>sell</entry_function>
+      <steps>
+        <step index="1">User submits swap transaction with minOutputAmount slippage protection and insufficient gas fees to the mempool</step>
+        <step index="2">Transaction remains pending for extended duration while network congestion persists and market prices shift significantly</step>
+        <step index="3">MEV bot detects pending transaction with outdated slippage parameters that now allow for profitable price manipulation</step>
+        <step index="4">Transaction is finally included in a block after price movement, executing at unfavorable rates and resulting in loss of user funds to MEV extraction</step>
+      </steps>
+      <code_snippet>function sell(uint256 inputAmount, uint256 minOutputAmount) public returns (uint256 outputAmount) { // No deadline parameter to limit execution window }</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">Transaction remains pending in mempool beyond user's intended execution window due to insufficient gas fees</precondition>
+      <precondition type="economic" level="REQUIRED">Market price movement exceeds the original minOutputAmount slippage tolerance, creating profitable arbitrage opportunity</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">Pending transaction retains stale slippage parameters that no longer reflect current market conditions</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">AMM trading functions lack deadline parameters to bound transaction validity temporally</step>
+      <step index="2">Low gas fee transactions can remain pending in mempool indefinitely, extending exposure to market volatility</step>
+      <step index="3">Price movement during pending period renders fixed slippage protections ineffective or creates MEV opportunities</step>
+      <step index="4">MEV searchers monitor mempool for stale transactions with outdated slippage tolerances</step>
+      <step index="5">Execution of stale transactions results in significant slippage loss or direct value extraction via sandwich attacks</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6099</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-12-caviar</source_link>
+      <quality_score>5</quality_score>
+      <tags>Deadline</tags>
+      <ingested_at>2026-02-19T03:26:51.124408+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="timing" subcategory="deadline_expiry">
+    <pattern>missing_transaction_deadline_in_swap_execution</pattern>
+    <exploit>
+      <protocol>Backed Protocol</protocol>
+      <loss>Positive slippage stolen by MEV bots via sandwich attacks; users receive unfavorable trade execution due to stale prices</loss>
+      <date>2022-12</date>
+      <severity>MEDIUM</severity>
+      <entry_function>buyAndReduceDebt</entry_function>
+      <steps>
+        <step index="1">User submits transaction containing swap operation with low gas fee, causing it to remain pending in mempool</step>
+        <step index="2">Transaction stays pending for extended period (hours to weeks) while network gas prices remain high</step>
+        <step index="3">Asset prices move significantly during the pending period, rendering the original slippage parameters outdated</step>
+        <step index="4">MEV bot detects the pending transaction with stale slippage tolerance and sandwiches it upon execution, extracting value from the user</step>
+      </steps>
+      <code_snippet>Functions performing Uniswap V3 swaps (buyAndReduceDebt, _increaseDebtAndSell) lack deadline parameter validation: https://github.com/with-backed/papr/blob/9528f2711ff0c1522076b9f93fba13f88d5bd5e6/src/PaprController.sol#L182,L208</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">Transaction remains pending in mempool beyond the intended execution window</precondition>
+      <precondition type="state" level="REQUIRED">Asset prices change significantly between transaction submission and execution</precondition>
+      <precondition type="economic" level="AMPLIFYING">Network gas price volatility prevents immediate transaction inclusion</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Smart contract functions executing DEX swaps lack deadline parameters to limit transaction validity duration</step>
+      <step index="2">Users may submit transactions with insufficient gas causing them to remain pending indefinitely in the mempool</step>
+      <step index="3">Pending transactions retain original slippage protections which become outdated as market prices shift over time</step>
+      <step index="4">When the transaction is finally executed, stale slippage tolerances allow MEV bots to extract value through sandwich attacks</step>
+      <step index="5">Absence of deadline checks prevents users from invalidating transactions after a specific timestamp, guaranteeing execution regardless of delay</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6206</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-12-backed</source_link>
+      <quality_score>5</quality_score>
+      <tags>Deadline</tags>
+      <ingested_at>2026-02-19T03:27:35.052158+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="timing" subcategory="deadline_expiry">
+    <pattern>Missing Transaction Expiration and Slippage Protection in Liquidity Operations</pattern>
+    <exploit>
+      <protocol>Ajna</protocol>
+      <loss>Potential loss of yield opportunities, locked funds, or receiving sub-optimal token amounts due to stale transaction execution against unfavorable protocol state</loss>
+      <date>2023-01</date>
+      <severity>HIGH</severity>
+      <entry_function>removeQuoteToken</entry_function>
+      <steps>
+        <step index="1">User submits a deposit, withdrawal, or trade transaction without specifying a deadline timestamp or minimum acceptable output amount</step>
+        <step index="2">Transaction remains pending in the mempool for an extended period due to network congestion, gas price volatility, or targeted delaying tactics</step>
+        <step index="3">During the delay, protocol state changes occur including shifts in the Lowest Utilized Price (LUP), bucket utilization rates, or collateral valuations</step>
+        <step index="4">Stale transaction eventually executes against the new unfavorable state, resulting in user receiving significantly fewer tokens than expected or being unable to withdraw without triggering liquidation mechanisms</step>
+      </steps>
+      <code_snippet>function removeQuoteToken(
+	uint256 maxAmount_,
+	uint256 index_
+) external override nonReentrant returns (uint256 removedAmount_, uint256 redeemedLPs_) {
+	_revertIfAuctionClearable(auctions, loans);
+	PoolState memory poolState = _accruePoolInterest();
+	_revertIfAuctionDebtLocked(deposits, poolBalances, index_, poolState.inflator);
+	uint256 newLup;
+	(
+		removedAmount_,
+		redeemedLPs_,
+		newLup
+	) = LenderActions.removeQuoteToken(
+		buckets,
+		deposits,
+		poolState,
+		RemoveQuoteParams({
+			maxAmount:      maxAmount_,
+			index:          index_,
+			thresholdPrice: Loans.getMax(loans).thresholdPrice
+		})
+	);
+	_updateInterestState(poolState, newLup);
+	_transferQuoteToken(msg.sender, removedAmount_);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">Transaction submission to execution delay exceeds user-intended validity window</precondition>
+      <precondition type="state" level="REQUIRED">Protocol liquidity state, price references, or utilization ratios change between transaction submission and execution</precondition>
+      <precondition type="economic" level="REQUIRED">Transaction lacks minimum output amount validation allowing arbitrarily small returns</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Blockchain transactions may experience unpredictable delays in the mempool due to gas price volatility or network congestion, decoupling execution time from submission time</step>
+      <step index="2">Time-delayed execution of financial transactions can result in execution against stale or unfavorable market conditions that did not exist at the time of user signature</step>
+      <step index="3">Slippage protection mechanisms (minimum output amounts) are required to ensure users receive economically rational trade outcomes even if state changes occur</step>
+      <step index="4">Deadline constraints prevent execution of transactions that have been pending beyond the user's risk tolerance window, protecting against stale execution</step>
+      <step index="5">The absence of both protections allows for deterministic value loss when transactions execute during adverse state transitions, particularly in systems with liquidation thresholds or dynamic pricing curves</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6297</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-01-ajna-judging/issues/39</source_link>
+      <quality_score>4</quality_score>
+      <tags>Deadline, Slippage</tags>
+      <ingested_at>2026-02-19T03:28:08.561174+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

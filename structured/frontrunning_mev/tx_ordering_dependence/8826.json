@@ -1,0 +1,69 @@
+{
+  "entry_id": "frontrunning_mev/tx_ordering_dependence#8826",
+  "category": "frontrunning_mev",
+  "subcategory": "tx_ordering_dependence",
+  "vulnerability_pattern": "first_depositor_share_inflation_via_direct_transfer",
+  "exploit_instance": {
+    "protocol": "GoGoPool",
+    "loss": "Theft of deposited assets (500 AVAX demonstrated) and griefing via share dilution causing deposit reverts for smaller amounts",
+    "date": "2022-12",
+    "severity": "HIGH",
+    "entry_function": "depositAVAX, syncRewards",
+    "steps": [
+      "Attacker front-runs vault deployment or initialization to become first depositor",
+      "Deposits 1 wei of underlying asset to mint 1 share while totalSupply is zero",
+      "Directly transfers large quantity of underlying assets to vault address (donation)",
+      "Calls syncRewards to incorporate donated assets into totalAssets calculation",
+      "Waits minimal time (exploiting timestamp rounding to cycle boundary) to realize full inflation",
+      "Victim deposits assets at inflated exchange rate, receiving minimal or zero shares due to rounding",
+      "Attacker withdraws assets proportional to inflated share price, extracting more value than deposited"
+    ],
+    "code_snippet": "function convertToShares(uint256 assets) public view virtual returns (uint256) {\n    uint256 supply = totalSupply;\n    return supply == 0 ? assets : assets.mulDivDown(supply, totalAssets());\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Vault totalSupply must be 0 or minimal (1 wei) allowing attacker to establish baseline share ratio",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attacker must execute deposit before any legitimate deposits (front-running transaction ordering)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must possess and risk significant capital for direct transfer donation to inflate price",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Vault contract must allow direct transfers of underlying asset without minting shares (no validation on received transfers)",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "ERC4626 vaults calculate shares minted as assets * totalSupply / totalAssets, using 1:1 ratio when supply is zero",
+    "Attacker deposits 1 wei to receive 1 share, establishing minimal totalSupply",
+    "Direct asset transfer increases totalAssets without minting new shares, artificially inflating the exchange rate",
+    "Rounding down in integer division causes subsequent deposits below the inflation threshold to calculate to zero shares, reverting transactions",
+    "Attacker owns 100% of supply and can withdraw the inflated totalAssets, extracting the donated amount plus victim deposits"
+  ],
+  "metadata": {
+    "solodit_id": "8826",
+    "source_link": "https://code4rena.com/reports/2022-12-gogopool",
+    "quality_score": 5,
+    "tags": [
+      "First Depositor Issue",
+      "Front-Running",
+      "Share Inflation"
+    ],
+    "ingested_at": "2026-02-19T00:45:29.694452+00:00",
+    "title": "[H-05] Inflation of ggAVAX share price by first depositor",
+    "impact": "HIGH"
+  }
+}

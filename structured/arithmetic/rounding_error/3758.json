@@ -1,0 +1,56 @@
+{
+  "entry_id": "arithmetic/rounding_error#3758",
+  "category": "arithmetic",
+  "subcategory": "rounding_error",
+  "vulnerability_pattern": "Inconsistent time rounding across code paths allows creation of identifiers derived from a rounded timestamp while persisting an unrounded timestamp in state, causing metadata/ID mismatch and enabling preemption of future slots.",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "No direct funds theft described; integrity/UX disruption and potential denial-of-service on expected daily-expiry slots by locking in unexpected expiries.",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "deploy(ERC20 underlying_, uint48 expiry_)",
+    "steps": [
+      "Choose an underlying token and a target day (daily bucket) you want to control, then pick an unrounded expiry_ within that day but later than the expected rounded daily expiry timestamp.",
+      "Call deploy(underlying_, expiry_) directly so the tokenId is computed from the day-bucket (expiry_ / 1 days) but the stored token metadata records the unrounded expiry_.",
+      "Because the tokenId is now active for that day-bucket, subsequent legitimate flows that expect rounded daily expiries will reuse the existing tokenId and be forced to inherit the attacker-chosen non-rounded expiry time."
+    ],
+    "code_snippet": "function deploy(ERC20 underlying_, uint48 expiry_) external override nonReentrant returns (uint256) {\n    uint256 tokenId = getTokenId(underlying_, expiry_);\n    if (!tokenMetadata[tokenId].active) {\n        _deploy(tokenId, underlying_, expiry_);\n    }\n    return tokenId;\n}\n\nfunction getTokenId(ERC20 underlying_, uint48 expiry_) public pure returns (uint256) {\n    return uint256(keccak256(abi.encodePacked(underlying_, expiry_ / uint48(1 days))));\n}\n\nfunction _deploy(uint256 tokenId_, ERC20 underlying_, uint48 expiry_) internal {\n    tokenMetadata[tokenId_] = TokenMetadata(true, underlying_, uint8(underlying_.decimals()), expiry_, 0);\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "The external deploy() function is callable by arbitrary users (no restrictive access control preventing untrusted callers).",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "Caller can supply an expiry_ that is not rounded to the intended 1-day boundary but still maps to the same day bucket used in tokenId derivation.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The tokenId bucket is considered occupied once tokenMetadata[tokenId].active is set, preventing later deployments from correcting the expiry for that day.",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "One code path (_handlePayout) rounds expiry down to whole-day granularity before deriving tokenId and deploying, enforcing a single daily expiry per underlying.",
+    "Another code path (deploy) accepts expiry_ directly without rounding, but still derives tokenId from expiry_/1 days, which discards intra-day precision.",
+    "As a result, multiple distinct expiry_ values within the same day map to the same tokenId, while the stored token metadata preserves the unrounded expiry_, creating an ID-to-expiry mismatch.",
+    "An attacker can exploit this by pre-deploying the day-bucket token with a chosen unrounded expiry_, making the tokenId active and forcing subsequent uses of that tokenId to inherit the attacker-selected expiry behavior."
+  ],
+  "metadata": {
+    "solodit_id": "3758",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Time Rounding"
+    ],
+    "ingested_at": "2026-02-18T18:12:00.161620+00:00",
+    "title": "M-2: Fixed Term Bond tokens can be minted with non-rounded expiry",
+    "impact": "MEDIUM"
+  }
+}

@@ -1,0 +1,66 @@
+{
+  "entry_id": "dos/gas_limit#5909",
+  "category": "dos",
+  "subcategory": "gas_limit",
+  "vulnerability_pattern": "DOS via Timestamp Reset through Zero-Value Token Transfer",
+  "exploit_instance": {
+    "protocol": "Stakehouse Protocol",
+    "loss": "Freezing of user funds, permanent denial of withdrawal for dETH and LP tokens, protocol insolvency",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "withdrawDETH / withdrawLP",
+    "steps": [
+      "User deposits funds and receives LP tokens, then waits for the mandatory 1-day cooldown period to satisfy withdrawal eligibility",
+      "User submits a withdrawal transaction for dETH or LP tokens after the cooldown has elapsed",
+      "Attacker front-runs the withdrawal by executing a transfer of 0 LP tokens to the victim's address",
+      "The token contract's after-transfer hook updates the victim's last interaction timestamp to the current block timestamp",
+      "Victim's withdrawal transaction reverts due to the timestamp check failing (cooldown period appears unfulfilled)"
+    ],
+    "code_snippet": "require(lpTokenETH.lastInteractedTimestamp(msg.sender) + 1 days < block.timestamp, \"Too new\");"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Victim must hold a non-zero balance of the LP token to be targeted for withdrawal",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attack must be executed as a front-run immediately before the victim's withdrawal transaction to reset the timer",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Token contract must permit zero-value transfers by arbitrary addresses to update recipient state",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Gas cost for transfer transactions must be low enough to sustain repeated attacks",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The contract enforces a time-based cooldown requiring 24 hours to elapse between the user's last token interaction and withdrawal",
+    "The lastInteractedTimestamp state variable is updated for both sender and recipient within the post-transfer hook, regardless of transfer amount",
+    "An attacker can transfer zero tokens to any address, which updates the recipient's timestamp to the current block time without requiring token balance or spending value",
+    "By front-running withdrawal transactions with zero-value transfers, the attacker perpetually resets the victim's cooldown timer, blocking the withdrawal condition",
+    "This creates a sustainable denial of service where users are indefinitely prevented from accessing their funds despite meeting all legitimate eligibility criteria"
+  ],
+  "metadata": {
+    "solodit_id": "5909",
+    "source_link": "https://code4rena.com/reports/2022-11-stakehouse",
+    "quality_score": 4,
+    "tags": [
+      "DOS",
+      "Front-Running"
+    ],
+    "ingested_at": "2026-02-18T23:26:25.371969+00:00",
+    "title": "[M-01] Freezing of funds - Hacker can prevent users withdraws in giant pools",
+    "impact": "MEDIUM"
+  }
+}

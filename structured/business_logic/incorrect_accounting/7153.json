@@ -1,0 +1,50 @@
+{
+  "entry_id": "business_logic/incorrect_accounting#7153",
+  "category": "business_logic",
+  "subcategory": "incorrect_accounting",
+  "vulnerability_pattern": "Incorrect bit-shift width when comparing packed fields causes misclassification in type/accounting checks due to implicit zero-padding during bytes-to-integer operations",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "No direct loss reported; risk is incorrect type equality checks that could lead to incorrect accounting/logic if used",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "TypedMemView.sameType(bytes29,bytes29)",
+    "steps": [
+      "Craft two packed bytes29 values where the 5-byte type flag differs but the type-flag difference is canceled/masked by the incorrect shift boundary including 3 bytes of the address field",
+      "Invoke sameType(left, right) so the XOR result is right-shifted by only 2*12 bytes (24 bytes) instead of accounting for the 3 trailing zero-padded bytes",
+      "Observe sameType returns true (equal types) even though the type flag differs, enabling downstream logic to treat mismatched views as the same type and potentially apply incorrect parsing/accounting"
+    ],
+    "code_snippet": "function sameType(bytes29 left, bytes29 right) internal pure returns (bool) {\n    return (left ^ right) >> (2 * TWELVE_BYTES) == 0;\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Downstream code must rely on sameType() returning correct results to gate parsing, casting, or accounting actions based on the type flag",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker (or untrusted input) can influence the bytes29 values compared by sameType(), directly or indirectly via provided views/pointers",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "bytes29 values are implicitly right-zero-padded when used in uint256 comparisons/bitwise contexts, affecting where meaningful bits end up",
+    "sameType intends to compare only the 5-byte type flag, but shifting by 24 bytes aligns the comparison window to include 3 bytes of the address field as well",
+    "This can cause false positives/negatives in type equality checks, which is a business-logic risk when type tags gate how data is interpreted or accounted",
+    "Fixing the shift to 27 bytes (or equivalent bit count) ensures the comparison isolates the intended type flag region despite padding behavior"
+  ],
+  "metadata": {
+    "solodit_id": "7153",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/ConnextNxtp-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T18:25:23.020827+00:00",
+    "title": "TypedMemView.sameType does not use the correct right shift value to compare two bytes29 s",
+    "impact": "MEDIUM"
+  }
+}

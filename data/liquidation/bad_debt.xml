@@ -1,0 +1,780 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="liquidation" subcategory="bad_debt">
+  <vulnerability category="liquidation" subcategory="bad_debt">
+    <pattern>Flash Loan Manipulation of Impermanent Loss Calculations for Reserve Drainage</pattern>
+    <exploit>
+      <protocol>Vader Protocol</protocol>
+      <loss>Drain of protocol reserve funds up to LP position size</loss>
+      <date>2021-12</date>
+      <severity>HIGH</severity>
+      <entry_function>VaderPoolV2.burn</entry_function>
+      <steps>
+        <step index="1">Provide liquidity to pool and hold position to accrue IL protection eligibility (scales linearly to 100% over one year)</step>
+        <step index="2">Flashloan large amount of pool asset and execute swap to unbalance reserves and artificially inflate impermanent loss calculation</step>
+        <step index="3">Remove liquidity via burn function to claim compensation for the engineered IL from protocol reserve</step>
+        <step index="4">Re-add liquidity to restore original position and rebalance pool to repay flashloan</step>
+        <step index="5">Retain profit from IL compensation payout minus swap fees and slippage</step>
+      </steps>
+      <code_snippet>function calculateLoss(address token, uint256 liquidity) internal view returns (uint256 loss) {
+  (uint256 reserve0, uint256 reserve1) = getReserves(token);
+  // IL calculated based on manipulable spot reserves
+  loss = VaderMath.calculateImpermanentLoss(reserve0, reserve1, amount0, amount1);
+  reserve.reimburseImpermanentLoss(msg.sender, loss);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Pool reserves must be manipulable via flash loan (sufficient liquidity exists for large trades)</precondition>
+      <precondition type="economic" level="REQUIRED">IL protection payout exceeds flash loan fees, swap slippage, and trading costs</precondition>
+      <precondition type="timing" level="REQUIRED">LP position held long enough to qualify for partial or full IL protection (up to 100% after one year)</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">IL protection refund amount is calculated based on current pool spot reserves at time of withdrawal</step>
+      <step index="2">Flash loans enable temporary manipulation of pool spot reserves without upfront capital requirement</step>
+      <step index="3">Manipulated reserves produce artificially inflated impermanent loss calculations that do not reflect true economic loss</step>
+      <step index="4">Attacker claims compensation for non-existent losses from protocol reserve, effectively creating bad debt</step>
+      <step index="5">Attack profitability scales with LP position size and IL protection accrual rate, threatening total reserve drainage</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>1239</solodit_id>
+      <source_link>https://code4rena.com/reports/2021-12-vader</source_link>
+      <quality_score>4</quality_score>
+      <tags>Flash Loan, Lending Pool</tags>
+      <ingested_at>2026-02-19T01:01:58.077480+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="liquidation" subcategory="bad_debt">
+    <pattern>Incorrect signed arithmetic validation in liquidation minimum debt check</pattern>
+    <exploit>
+      <protocol>Notional V3</protocol>
+      <loss>Accumulation of bad debt from unliquidatable positions below minimum borrow size</loss>
+      <date>2023-03</date>
+      <severity>HIGH</severity>
+      <entry_function>liquidation function in vault valuation</entry_function>
+      <steps>
+        <step index="1">Identify vault account with debt greater than minimum borrow size</step>
+        <step index="2">Execute partial liquidation with deposit amount calculated to leave remaining debt positive but below minimum borrow threshold</step>
+        <step index="3">Exploit incorrect signed arithmetic check that validates (-debt - deposit) &lt; minBorrow instead of (abs(debt) - deposit) &gt; minBorrow</step>
+        <step index="4">Leave account with dust debt that is economically unprofitable to liquidate, creating protocol bad debt</step>
+      </steps>
+      <code_snippet>require(
+    h.debtOutstanding[currencyIndex].sub(depositUnderlyingInternal) &lt; minBorrowSize,
+    &quot;Must Liquidate All Debt&quot;
+);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Target account debt outstanding must be greater than minimum borrow size</precondition>
+      <precondition type="economic" level="REQUIRED">Partial liquidation deposit must leave remaining debt greater than zero but less than minimum borrow size</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Caller must be able to initiate liquidation (liquidator)</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The debtOutstanding value is stored as a negative signed integer while depositUnderlyingInternal and minBorrowSize are positive values</step>
+      <step index="2">The validation incorrectly subtracts the positive deposit from the negative debt, resulting in a more negative number that erroneously satisfies the less-than comparison against minBorrowSize</step>
+      <step index="3">This allows partial liquidations that leave remaining debt below the minimum borrow threshold to pass validation when they should revert, violating the intended invariant</step>
+      <step index="4">Consequently, accounts are left with dust debt balances that are economically unprofitable to liquidate, leading to accumulation of bad debt and potential protocol insolvency</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>18574</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-03-notional-judging/issues/194</source_link>
+      <quality_score>4</quality_score>
+      <tags>Liquidation</tags>
+      <ingested_at>2026-02-19T01:02:45.422714+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="liquidation" subcategory="bad_debt">
+    <pattern>Pre-operation validation without post-operation verification</pattern>
+    <exploit>
+      <protocol>DittoETH</protocol>
+      <loss>Bad debt from unliquidatable small positions</loss>
+      <date>2023-09</date>
+      <severity>MEDIUM</severity>
+      <entry_function>ExitShortFacet.exitShort</entry_function>
+      <steps>
+        <step index="1">Attacker calls exitShort with buyBackAmount equal to total position debt to bypass minimum size check</step>
+        <step index="2">Force bid matching executes but acquires less than specified amount due to insufficient market liquidity</step>
+        <step index="3">Position remains open with residual debt below minimum threshold</step>
+        <step index="4">Liquidators ignore the small position due to unprofitable gas-to-collateral ratio creating bad debt</step>
+      </steps>
+      <code_snippet>https://github.com/Cyfrin/2023-09-ditto/blob/main/contracts/facets/ExitShortFacet.sol#L175-L180</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">buyBackAmount equals total position debt to skip minimum position size validation</precondition>
+      <precondition type="economic" level="REQUIRED">Market liquidity insufficient to fill full bid amount or attacker controls order book to force partial execution</precondition>
+      <precondition type="access" level="REQUIRED" inferred="true">Caller must be the owner of the short position or have exit authorization</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The protocol enforces minimum position sizes to ensure liquidator profitability and prevent accumulation of bad debt</step>
+      <step index="2">The exitShort function validates position size only before execution, assuming that specifying full debt repayment guarantees position closure</step>
+      <step index="3">Force bid matching may result in partial fills when order book depth is shallow or manipulated, leaving residual position debt unexpectedly</step>
+      <step index="4">The resulting positions below minimum size become economically unviable for liquidation, exposing the protocol to bad debt risk</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>27453</solodit_id>
+      <source_link>https://github.com/Cyfrin/2023-09-ditto</source_link>
+      <quality_score>4</quality_score>
+      <tags>Liquidation, Missing Check</tags>
+      <ingested_at>2026-02-19T01:03:22.582450+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="liquidation" subcategory="bad_debt">
+    <pattern>liquidation-front-running-via-ownership-transfer</pattern>
+    <exploit>
+      <protocol>DittoETH</protocol>
+      <loss>protocol-bad-debt-accumulation</loss>
+      <date>2023-09</date>
+      <severity>HIGH</severity>
+      <entry_function>transferFrom</entry_function>
+      <steps>
+        <step index="1">Attacker mints NFT representation of undercollateralized short position</step>
+        <step index="2">Liquidator submits flagShort or liquidateSecondary transaction to mempool</step>
+        <step index="3">Attacker front-runs by transferring NFT to secondary controlled address</step>
+        <step index="4">Original position record is marked Cancelled while new record created for recipient</step>
+        <step index="5">Liquidation transaction reverts due to Cancelled status on original position ID</step>
+        <step index="6">Process repeats indefinitely preventing liquidation and forcing protocol to absorb bad debt</step>
+      </steps>
+      <code_snippet>vm.prank(alice);
+diamond.transferFrom(alice, aliceSecondAddr, 1);
+// Liquidation reverts: vm.expectRevert(Errors.InvalidShortId.selector);
+// diamond.flagShort(asset, alice, Constants.SHORT_STARTING_ID, Constants.HEAD);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Position must be tokenized as transferable NFT</precondition>
+      <precondition type="timing" level="REQUIRED">Attacker must observe liquidation transaction in mempool before execution</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Position collateral ratio below liquidation threshold</precondition>
+      <precondition type="access" level="REQUIRED">Attacker controls both source and destination addresses</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Positions representing debt can be wrapped as NFTs enabling transfers between addresses</step>
+      <step index="2">NFT transfer mechanism deletes the source position record by setting status to Cancelled and creates new instance at destination</step>
+      <step index="3">Liquidation functions validate target position status and revert if Cancelled</step>
+      <step index="4">Attacker monitors mempool for pending liquidation transactions targeting their position</step>
+      <step index="5">Attacker front-runs with NFT transfer to invalidate the position ID targeted by liquidators</step>
+      <step index="6">Liquidation reverts on stale reference while position remains active under new ownership, evading bad debt realization</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>27454</solodit_id>
+      <source_link>https://github.com/Cyfrin/2023-09-ditto</source_link>
+      <quality_score>5</quality_score>
+      <tags>Front-Running, Liquidation</tags>
+      <ingested_at>2026-02-19T01:04:03.859788+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="liquidation" subcategory="bad_debt">
+    <pattern>Flash loan manipulation of internal AMM pricing oracle without external price validation leading to pool drainage</pattern>
+    <exploit>
+      <protocol>WOOFi Swap</protocol>
+      <loss>100K WOO tokens (full pool drainage)</loss>
+      <date>2024-03</date>
+      <severity>HIGH</severity>
+      <entry_function>swap(address fromToken, address toToken, uint256 fromAmount, uint256 minToAmount, address payable to, address rebateTo)</entry_function>
+      <steps>
+        <step index="1">Flash loan massive amount of base token (99,990 WOO) to fund the manipulation</step>
+        <step index="2">Execute fragmented sells (10 partial swaps) to bypass maxNotionalSwap and maxGamma limits while artificially depressing internal price</step>
+        <step index="3">Swap minimal quote token amount (20 USDC) back to receive inflated base token quantity (199,779 WOO) due to skewed pricing state</step>
+        <step index="4">Repay flash loan principal and retain profit, effectively draining liquidity provider deposits</step>
+      </steps>
+      <code_snippet>https://github.com/sherlock-audit/2024-03-woofi-swap/blob/65185691c91541e33f84b77d4c6290182f137092/WooPoolV2/contracts/WooPPV2.sol#L420-L465</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Target token lacks Chainlink price feed, forcing protocol to rely solely on manipulable internal oracle</precondition>
+      <precondition type="access" level="REQUIRED">Ability to execute multiple swap iterations within single atomic transaction to circumvent per-trade notional limits</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Flash loan liquidity available exceeding pool's manipulation resistance threshold</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The AMM utilizes an internal pricing formula that updates dynamically based on trade size and direction without external validation</step>
+      <step index="2">Absence of Chainlink price feed for specific tokens eliminates safety checks that would detect extreme price deviations from market rates</step>
+      <step index="3">Flash loans provide sufficient transient capital to execute market-moving trades that significantly skew the internal spot price</step>
+      <step index="4">Fragmenting the manipulative trade into multiple smaller iterations bypasses maxNotionalSwap and maxGamma safeguards designed to limit price impact per transaction</step>
+      <step index="5">The artificially depressed price state enables reverse swaps to extract substantially more value than deposited, creating arbitrage profit that drains pool reserves</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>31886</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2024-03-woofi-swap-judging/issues/68</source_link>
+      <quality_score>4</quality_score>
+      <tags>Flash Loan, Lending Pool</tags>
+      <ingested_at>2026-02-19T01:04:44.309270+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="liquidation" subcategory="bad_debt">
+    <pattern>Inconsistent risk parameter application between liquidation and withdrawal validation</pattern>
+    <exploit>
+      <protocol>Wise Lending</protocol>
+      <loss>Protocol insolvency risk / bad debt accumulation</loss>
+      <date>2024-02</date>
+      <severity>MEDIUM</severity>
+      <entry_function>checksWithdraw</entry_function>
+      <steps>
+        <step index="1">Position enters liquidation mode where risk-adjusted collateral value is insufficient to cover debt</step>
+        <step index="2">User initiates withdrawal of uncollateralized deposit assets from the underwater position</step>
+        <step index="3">Health check incorrectly applies full collateral valuation (without risk haircut) instead of risk-adjusted valuation</step>
+        <step index="4">Withdrawal succeeds despite liquidation status, removing assets that could have mitigated bad debt</step>
+      </steps>
+      <code_snippet>if (_isUncollateralized(_nftId, _poolToken) == true) {
+    return true;
+}
+
+uint256 overallCollateral = _powerFarm == true
+    ? overallETHCollateralsBare(_nftId)  // No collateral factor
+    : overallETHCollateralsWeighted(_nftId);  // With collateral factor
+
+return overallCollateral
+    * BORROW_PERCENTAGE_CAP
+    / PRECISION_FACTOR_E18
+    &lt; borrowAmount;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Position must be in liquidation mode (risk-adjusted collateral &lt; borrow amount)</precondition>
+      <precondition type="state" level="REQUIRED">User holds uncollateralized deposits that bypass standard collateral checks</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Full collateral valuation must exceed withdrawal threshold while risk-adjusted valuation fails liquidation threshold</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Liquidation logic correctly applies risk haircuts (collateral factors) to determine if collateral sufficiently covers debt</step>
+      <step index="2">Withdrawal logic for uncollateralized deposits bypasses risk-adjusted valuation and uses full nominal collateral value</step>
+      <step index="3">Nominal valuation always exceeds risk-adjusted valuation, creating a state mismatch where liquidatable positions can still pass withdrawal health checks</step>
+      <step index="4">This enables extraction of liquidity from underwater positions, preventing self-liquidation and forcing protocol to absorb bad debt</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>32093</solodit_id>
+      <source_link>https://code4rena.com/reports/2024-02-wise-lending</source_link>
+      <quality_score>5</quality_score>
+      <tags>Bypass limit, Liquidation</tags>
+      <ingested_at>2026-02-19T01:05:42.896688+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="liquidation" subcategory="bad_debt">
+    <pattern>Reserve Depletion via Unrestricted Lending</pattern>
+    <exploit>
+      <protocol>Sentiment</protocol>
+      <loss>Protocol insolvency risk and inability to cover bad debt due to depleted liquidity backstop</loss>
+      <date>2022-08</date>
+      <severity>MEDIUM</severity>
+      <entry_function>lendTo</entry_function>
+      <steps>
+        <step index="1">Protocol accumulates reserve funds within lending vault intended as liquidity backstop and compensation mechanism</step>
+        <step index="2">Borrower with sufficient collateral balance initiates borrow transaction through authorized controller</step>
+        <step index="3">Lending function transfers underlying assets to borrower without verifying preservation of reserve minimums</step>
+        <step index="4">Protocol reserves are fully or partially lent out, eliminating the liquidity backstop</step>
+        <step index="5">During subsequent liquidation events or bad debt scenarios, no reserves remain to absorb losses or compensate the protocol</step>
+      </steps>
+      <code_snippet>function lendTo(address account, uint amt) external whenNotPaused accountManagerOnly returns (bool isFirstBorrow) { updateState(); isFirstBorrow = (borrowsOf[account] == 0); uint borrowShares; require((borrowShares = convertAssetToBorrowShares(amt)) != 0, &quot;ZERO_BORROW_SHARES&quot;); totalBorrowShares += borrowShares; borrowsOf[account] += borrowShares; borrows += amt; asset.safeTransfer(account, amt); return isFirstBorrow; }</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Protocol reserves must be greater than zero within the vault</precondition>
+      <precondition type="economic" level="REQUIRED">Borrower must maintain sufficient collateral to satisfy account health requirements</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Caller must be authorized account manager contract</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Protocol reserves are intentionally excluded from totalAssets calculation to prevent liquidity providers from redeeming and withdrawing them</step>
+      <step index="2">The lendTo function fails to implement corresponding reserve preservation logic, creating an inconsistency in fund protection</step>
+      <step index="3">Borrowers can withdraw all vault liquidity including reserve funds while maintaining sufficient collateral health factor</step>
+      <step index="4">Depleted reserves remove the protocol's ability to compensate lenders or absorb bad debt during market downturns or insolvency events</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3365</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-08-sentiment-judging/tree/main/122-M</source_link>
+      <quality_score>5</quality_score>
+      <tags>Lending Pool, Protocol Reserve</tags>
+      <ingested_at>2026-02-19T01:06:28.953151+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="liquidation" subcategory="bad_debt">
+    <pattern>Fee-Induced Immediate Insolvency</pattern>
+    <exploit>
+      <protocol>Sentiment</protocol>
+      <loss>Immediate liquidatability/bad debt</loss>
+      <date>2022-08</date>
+      <severity>MEDIUM</severity>
+      <entry_function>borrow(address account, address token, uint amt)</entry_function>
+      <steps>
+        <step index="1">User holds initial collateral in their account (e.g., 100 USDC)</step>
+        <step index="2">User borrows large amount with high origination fee (e.g., 400 USDC with 30% fee)</step>
+        <step index="3">Risk engine validates borrow using full amount as collateral addition, assuming 1:1 asset-to-debt increase</step>
+        <step index="4">Protocol credits only net amount after fee (280 USDC) to account but records full borrow amount (400 USDC) as debt</step>
+        <step index="5">Account becomes immediately liquidatable as debt (400) exceeds total assets (380)</step>
+      </steps>
+      <code_snippet>function isBorrowAllowed(address account, address token, uint amt) external view returns (bool) {
+    uint borrowValue = _valueInWei(token, amt);
+    return _isAccountHealthy(
+        _getBalance(account) + borrowValue,
+        _getBorrows(account) + borrowValue
+    );
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Origination fee is configured to a significant percentage (e.g., &gt;20%)</precondition>
+      <precondition type="economic" level="REQUIRED">Borrow amount is sufficiently large relative to existing collateral that the fee deduction creates a collateral shortfall</precondition>
+      <precondition type="access" level="REQUIRED">User possesses an active account with existing collateral deposits</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Risk engine validates borrow eligibility by symmetrically adding the borrow amount to both assets and liabilities in the health factor calculation</step>
+      <step index="2">The origination fee mechanism deducts a percentage of the borrowed amount before crediting it to the borrower's account</step>
+      <step index="3">This creates a valuation mismatch where debt increases by the gross borrow amount while collateral only increases by the net amount after fees</step>
+      <step index="4">When the origination fee exceeds the safety margin of the collateralization ratio, the immediate result is debt greater than assets</step>
+      <step index="5">Consequently, the account becomes liquidatable immediately upon transaction execution, creating bad debt for the protocol</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3372</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-08-sentiment-judging/tree/main/501-M</source_link>
+      <quality_score>5</quality_score>
+      <tags>Lending Pool, Liquidation</tags>
+      <ingested_at>2026-02-19T01:07:11.012375+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="liquidation" subcategory="bad_debt">
+    <pattern>Unbounded Linear Search in Position Removal During Liquidation</pattern>
+    <exploit>
+      <protocol>Predy</protocol>
+      <loss>Liquidation denial, potential bad debt accumulation</loss>
+      <date>2024-05</date>
+      <severity>MEDIUM</severity>
+      <entry_function>execLiquidationCall</entry_function>
+      <steps>
+        <step index="1">Attacker creates numerous minimal (dust) positions to inflate the user position array length</step>
+        <step index="2">Attacker opens a leveraged position that becomes eligible for liquidation</step>
+        <step index="3">Liquidator attempts to liquidate the position triggering removal via linear array search</step>
+        <step index="4">Transaction reverts due to gas limit exceeded by iterating the bloated array, preventing liquidation</step>
+      </steps>
+      <code_snippet>function getItemIndex(uint256[] memory items, uint256 item) internal pure returns (uint256) {
+    uint256 index = type(uint256).max;
+    for (uint256 i = 0; i &lt; items.length; i++) {
+        if (items[i] == item) {
+            index = i;
+            break;
+        }
+    }
+    return index;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Position array length must be sufficient that O(n) iteration exceeds block gas limit</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker can create dust positions at negligible cost relative to gas griefing impact</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Position removal mechanism uses linear search (O(n) complexity) to locate items in dynamic storage arrays</step>
+      <step index="2">Malicious actors can cheaply append minimal positions to inflate array length without liquidation risk</step>
+      <step index="3">Liquidation workflows trigger position removal which iterates the entire bloated array sequentially</step>
+      <step index="4">Gas exhaustion prevents liquidation execution, allowing underwater positions to avoid liquidation and create bad debt</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>34891</solodit_id>
+      <source_link>https://code4rena.com/reports/2024-05-predy</source_link>
+      <quality_score>5</quality_score>
+      <tags>Denial-Of-Service, Grief Attack, Liquidation</tags>
+      <ingested_at>2026-02-19T01:07:52.040157+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="liquidation" subcategory="bad_debt">
+    <pattern>Router Pool Selection Manipulation for Liquidation Prevention</pattern>
+    <exploit>
+      <protocol>Isomorph</protocol>
+      <loss>Avoided liquidation; bad debt accumulation</loss>
+      <date>2022-11</date>
+      <severity>HIGH</severity>
+      <entry_function>priceLiquidity</entry_function>
+      <steps>
+        <step index="1">Attacker opens collateralized position using LP tokens eligible for liquidation</step>
+        <step index="2">Attacker manipulates price/liquidity in secondary pool type (stable vs volatile) to offer better exchange rate than primary pool</step>
+        <step index="3">When liquidation is triggered, router.getAmountOut routes through manipulated secondary pool</step>
+        <step index="4">Transaction reverts due to stablePool validation check mismatch</step>
+        <step index="5">Liquidation is prevented and attacker avoids losing collateral</step>
+      </steps>
+      <code_snippet>uint256 amountOut; //amount received by trade
+bool stablePool; //if the traded pool is stable or volatile.
+(amountOut, stablePool) = router.getAmountOut(HUNDRED_TOKENS, token1, USDC);
+require(stablePool == stable, &quot;pricing occuring through wrong pool&quot; );</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Protocol uses automated router selecting between multiple pool types (stable/volatile) for price discovery</precondition>
+      <precondition type="access" level="REQUIRED">Attacker holds a leveraged position subject to liquidation thresholds</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Attacker can temporarily manipulate pricing in the non-intended pool to outcompete the intended pool</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Liquidation mechanisms depend on accurate pricing of collateral assets retrieved via external routing infrastructure</step>
+      <step index="2">When pricing logic relies on routers that dynamically optimize between multiple liquidity pool variants, strict validation enforces specific pool selection</step>
+      <step index="3">An attacker can manipulate liquidity or pricing in the non-intended pool variant to make it the optimal routing path</step>
+      <step index="4">This causes the router to select the manipulated pool, triggering a revert in the pool-type validation check</step>
+      <step index="5">The liquidation transaction fails, allowing the attacker to maintain an insolvent position and avoid loss of collateral</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5687</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-11-isomorph-judging/issues/72</source_link>
+      <quality_score>5</quality_score>
+      <tags>DOS, Denial-Of-Service, Liquidation</tags>
+      <ingested_at>2026-02-19T01:08:38.012470+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="liquidation" subcategory="bad_debt">
+    <pattern>Indiscriminate Circuit Breaker Preventing Risk-Reducing Operations</pattern>
+    <exploit>
+      <protocol>Isomorph</protocol>
+      <loss>Forced liquidations and bad debt due to inability to add collateral or close positions during stale prices</loss>
+      <date>2022-11</date>
+      <severity>HIGH</severity>
+      <entry_function>_checkIfCollateralIsActive</entry_function>
+      <steps>
+        <step index="1">External price feed becomes stale or circuit breaker triggers in the underlying liquidity pool</step>
+        <step index="2">User attempts to add collateral to improve health factor or fully close loan to repay debt</step>
+        <step index="3">Active-check modifier reverts the transaction, preventing any position modification</step>
+        <step index="4">Interest continues to accrue while position is frozen, potentially pushing it into liquidation territory</step>
+      </steps>
+      <code_snippet>function _checkIfCollateralIsActive(bytes32 _currencyKey) internal view override {
+    ILiquidityPoolAvalon LiquidityPool = ILiquidityPoolAvalon(collateralBook.liquidityPoolOf(_currencyKey));
+    bool isStale;
+    uint circuitBreakerExpiry;
+    (, isStale, circuitBreakerExpiry) = LiquidityPool.getTokenPriceWithCheck();
+    require( !(isStale), &quot;Global Cache Stale, can't trade&quot;);
+    require(circuitBreakerExpiry &lt; block.timestamp, &quot;Lyra Circuit Breakers active, can't trade&quot;);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Circuit breaker is active OR price feed is stale (isStale=true OR circuitBreakerExpiry &gt;= block.timestamp)</precondition>
+      <precondition type="access" level="REQUIRED">User has outstanding debt in the lending vault</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">User possesses sufficient collateral assets to close position or add to it</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Circuit breakers and stale price checks are implemented to prevent price manipulation by validating price freshness before operations</step>
+      <step index="2">When applied universally to all vault interactions, these protections incorrectly block risk-reducing actions that do not depend on current prices, such as collateral top-ups or full debt repayments</step>
+      <step index="3">Frozen positions continue accruing interest while users are prevented from improving collateralization ratios or exiting entirely</step>
+      <step index="4">As prices remain stale or circuit breakers persist, positions may become underwater, creating bad debt or forcing liquidation penalties on users who attempted to prevent default</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5688</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-11-isomorph-judging/issues/69</source_link>
+      <quality_score>5</quality_score>
+      <tags>Liquidation, Stale Price</tags>
+      <ingested_at>2026-02-19T01:09:25.987402+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="liquidation" subcategory="bad_debt">
+    <pattern>Liquidation Health Factor Degeneration</pattern>
+    <exploit>
+      <protocol>Inverse Finance</protocol>
+      <loss>DOLA extraction from protocol reserves through cyclic liquidations</loss>
+      <date>2022-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>liquidate</entry_function>
+      <steps>
+        <step index="1">Deposit collateral and borrow maximum amount allowed by collateral factor, ensuring initial debt exceeds threshold CP/(1+liquidation_incentive+liquidation_fee)</step>
+        <step index="2">Force replenish or manipulate position to push debt above the critical threshold where liquidation worsens health factor</step>
+        <step index="3">Execute partial liquidation through liquidate() function, which removes debt but removes more collateral value due to incentives/fees</step>
+        <step index="4">Observe that health factor (collateral/debt) decreases instead of increases after liquidation</step>
+        <step index="5">Repeat liquidation cycles recursively until collateral is exhausted and attacker extracts profit via liquidation bonuses</step>
+      </steps>
+      <code_snippet>function liquidate(address user, uint repaidDebt) public {
+    require(repaidDebt &gt; 0, &quot;Must repay positive debt&quot;);
+    uint debt = debts[user];
+    require(getCreditLimitInternal(user) &lt; debt, &quot;User debt is healthy&quot;);
+    require(repaidDebt &lt;= debt * liquidationFactorBps / 10000, &quot;Exceeded liquidation factor&quot;);
+    
+    uint price = oracle.getPrice(address(collateral), collateralFactorBps);
+    uint liquidatorReward = repaidDebt * 1 ether / price;
+    liquidatorReward += liquidatorReward * liquidationIncentiveBps / 10000;
+    debts[user] -= repaidDebt;
+    totalDebt -= repaidDebt;
+    
+    dbr.onRepay(user, repaidDebt);
+    dola.transferFrom(msg.sender, address(this), repaidDebt);
+    IEscrow escrow = predictEscrow(user);
+    escrow.pay(msg.sender, liquidatorReward);
+    if(liquidationFeeBps &gt; 0) {
+        uint liquidationFee = repaidDebt * 1 ether / price * liquidationFeeBps / 10000;
+        if(escrow.balance() &gt;= liquidationFee) {
+            escrow.pay(gov, liquidationFee);
+        }
+    }
+    // Missing: Health factor verification
+    emit Liquidate(user, msg.sender, repaidDebt, liquidatorReward);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">Debt must exceed collateral_value / (1 + liquidation_incentive_bps + liquidation_fee_bps)</precondition>
+      <precondition type="state" level="REQUIRED">Collateral factor must be &gt; 1/(1+liquidation_incentive+liquidation_fee) OR force replenishment available to push debt above threshold</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">Multiple sequential liquidation transactions must be executable without health factor recovery</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Health factor is defined as collateral value divided by debt (C/D), where higher values indicate safer positions</step>
+      <step index="2">Mathematical derivation shows that when D &gt; CP/(1+Li+Lfe), the inequality (CP-x(1+Li+Lfe))/(D-x) &lt; CP/D holds for any liquidation amount x</step>
+      <step index="3">This creates a negative feedback loop where each liquidation reduces the health factor, making the position more liquidatable rather than healthier</step>
+      <step index="4">Attacker exploits this by acting as both borrower and liquidator, extracting collateral value through liquidation incentives while the protocol accumulates bad debt</step>
+      <step index="5">The spiral continues until collateral is exhausted, resulting in protocol insolvency where outstanding debt exceeds remaining collateral value</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5739</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-10-inverse</source_link>
+      <quality_score>5</quality_score>
+      <tags>Liquidation</tags>
+      <ingested_at>2026-02-19T01:10:06.174266+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="liquidation" subcategory="bad_debt">
+    <pattern>Unvalidated External Token Withdrawal</pattern>
+    <exploit>
+      <protocol>Stakehouse Protocol</protocol>
+      <loss>Complete loss of GiantLP token value (1:1 backed by ETH) exchanged for worthless attacker-minted LP tokens</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>withdrawLPTokens</entry_function>
+      <steps>
+        <step index="1">Attacker deploys a malicious ERC20 token contract and mints a large quantity of worthless LP tokens</step>
+        <step index="2">Attacker transfers the worthless LP tokens to the GiantPool contract to satisfy the balance verification check</step>
+        <step index="3">Attacker tricks a victim into calling withdrawLPTokens with the malicious token address as parameter</step>
+        <step index="4">Victim's GiantLP tokens are burned while they receive the worthless attacker tokens, resulting in irreversible loss of ETH-backed value</step>
+      </steps>
+      <code_snippet>function withdrawLPTokens(address _lpToken, uint256 _amount) external { _assertUserHasEnoughGiantLPToClaimVaultLP(_token, _amount); // No validation of _lpToken legitimacy IERC20(_lpToken).transfer(msg.sender, _amount); giantLP.burn(msg.sender, _amount); }</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">GiantPool contract must hold a balance of the malicious LP tokens (attacker must pre-fund)</precondition>
+      <precondition type="access" level="REQUIRED">Victim must possess sufficient GiantLP tokens to satisfy the burn amount</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Value of GiantLP burned must exceed transaction costs for the attack to be profitable</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The withdrawal mechanism allows burning GiantLP tokens to claim any LP token held by the pool without verifying the token's origin or legitimacy</step>
+      <step index="2">Because the system does not maintain a whitelist of valid LP tokens received through legitimate ETH staking, arbitrary ERC20 tokens can be introduced into the pool's holdings</step>
+      <step index="3">An attacker exploits this by seeding the pool with self-minted worthless tokens, which then pass the standard balance checks during withdrawal</step>
+      <step index="4">This creates an accounting mismatch where backed GiantLP (representing real ETH deposits) is destroyed while the victim receives unbacked, valueless tokens, effectively realizing a bad debt on the victim's position</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5914</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-11-stakehouse</source_link>
+      <quality_score>4</quality_score>
+      <tags>Lending Pool, Validation</tags>
+      <ingested_at>2026-02-19T01:10:58.551477+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="liquidation" subcategory="bad_debt">
+    <pattern>oracle_price_manipulation_via_balance_donation</pattern>
+    <exploit>
+      <protocol>Caviar</protocol>
+      <loss>Potential bad debt and wrongful liquidations in integrating lending protocols</loss>
+      <date>2022-12</date>
+      <severity>MEDIUM</severity>
+      <entry_function>price(), baseTokenReserves(), fractionalTokenReserves()</entry_function>
+      <steps>
+        <step index="1">Attacker directly transfers base or fractional tokens to the Pair contract, artificially inflating the reserve balance without executing a swap</step>
+        <step index="2">The price function calculates the exchange rate using the manipulated raw token balances, bypassing the K constant invariant check</step>
+        <step index="3">An external lending protocol queries the Pair's price function to value collateral or determine liquidation eligibility</step>
+        <step index="4">The protocol acts on the skewed oracle price, either initiating wrongful liquidations or allowing over-borrowing against mispriced collateral</step>
+        <step index="5">Attacker realizes profit from the resulting price discrepancy or forces the protocol to absorb bad debt</step>
+      </steps>
+      <code_snippet>function _baseTokenReserves() internal view returns (uint256) {
+    return baseToken == address(0)
+        ? address(this).balance - msg.value
+        : ERC20(baseToken).balanceOf(address(this));
+}
+
+function fractionalTokenReserves() public view returns (uint256) {
+    return balanceOf[address(this)];
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Contract calculates price using raw token balances (balanceOf/address.balance) rather than internally tracked reserve state variables</precondition>
+      <precondition type="access" level="REQUIRED">Pair contract serves as a price oracle for external protocols (e.g., lending pools using price() for collateral valuation)</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Attacker can acquire sufficient token liquidity to meaningfully shift the price ratio in the target pool</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The Pair contract exposes a price function that derives exchange rates from current token balances rather than cached reserves</step>
+      <step index="2">Direct token transfers to the contract alter these balances without triggering the swap logic that enforces the constant product invariant (K)</step>
+      <step index="3">External integrations relying on this price function receive oracle data that does not reflect the true market price of the pool</step>
+      <step index="4">In lending pool contexts, this price discrepancy can be exploited to trigger unjustified liquidations or inflate collateral values beyond actual worth</step>
+      <step index="5">The resulting manipulation creates conditions for bad debt formation as the protocol acts on falsified price signals</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6103</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-12-caviar</source_link>
+      <quality_score>5</quality_score>
+      <tags>Lending Pool</tags>
+      <ingested_at>2026-02-19T01:11:44.325686+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="liquidation" subcategory="bad_debt">
+    <pattern>Premature Bad Debt Write-off During Multi-Collateral Liquidation</pattern>
+    <exploit>
+      <protocol>Backed Protocol</protocol>
+      <loss>Bad debt left uncovered; borrower receives excess auction proceeds that should have covered debt shortfall</loss>
+      <date>2022-12</date>
+      <severity>HIGH</severity>
+      <entry_function>purchaseLiquidationAuctionNFT</entry_function>
+      <steps>
+        <step index="1">Borrower deposits multiple NFTs as collateral into a single vault and mints debt</step>
+        <step index="2">Multiple liquidation auctions are initiated for different collaterals from the same vault due to undercollateralization</step>
+        <step index="3">The auction for the collateral marked as 'last' is purchased first with insufficient proceeds, triggering premature debt write-off (shortfall burnt)</step>
+        <step index="4">Remaining auction(s) for the vault are purchased, sending all proceeds to the borrower since debt is recorded as zero instead of covering the previous shortfall</step>
+      </steps>
+      <code_snippet>if (isLastCollateral &amp;&amp; remaining != 0) {
+    /// there will be debt left with no NFTs, set it to 0
+    _reduceDebtWithoutBurn(auction.nftOwner, auction.auctionAssetContract, remaining);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault contains multiple collateral NFTs from the same asset contract</precondition>
+      <precondition type="state" level="REQUIRED">Multiple simultaneous liquidation auctions exist for the same vault</precondition>
+      <precondition type="timing" level="REQUIRED">Auction for the final collateral settles before other ongoing auctions from the same vault</precondition>
+      <precondition type="economic" level="REQUIRED">Auction proceeds are insufficient to cover the full outstanding debt, creating a shortfall</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The liquidation logic checks isLastCollateral to identify when all collateral has been sold, but this check only counts remaining NFTs and ignores ongoing auctions</step>
+      <step index="2">When the last collateral is liquidated with proceeds insufficient to cover debt, the remaining debt is written off as bad debt and cleared to zero</step>
+      <step index="3">Because debt is set to zero, subsequent purchases of other ongoing auctions for the same vault see zero debt and transfer all excess proceeds to the borrower</step>
+      <step index="4">This state mismatch allows the borrower to receive auction proceeds that should have been used to cover the previously written-off bad debt</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6202</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-12-backed</source_link>
+      <quality_score>5</quality_score>
+      <tags>Business Logic, Liquidation</tags>
+      <ingested_at>2026-02-19T01:12:24.427517+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="liquidation" subcategory="bad_debt">
+    <pattern>Head-of-queue state validation fails after array compaction despite outstanding tail debt</pattern>
+    <exploit>
+      <protocol>Debt DAO</protocol>
+      <loss>Denial of liquidation/insolvency declaration</loss>
+      <date>2022-11-03</date>
+      <severity>HIGH</severity>
+      <entry_function>declareInsolvent()</entry_function>
+      <steps>
+        <step index="1">Lenders deposit credit creating multiple credit positions in the LineOfCredit contract</step>
+        <step index="2">Borrower draws from multiple positions including the position that will become ids[1]</step>
+        <step index="3">Borrower fully repays the credit position at ids[1], triggering stepQ() which moves this repaid position to ids[0]</step>
+        <step index="4">Contract status transitions to LIQUIDATABLE with outstanding debt remaining in other positions</step>
+        <step index="5">Arbiter calls declareInsolvent() which reverts due to whileBorrowing() modifier checking credits[ids[0]].principal == 0</step>
+      </steps>
+      <code_snippet>modifier whileBorrowing() {
+  if(count == 0 || credits[ids[0]].principal == 0) { revert NotBorrowing(); }
+  _;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Contract status is LIQUIDATABLE</precondition>
+      <precondition type="state" level="REQUIRED">Credit position at ids[0] has principal == 0 (fully repaid)</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">At least one other credit position has principal &gt; 0</precondition>
+      <precondition type="timing" level="REQUIRED">stepQ() has been executed to reorder ids array after repayment</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The whileBorrowing() modifier determines if the contract is borrowing by checking if the first credit position (ids[0]) has outstanding principal</step>
+      <step index="2">The stepQ() function compacts the ids array by moving fully repaid positions to the front (lower indices) to maintain a contiguous queue</step>
+      <step index="3">Consequently, after partial repayment of multiple positions, the first position in the array may have zero principal while subsequent positions retain outstanding debt</step>
+      <step index="4">When declareInsolvent() is invoked during liquidation, the whileBorrowing() check incorrectly evaluates to false because it only inspects the first position's principal</step>
+      <step index="5">This prevents the arbiter from declaring insolvency despite the contract having legitimate bad debt in other active credit positions</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6235</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-11-debtdao</source_link>
+      <quality_score>5</quality_score>
+      <tags>Business Logic, Liquidation</tags>
+      <ingested_at>2026-02-19T01:13:05.462711+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="liquidation" subcategory="bad_debt">
+    <pattern>Unbounded Dutch Auction Price Decay Below Debt Coverage</pattern>
+    <exploit>
+      <protocol>Ajna</protocol>
+      <loss>Bad debt / Pool insolvency (uncovered lender liabilities)</loss>
+      <date>2023-01</date>
+      <severity>MEDIUM</severity>
+      <entry_function>take()</entry_function>
+      <steps>
+        <step index="1">Borrower draws debt using collateral at market price</step>
+        <step index="2">Liquidation initiated via kick() activating price decay mechanism</step>
+        <step index="3">Auction price decays over time without floor price enforcement</step>
+        <step index="4">Taker purchases collateral via take() at price significantly below debt value</step>
+        <step index="5">Protocol left with insufficient collateral to cover outstanding debt obligations</step>
+      </steps>
+      <code_snippet>_auctionPrice() in Auctions.sol calculates decreasing price without considering pool floor price or debt coverage requirements</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Liquidation auction must be active (kicked)</precondition>
+      <precondition type="timing" level="REQUIRED">Sufficient time elapsed for auction price to decay below collateral backing value</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Taker has sufficient capital to purchase collateral when price drops below floor</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Liquidation mechanism employs time-decaying Dutch auction to liquidate underwater positions</step>
+      <step index="2">Price calculation algorithm decreases over time without enforcing minimum threshold tied to outstanding debt</step>
+      <step index="3">Extended delays allow auction price to fall through floor price enabling collateral purchase at deep discount</step>
+      <step index="4">Shortfall between liquidation proceeds and debt value creates bad debt absorbed by liquidity providers causing insolvency</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6313</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-01-ajna-judging/issues/76</source_link>
+      <quality_score>4</quality_score>
+      <tags>Auction, Business Logic, Lending Pool</tags>
+      <ingested_at>2026-02-19T01:13:58.861487+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="liquidation" subcategory="bad_debt">
+    <pattern>Asymmetric Circuit Breaker Control</pattern>
+    <exploit>
+      <protocol>Blueberry</protocol>
+      <loss>Forced loss of borrower collateral without recourse</loss>
+      <date>2023-02</date>
+      <severity>MEDIUM</severity>
+      <entry_function>liquidate</entry_function>
+      <steps>
+        <step index="1">Admin disables the repay function via circuit breaker or pause mechanism</step>
+        <step index="2">Borrower position becomes undercollateralized due to continued interest accrual or price volatility</step>
+        <step index="3">Liquidator invokes liquidate() to seize borrower collateral while liquidation remains enabled</step>
+        <step index="4">Borrower is blocked from invoking repay() to restore position health due to the active pause</step>
+        <step index="5">Borrower permanently loses collateral without ability to prevent liquidation or repay debt</step>
+      </steps>
+      <code_snippet>BlueBerryBank.sol#L516-L517 (liquidate enabled), BlueBerryBank.sol#L747 (repay disabled)</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Repayment function is explicitly paused/disabled by admin</precondition>
+      <precondition type="state" level="REQUIRED">Liquidation function remains operational and unpaused</precondition>
+      <precondition type="state" level="REQUIRED">Target position health factor falls below liquidation threshold</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">Sufficient time passes during pause for interest accrual or price movements to trigger liquidation</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The protocol implements granular circuit breaker controls allowing independent disabling of core functions</step>
+      <step index="2">Repayments can be disabled while liquidations remain enabled, creating an asymmetric operational state</step>
+      <step index="3">During this asymmetric state, debt positions continue accumulating interest or face external price fluctuations</step>
+      <step index="4">Positions that were healthy when the pause began may cross the liquidation threshold while the pause persists</step>
+      <step index="5">Liquidators can execute liquidations on these positions, seizing collateral at a discount</step>
+      <step index="6">Borrowers cannot defend against liquidation by repaying debt or adding collateral due to the repayment pause</step>
+      <step index="7">This results in guaranteed loss of borrower funds that would have been avoidable under normal operating conditions</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6649</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/290</source_link>
+      <quality_score>5</quality_score>
+      <tags>Liquidation</tags>
+      <ingested_at>2026-02-19T01:14:35.341369+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="liquidation" subcategory="bad_debt">
+    <pattern>External Pool Liquidity Dependency in Liquidation</pattern>
+    <exploit>
+      <protocol>Morpho</protocol>
+      <loss>Bad debt accumulation, liquidation DOS</loss>
+      <date>N/A</date>
+      <severity>MEDIUM</severity>
+      <entry_function>liquidate (ExitPositionsManager.sol)</entry_function>
+      <steps>
+        <step index="1">Attacker maintains or creates an underwater borrowing position eligible for liquidation</step>
+        <step index="2">Attacker frontruns liquidation by borrowing entire available liquidity from the collateral asset pool (or natural market illiquidity occurs)</step>
+        <step index="3">Liquidator attempts to liquidate the position by repaying debt and withdrawing underlying collateral tokens</step>
+        <step index="4">Collateral withdrawal fails due to insufficient liquidity in the underlying protocol pool</step>
+        <step index="5">Liquidation transaction reverts, preventing debt repayment and resulting in protocol bad debt</step>
+      </steps>
+      <code_snippet>ExitPositionsManager.sol#L277 - withdrawal of underlying collateral asset during liquidation execution</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Collateral asset pool must have zero or insufficient underlying token liquidity available for withdrawal</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Attacker must possess sufficient collateral capital to borrow entire pool liquidity to force illiquidity (if not occurring naturally)</precondition>
+      <precondition type="timing" level="REQUIRED">Liquidity exhaustion must occur before or during the liquidation transaction execution</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The liquidation mechanism requires immediate withdrawal of underlying collateral tokens from an external liquidity pool rather than seizing wrapped position tokens</step>
+      <step index="2">External pool liquidity is a finite shared resource that can be exhausted by borrowing activities, market utilization, or deliberate manipulation</step>
+      <step index="3">When the pool lacks sufficient underlying assets to fulfill the withdrawal request, the liquidation transaction reverts atomically</step>
+      <step index="4">This execution failure prevents the protocol from clearing underwater positions, resulting in permanent bad debt that cannot be liquidated even when collateral value exceeds debt</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6909</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/MorphoV1-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>DOS, Liquidation</tags>
+      <ingested_at>2026-02-19T01:15:11.949711+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

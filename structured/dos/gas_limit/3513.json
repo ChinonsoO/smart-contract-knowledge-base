@@ -1,0 +1,59 @@
+{
+  "entry_id": "dos/gas_limit#3513",
+  "category": "dos",
+  "subcategory": "gas_limit",
+  "vulnerability_pattern": "Arithmetic Underflow in Borrow Cap Validation",
+  "exploit_instance": {
+    "protocol": "Rage Trade",
+    "loss": "DOS (Denial of Service) - permanent revert on deposits and withdrawals",
+    "date": "2022-10",
+    "severity": "MEDIUM",
+    "entry_function": "DnGmxJuniorVaultManager.harvestFees",
+    "steps": [
+      "Junior vault reaches its borrow cap through normal borrowing operations",
+      "harvestFees is invoked (during user deposit/withdraw) converting accrued WETH rewards to USDC and supplying to Aave",
+      "Supplying USDC increases aUSDC balance, which directly increases the calculated borrowedUSDC amount via balanceOf",
+      "availableBorrow executes borrowCap - borrowed where borrowed now exceeds cap, causing arithmetic underflow",
+      "Transaction reverts, permanently blocking all deposits and withdrawals until borrowed amount decreases below cap"
+    ],
+    "code_snippet": "uint256 availableBasisCap = borrowCaps[borrower] - IBorrower(borrower).getUsdcBorrowed();"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Junior vault borrowed amount must be at or near the borrow cap limit",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Accrued WETH rewards must exceed conversion threshold to trigger USDC deposit",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "harvestFees must be callable (triggered by deposit/withdraw transaction)",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Borrowed amount is calculated dynamically as aUSDC balance minus internal accounting deposits and unhedged positions",
+    "Fee harvesting mechanism converts WETH rewards to USDC and deposits into lending pool, inflating aUSDC balance",
+    "Increased aUSDC balance directly increases the calculated borrowed amount without validation against borrow cap",
+    "Available borrow calculation performs unchecked subtraction of current borrowed amount from cap",
+    "When borrowed exceeds cap, subtraction underflows causing immediate revert and DOS of core vault operations"
+  ],
+  "metadata": {
+    "solodit_id": "3513",
+    "source_link": "https://github.com/sherlock-audit/2022-10-rage-trade-judging/issues/67",
+    "quality_score": 4,
+    "tags": [
+      "DOS"
+    ],
+    "ingested_at": "2026-02-18T23:21:19.125278+00:00",
+    "title": "M-1: DnGmxJuniorVaultManager#harvestFees can push junior vault borrowedUSDC above borrow cap and DOS vault",
+    "impact": "MEDIUM"
+  }
+}

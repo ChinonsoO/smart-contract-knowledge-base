@@ -1,0 +1,64 @@
+{
+  "entry_id": "business_logic/missing_validation#58251",
+  "category": "business_logic",
+  "subcategory": "missing_validation",
+  "vulnerability_pattern": "Missing validation of downstream call parameters allows a privileged temporary executor to create an excessively long lock in an allowed external staking/locking contract, preventing intended post-expiry recovery of assets",
+  "exploit_instance": {
+    "protocol": "Pashov Audit Group",
+    "loss": "Admin cannot regain practical control of tokens after the intended temporary lock expires because tokens can be staked/locked far beyond the holding's lockedUntil, effectively locking funds for an 'infinite' duration",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "TemporaryHoldings.execute(address to, bytes data, uint256 requiredApprove)",
+    "steps": [
+      "Attacker is set as the temporary holding beneficiary while block.timestamp < lockedUntil.",
+      "Attacker calls execute() targeting an allowed external staking/locking contract and approves tokens via requiredApprove.",
+      "Attacker submits calldata to stake/extend with an extremely large duration parameter to create a lock end far in the future.",
+      "After lockedUntil passes, admin becomes the only allowed executor, but cannot unstake/recover the tokens because the external lock has not expired."
+    ],
+    "code_snippet": "function execute(address to, bytes calldata data, uint256 requiredApprove) public returns (bytes memory) {\n  require(_canExecute(msg.sender), \"Not allowed to execute\");\n  require(router.networkController().isAllowedVestedTarget(to), \"Target is not allowed\");\n  require(to != address(this), \"Cannot call self\");\n  require(to != address(tSQD), \"Cannot call tSQD\");\n  if (requiredApprove > 0) {\n    tSQD.approve(to, requiredApprove);\n  }\n  return to.functionCall(data);\n}\n\nfunction _canExecute(address executor) internal view override returns (bool) {\n  if (block.timestamp < lockedUntil) {\n    return executor == beneficiary;\n  }\n  return executor == admin;\n}\n\nfunction _stakeWithoutTransfer(bytes calldata peerId, uint256 amount, uint128 durationBlocks) internal {\n  uint128 lockStart = router.networkController().nextEpoch();\n  uint128 lockEnd = lockStart + durationBlocks;\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Caller must be the designated beneficiary and must call before lockedUntil (block.timestamp < lockedUntil) to access execute() privileges",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "The target contract address must be whitelisted/allowed by the network controller as an allowed vested target",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Temporary holding must have a token balance and execute() must approve sufficient allowance (requiredApprove > 0) for the target to lock/stake funds",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "External staking/locking mechanism must permit arbitrarily large duration inputs such that lockEnd can be set far beyond the holding's lockedUntil",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The holding contract delegates arbitrary calldata execution to a whitelisted target without decoding or validating function-specific parameters.",
+    "Beneficiary-only control before lockedUntil enables a temporary user to initiate actions with the holding's tokens via approved external contracts.",
+    "An allowed external target exposes staking/lock functions where the lock end is derived from user-supplied duration, enabling very long commitments.",
+    "When lockedUntil elapses, admin becomes the only executor in the holding, but that does not undo or shorten locks already created in external contracts.",
+    "Because duration is not validated at the holding boundary, the beneficiary can set durations that exceed the intended temporary custody window, causing effective long-term lockup."
+  ],
+  "metadata": {
+    "solodit_id": "58251",
+    "source_link": "https://github.com/pashov/audits/blob/master/team/md/Subsquid-security-review.md",
+    "quality_score": 4,
+    "tags": [
+      "Missing Check"
+    ],
+    "ingested_at": "2026-02-18T18:43:48.890763+00:00",
+    "title": "[M-03] User can lock tokens from the TemporaryHolding for an \"infinite\" amount of time",
+    "impact": "MEDIUM"
+  }
+}

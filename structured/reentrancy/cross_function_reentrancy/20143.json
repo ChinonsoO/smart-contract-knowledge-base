@@ -1,0 +1,59 @@
+{
+  "entry_id": "reentrancy/cross_function_reentrancy#20143",
+  "category": "reentrancy",
+  "subcategory": "cross_function_reentrancy",
+  "vulnerability_pattern": "Cross-function reentrancy via privileged state reset during external callback",
+  "exploit_instance": {
+    "protocol": "PartyDAO",
+    "loss": "Theft of ETH/assets (complete drainage of party holdings)",
+    "date": "2023-05",
+    "severity": "MEDIUM",
+    "entry_function": "rageQuit",
+    "steps": [
+      "Attacker (privileged host) deploys malicious ERC20 contract implementing a callback hook during transfer",
+      "Victim initiates rageQuit() including the malicious token in the withdrawTokens array",
+      "During external token transfer, execution control passes to attacker contract which invokes setRageQuit() to reset the guard timestamp to a future value",
+      "Attacker reenters rageQuit() function before the original execution restores the timestamp",
+      "Attacker extracts additional funds by exploiting the reentrant execution before state updates complete"
+    ],
+    "code_snippet": "function rageQuit(...) external {\n    uint40 currentRageQuitTimestamp = rageQuitTimestamp;\n    // Check disabled during reentrancy\n    if (currentRageQuitTimestamp < block.timestamp) revert ...;\n    \n    // Used as a reentrancy guard\n    delete rageQuitTimestamp; // Sets to 0\n    \n    // ... external transfers happen here ...\n    \n    // Restore timestamp\n    rageQuitTimestamp = currentRageQuitTimestamp;\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must possess host privileges or be complicit with a host to invoke setRageQuit()",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Victim must include attacker's malicious token contract in the withdrawTokens parameter",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Execution control must transfer to attacker during external token transfer (via ERC777, malicious ERC20, or ETH fallback)",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The function implements reentrancy protection by temporarily deleting a timestamp variable (setting to 0) to block reentrant calls via timestamp validation",
+    "However, an auxiliary privileged function exists that allows authorized accounts to reset this timestamp to any valid future value",
+    "When external calls transfer control to the attacker during token transfers, the attacker can invoke the privileged function to restore a valid timestamp",
+    "This bypasses the guard because the validation check compares the freshly reset timestamp against block.timestamp, which now passes",
+    "Consequently, the attacker can reenter the protected function before the original execution restores the state, enabling recursive draining"
+  ],
+  "metadata": {
+    "solodit_id": "20143",
+    "source_link": "https://code4rena.com/reports/2023-05-party",
+    "quality_score": 5,
+    "tags": [
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:45:16.238268+00:00",
+    "title": "[M-06] Reentrancy guard in `rageQuit()` can be bypassed",
+    "impact": "MEDIUM"
+  }
+}

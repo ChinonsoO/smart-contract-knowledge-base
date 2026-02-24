@@ -1,0 +1,94 @@
+{
+  "assignment": {
+    "category": "arithmetic",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "arithmetic.rounding_error"
+    ],
+    "subcategory": "rounding_error"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2022-11-bond-judging/issues/20 \n\n## Found by \nxiaoming90\n\n## Summary\n\nThe market price does not conform to the specification documented within the whitepaper. As a result, the computed market price is lower than expected.\n\n## Vulnerability Detail\n\nThe following definition of the market price is taken from the whitepaper. Taken from Page 13 of the whitepaper - Definition 25\n\n![image-20221114132609169](https://user-images.githubusercontent.com/102820284/201850739-496a5e30-bb92-40e3-acfc-6d46821a4eab.png)\n\nThe integer implementation of the market price must be rounded up per the whitepaper. This ensures that the integer implementation of the market price is greater than or equal to the real value of the market price so as to protect makers from selling tokens at a lower price than expected.\n\nWithin the `BondBaseSDA.marketPrice` function, the computation of the market price is rounded up in Line 688, which conforms to the specification.\n\nhttps://github.com/sherlock-audit/2022-11-bond/blob/main/src/bases/BondBaseSDA.sol#L687\n\n```solidity\nFile: BondBaseSDA.sol\n687:     function marketPrice(uint256 id_) public view override returns (uint256) {\n688:         uint256 price = currentControlVariable(id_).mulDivUp(currentDebt(id_), markets[id_].scale);\n689: \n690:         return (price > markets[id_].minPrice) ? price : markets[id_].minPrice;\n691:     }\n```\n\nHowever, within the `BondBaseSDA._currentMarketPrice` function, the market price is rounded down, resulting in the makers selling tokens at a lower price than expected.\n\nhttps://github.com/sherlock-audit/2022-11-bond/blob/main/src/bases/BondBaseSDA.sol#L631\n\n```solidity\nFile: BondBaseSDA.sol\n631:     function _currentMarketPrice(uint256 id_) internal view returns (uint256) {\n632:         BondMarket memory market = markets[id_];\n633:         return terms[id_].controlVariable.mulDiv(market.totalDebt, market.scale);\n634:     }\n```\n\n## Impact\n\nLoss for the makers as their tokens are sold at a lower price than expected.\n\nAdditionally, the affected `BondBaseSDA._currentMarketPrice` function is used within the `BondBaseSDA._decayAndGetPrice` function to derive the market price. Since a lower market price will be returned, this will lead to a higher amount of payout tokens. Subsequently, the `lastDecayIncrement` will be higher than expected, which will lead to a lower `totalDebt`. Lower debt means a lower market price will be computed later.\n\n## Code Snippet\n\nhttps://github.com/sherlock-audit/2022-11-bond/blob/main/src/bases/BondBaseSDA.sol#L687\n\nhttps://github.com/sherlock-audit/2022-11-bond/blob/main/src/bases/BondBaseSDA.sol#L631\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nEnsure the market price is rounded up so that the desired property can be achieved and the makers will not be selling tokens at a lower price than expected.\n\n```diff\nfunction _currentMarketPrice(uint256 id_) internal view returns (uint256) {\n    BondMarket memory market = markets[id_];\n-   return terms[id_].controlVariable.mulDiv(market.totalDebt, market.scale);\n+   return terms[id_].controlVariable.mulDivUp(market.totalDebt, market.scale);\n}\n```\n\n## Discussion\n\n**Evert0x**\n\nMessage from sponsor\n\n----\n\nAgree with this issue. We have updated the price calculation in `_currentMarketPrice()` to round up to match the specification.\n\n\n\n**xiaoming9090**\n\nFixed in https://github.com/Bond-Protocol/bonds/commit/a77f0150dd4bf401a1b30c16eca4865bb69c59d3",
+    "contest_id": "20",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/20",
+    "contest_prize_txt": "33333 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 5,
+    "github_link": "https://github.com/sherlock-audit/2022-11-bond-judging/issues/20",
+    "id": "3531",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "xiaoming90"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Rounding"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "102",
+    "protocol_name": "Bond Protocol",
+    "protocols_protocol": {
+      "name": "Bond Protocol",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Synthetics"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "RWA Lending"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-7-market-price-lower-than-expected-sherlock-bond-bond-protocol-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Bond",
+    "summary": "\nThis bug report is about an issue where the market price of a bond does not conform to the specification documented in the whitepaper. The integer implementation of the market price must be rounded up to ensure that the makers are not selling tokens at a lower price than expected. The bug was found by xiaoming90 and the impact of the bug is a loss for the makers. The code snippet of the bug is provided and the recommendation is to ensure that the market price is rounded up. The issue was fixed by the sponsor and xiaoming9090.",
+    "title": "M-7: Market Price Lower Than Expected"
+  }
+}

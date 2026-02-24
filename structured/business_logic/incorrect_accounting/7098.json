@@ -1,0 +1,56 @@
+{
+  "entry_id": "business_logic/incorrect_accounting#7098",
+  "category": "business_logic",
+  "subcategory": "incorrect_accounting",
+  "vulnerability_pattern": "Incorrect accounting and state drift caused by using low-level balance management APIs instead of intended deposit/withdraw flows, leading to mismatched share issuance/redemption and fee/price invariants",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Potential mis-accounting of vault/pool positions (incorrect share pricing, unexpected fund movement semantics, or fee/weight divergence) rather than a confirmed direct theft scenario",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "managePoolBalance()",
+    "steps": [
+      "Vault adds/removes funds via a low-level pool balance management function rather than the standard join/exit path",
+      "Because the low-level path can bypass or differ from intended join/exit accounting hooks (e.g., fee assessment, share/BPT mint-burn semantics, invariant checks), pool/vault internal accounting can diverge from expected state",
+      "Subsequent operations that rely on correct spot price, weights, or share accounting (e.g., updating weights, charging AUM fees, or redeeming positions) may execute against drifted state, producing incorrect valuations and unexpected fund outcomes"
+    ],
+    "code_snippet": "AeraVaultV1.sol uses AssetManager.managePoolBalance() to add/remove funds; standard Balancer pattern is joinPool()/exitPool()."
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "System uses low-level balance management to change pool balances without going through the standard deposit/withdraw (join/exit) accounting flow",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Entity calling the balance-management path is authorized (e.g., an allowlisted manager/asset manager) so the state transition can be executed",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Pool/vault valuation depends on spot price/weights/fees or other invariants that are expected to be updated consistently with deposits/withdrawals",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The finding states that funds are added/removed using a low-level balance management function rather than the standard join/exit flow.",
+    "Standard deposit/withdraw flows typically encapsulate accounting logic (share/BPT mint-burn, fee charging, invariant enforcement, callbacks) that low-level balance changes may bypass or alter.",
+    "By bypassing intended flows, the vault/pool can end up in an unexpected state where balances, pricing, or fee assumptions no longer match what downstream logic expects.",
+    "Such state drift manifests as incorrect accounting (e.g., wrong spot price or share valuation), creating risk of unexpected behavior and value transfer over time even without a single-step exploit."
+  ],
+  "metadata": {
+    "solodit_id": "7098",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Gauntlet-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T18:25:08.967464+00:00",
+    "title": "Consult with Balancer team about best approach to add and remove funds",
+    "impact": "MEDIUM"
+  }
+}

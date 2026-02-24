@@ -1,0 +1,57 @@
+{
+  "entry_id": "price_manipulation/oracle_manipulation#5671",
+  "category": "price_manipulation",
+  "subcategory": "oracle_manipulation",
+  "vulnerability_pattern": "strict_oracle_round_window_validation",
+  "exploit_instance": {
+    "protocol": "Float Capital",
+    "loss": "Denial of service, user funds locked, protocol halt",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "executeEpoch (epoch settlement loop)",
+    "steps": [
+      "Chainlink oracle fails to post price update within the protocol's epoch window due to network congestion or gas spikes",
+      "Protocol attempts to settle price change using a roundId that must fall within strict temporal bounds [epochStart, epochStart + EPOCH_LENGTH)",
+      "Validation check fails because no roundId exists with timestamp satisfying the window constraint",
+      "Transaction reverts with InvalidOracleExecutionRoundId, preventing epoch progression and freezing the market"
+    ],
+    "code_snippet": "if (\n  previousOracleUpdateTimestamp >= relevantEpochStartTimestampWithMEWT ||\n  currentOracleUpdateTimestamp < relevantEpochStartTimestampWithMEWT ||\n  currentOracleUpdateTimestamp >= relevantEpochStartTimestampWithMEWT + EPOCH_LENGTH\n) revert InvalidOracleExecutionRoundId({oracleRoundId: oracleRoundIdsToExecute[i]});"
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "Chainlink heartbeat exceeds EPOCH_LENGTH or update is delayed beyond epoch window",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "No oracle roundId exists with timestamp within the required epoch boundaries",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Network congestion or gas price spikes prevent Chainlink nodes from updating",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The protocol enforces strict temporal alignment requiring oracle round timestamps to fall within specific epoch windows",
+    "Chainlink oracle updates are not guaranteed at fixed intervals and can be delayed by external network conditions",
+    "When no roundId exists within the required time window, the validation logic cannot find a valid input to progress the epoch",
+    "This results in a liveness failure where the protocol cannot execute epochs, effectively freezing all user deposits and withdrawals"
+  ],
+  "metadata": {
+    "solodit_id": "5671",
+    "source_link": "https://github.com/sherlock-audit/2022-11-float-capital-judging/issues/42",
+    "quality_score": 4,
+    "tags": [
+      "Chainlink"
+    ],
+    "ingested_at": "2026-02-19T01:49:13.969494+00:00",
+    "title": "M-2: An update gap in Chainlink's feed can malfunction the whole market",
+    "impact": "MEDIUM"
+  }
+}

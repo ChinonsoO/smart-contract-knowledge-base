@@ -1,0 +1,59 @@
+{
+  "entry_id": "signature/replay_attack#1685",
+  "category": "signature",
+  "subcategory": "replay_attack",
+  "vulnerability_pattern": "Signature Replay via Nonce Reversion on Failed Execution",
+  "exploit_instance": {
+    "protocol": "Rolla",
+    "loss": "Unexpected spending of user funds (10,000 USDC) against user's will",
+    "date": "2022-03",
+    "severity": "HIGH",
+    "entry_function": "executeMetaTransaction",
+    "steps": [
+      "User signs meta-transaction to operate on 10,000 USDC collateral",
+      "User transfers portion of funds causing balance to drop below required amount before execution",
+      "Meta-transaction executes but inner call fails due to insufficient balance, reverting the nonce increment",
+      "Attacker retains the original signed transaction data with valid nonce",
+      "After user balance is restored, attacker replays the same signature to execute the transaction successfully"
+    ],
+    "code_snippet": "unchecked {\n    _nonces[metaAction.from] = currentNonce + 1;\n}\n(bool success, bytes memory returnData) = address(this).call(\n    abi.encodePacked(\n        abi.encodeWithSelector(\n            IController(address(this)).operate.selector,\n            metaAction.actions\n        ),\n        metaAction.from\n    )\n);\nrequire(success, \"unsuccessful function call\");"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "User balance or critical state condition changes between initial failure and replay to allow successful execution",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Replay occurs after failure conditions resolve but before nonce is consumed by another transaction",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker has access to the original signed transaction (r, s, v values and metaAction data)",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Meta-transactions use nonces to prevent replay attacks by ensuring each signature can only be executed once",
+    "The implementation increments nonce before the internal call but reverts the entire transaction if the inner call fails",
+    "Solidity's atomic revert mechanism rolls back all state changes including the nonce increment when require(success) fails",
+    "Consequently, failed transactions do not consume the nonce, leaving the signature valid for replay when initial failure conditions no longer exist"
+  ],
+  "metadata": {
+    "solodit_id": "1685",
+    "source_link": "https://code4rena.com/reports/2022-03-rolla",
+    "quality_score": 5,
+    "tags": [
+      "Nonce",
+      "Replay Attack"
+    ],
+    "ingested_at": "2026-02-19T03:12:24.494943+00:00",
+    "title": "[H-04] EIP712MetaTransaction.executeMetaTransaction() failed txs are open to replay attacks",
+    "impact": "HIGH"
+  }
+}

@@ -1,0 +1,67 @@
+{
+  "entry_id": "staking_rewards/reward_rate_manipulation#6639",
+  "category": "staking_rewards",
+  "subcategory": "reward_rate_manipulation",
+  "vulnerability_pattern": "Stranded rewards in intermediary contract due to missing reward forwarding logic after harvesting during stake modification, allowing subsequent users to claim accumulated rewards intended for prior depositors",
+  "exploit_instance": {
+    "protocol": "Blueberry",
+    "loss": "Permanent loss of accumulated ICHI staking rewards to MEV bots or subsequent users",
+    "date": "2023-02",
+    "severity": "HIGH",
+    "entry_function": "openPositionFarm",
+    "steps": [
+      "User holds existing farming position with accumulated ICHI rewards",
+      "User calls openPositionFarm() to deposit additional funds, triggering wIchiFarm.burn() on existing collateral",
+      "Burn function harvests pending rewards to the spell contract but openPositionFarm omits the doRefund(ICHI) call to transfer rewards to the user",
+      "Harvested rewards remain stranded in the contract balance",
+      "Subsequent user or MEV bot calls closePositionFarm(), invoking doRefund(ICHI) which transfers the entire contract balance including the stranded rewards to the caller"
+    ],
+    "code_snippet": "bank.takeCollateral(collSize);\nwIchiFarm.burn(collId, collSize);\n// Missing: doRefund(ICHI);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Victim must have accumulated pending rewards in existing staking position prior to deposit",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Victim must invoke openPositionFarm() to add to existing position, triggering the reward harvest",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Contract must hold non-zero balance of reward tokens harvested from the victim's position",
+      "required": false,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must call closePositionFarm() or similar function that triggers doRefund() to claim the stranded rewards",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "wIchiFarm.burn() harvests pending rewards to the contract address and calculates the reward amount based on share deltas",
+    "openPositionFarm() invokes burn() when collateral exists but lacks the subsequent doRefund(ICHI) call present in closePositionFarm()",
+    "The absence of reward forwarding logic causes harvested ICHI to accumulate in the spell contract rather than being distributed to the rightful owner",
+    "closePositionFarm() demonstrates correct behavior by calling doRefund(ICHI) after burn(), which refunds the contract's full reward token balance to msg.sender",
+    "Consequently, any user calling closePositionFarm() will receive all stranded rewards from previous depositors who added to their positions"
+  ],
+  "metadata": {
+    "solodit_id": "6639",
+    "source_link": "https://github.com/sherlock-audit/2023-02-blueberry-judging/issues/158",
+    "quality_score": 5,
+    "tags": [
+      "Configuration",
+      "Deposit/Reward tokens",
+      "Missing-Logic"
+    ],
+    "ingested_at": "2026-02-19T03:22:04.318889+00:00",
+    "title": "H-2: Users who deposit extra funds into their Ichi farming positions will lose all their ICHI rewards",
+    "impact": "HIGH"
+  }
+}

@@ -1,0 +1,60 @@
+{
+  "entry_id": "price_manipulation/oracle_stale_price#19115",
+  "category": "price_manipulation",
+  "subcategory": "oracle_stale_price",
+  "vulnerability_pattern": "oracle_stale_price_missing_validation",
+  "exploit_instance": {
+    "protocol": "Meta",
+    "loss": "Potential incorrect calculation of excess income distribution to token holders",
+    "date": "N/A",
+    "severity": "MEDIUM",
+    "entry_function": "getPriceOfRewardToken",
+    "steps": [
+      "Protocol queries Chainlink aggregator via latestRoundData() extracting only the raw price value",
+      "Chainlink oracle enters stale state due to consensus failure, round delay, or node abandonment",
+      "Contract accepts stale or incomplete round data without validating updateTime or answeredInRound fields",
+      "Invalid or outdated price propagates to income distribution calculations affecting all mUSD holders"
+    ],
+    "code_snippet": "function getPriceOfRewardToken() external view returns (uint256) {\n  (,int256 price,,,) = priceFeed.latestRoundData();\n  return (uint256(price) * Constants.PINT) / PRICE_FEED_PRECISION;\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Chainlink oracle returns stale data where answeredInRound is less than roundId",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Oracle returns incomplete round with updateTime equal to zero",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Sufficient delay occurs between round updates allowing outdated prices to persist",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Chainlink price feeds operate in sequential rounds with unique identifiers and timestamps that indicate data freshness",
+    "During network congestion, node failures, or consensus issues, oracle rounds may fail to complete or advance properly",
+    "The vulnerable code extracts only the price value without verifying round completeness (updateTime > 0), freshness (answeredInRound >= roundId), or positive value",
+    "Without these validations, the contract cannot distinguish between current and stale price data when oracle performance degrades",
+    "Consequently, outdated or invalid prices are incorporated into financial calculations, leading to erroneous income distributions and potential asset misallocation"
+  ],
+  "metadata": {
+    "solodit_id": "19115",
+    "source_link": "https://github.com/solodit/solodit_content/blob/main/reports/Hans/2023-07-13-Meta.md",
+    "quality_score": 4,
+    "tags": [
+      "Chainlink",
+      "Oracle",
+      "Stale Price"
+    ],
+    "ingested_at": "2026-02-19T01:56:22.688683+00:00",
+    "title": "Chainlink price is used without checking validity",
+    "impact": "MEDIUM"
+  }
+}

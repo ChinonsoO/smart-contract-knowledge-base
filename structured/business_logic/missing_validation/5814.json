@@ -1,0 +1,57 @@
+{
+  "entry_id": "business_logic/missing_validation#5814",
+  "category": "business_logic",
+  "subcategory": "missing_validation",
+  "vulnerability_pattern": "Missing validation that reserve-minting is only allowed for tiers with prior non-reserve mints (or otherwise eligible), allowing rounding/bootstrapping logic to create the first reserve token in an inactive tier",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Unfairly minted reserve NFT from a deactivated tier can be used to redeem/withdraw value via the redemption mechanism, diluting or extracting funds from the system/pool",
+    "date": "2022-10",
+    "severity": "MEDIUM",
+    "entry_function": "recordMintReservesFor(uint256 _tierId, uint256 _count)",
+    "steps": [
+      "A tier is deactivated via an adjustment mechanism (e.g., adjustTiers), making it effectively unavailable for further normal/public minting.",
+      "An authorized caller invokes recordMintReservesFor on the deactivated tier with _count=1 while no tokens from that tier have ever been minted (initialQuantity == remainingQuantity).",
+      "The reserved-outstanding calculation applies a rounding rule and returns 1, so the INSUFFICIENT_RESERVES check passes even though the tier had no prior mint activity.",
+      "The function generates and mints the first reserve token for that deactivated tier, enabling the reserve beneficiary to use the NFT in redemption flows to withdraw value."
+    ],
+    "code_snippet": "function _numberOfReservedTokensOutstandingFor(address _nft, uint256 _tierId, JBStored721Tier memory _storedTier) internal view returns (uint256) {\n  if (_storedTier.initialQuantity == 0 || _storedTier.reservedRate == 0) return 0;\n  // No token minted yet? Round up to 1.\n  if (_storedTier.initialQuantity == _storedTier.remainingQuantity) return 1;\n  ...\n}\n\nfunction recordMintReservesFor(uint256 _tierId, uint256 _count) external override returns (uint256[] memory tokenIds) {\n  JBStored721Tier storage _storedTier = _storedTierOf[msg.sender][_tierId];\n  uint256 _numberOfReservedTokensOutstanding = _numberOfReservedTokensOutstandingFor(msg.sender, _tierId, _storedTier);\n  if (_count > _numberOfReservedTokensOutstanding) revert INSUFFICIENT_RESERVES();\n  ...\n  for (uint256 _i; _i < _count; ) {\n    tokenIds[_i] = _generateTokenId(_tierId, _storedTier.initialQuantity - --_storedTier.remainingQuantity + _numberOfBurnedFromTier);\n    unchecked { ++_i; }\n  }\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Tier is deactivated/removed from normal minting, but still present in storage with nonzero initialQuantity and a nonzero reservedRate",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "No prior mints have occurred for the tier (initialQuantity == remainingQuantity), triggering the 'round up to 1' path",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Caller can invoke reserve-mint recording for the tier/NFT (i.e., has permission to call recordMintReservesFor for the given msg.sender context)",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Reserve-minting uses a helper to compute how many reserved tokens are outstanding and mintable for a given tier.",
+    "The helper includes a rounding rule: if no tokens have been minted yet for the tier, it returns 1 reserved token outstanding.",
+    "When a tier is deactivated, the assumption that future public minting may occur (justifying rounding up) no longer holds, but the code does not validate deactivation status in the outstanding-reserves calculation.",
+    "As a result, recordMintReservesFor can mint the very first token in a deactivated tier as a reserve token, creating an NFT that can participate in redemption mechanisms and extract or dilute value."
+  ],
+  "metadata": {
+    "solodit_id": "5814",
+    "source_link": "https://code4rena.com/reports/2022-10-juicebox",
+    "quality_score": 5,
+    "tags": [
+      "Validation"
+    ],
+    "ingested_at": "2026-02-18T18:43:30.040293+00:00",
+    "title": "[M-07] Deactivated tiers can still mint reserve tokens, even if no non-reserve tokens were minted.",
+    "impact": "MEDIUM"
+  }
+}

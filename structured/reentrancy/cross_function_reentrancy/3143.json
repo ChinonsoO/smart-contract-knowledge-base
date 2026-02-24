@@ -1,0 +1,66 @@
+{
+  "entry_id": "reentrancy/cross_function_reentrancy#3143",
+  "category": "reentrancy",
+  "subcategory": "cross_function_reentrancy",
+  "vulnerability_pattern": "Cross-function reentrancy via malicious ERC20 callback during external swap operations manipulating shared vault state",
+  "exploit_instance": {
+    "protocol": "Mimo DeFi",
+    "loss": "User funds stolen (up to 50% of rebalance amount)",
+    "date": "2022-08",
+    "severity": "MEDIUM",
+    "entry_function": "rebalance",
+    "steps": [
+      "Attacker initiates rebalance on Vault A targeting Vault B, triggering a swap with attacker-controlled ERC20 token as callback hook",
+      "Malicious token transfers execution control to attacker, who reenters by calling rebalance on Vault C (also targeting Vault B)",
+      "Vault C rebalance completes full cycle (swap, deposit, withdraw, validation), updating Vault B's stored value while Vault A rebalance is paused",
+      "Control returns to Vault A rebalance which operates on stale assumptions about Vault B's state",
+      "Attacker extracts value by completing Vault A rebalance with manipulated calculations or bypassing deposit requirements due to state mismatch"
+    ],
+    "code_snippet": "function rebalance(uint256 vaultId, SwapData calldata swapData) external {\n  // ... validation ...\n  // external swap with arbitrary swapData allows malicious token callback\n  executeSwap(swapData); // control transfer here\n  // ... state updates occur after external call\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Two distinct vaults must rebalance into the same target vault (shared state dependency)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker controls swap routing data to force execution through malicious ERC20 token with callback hook",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Both source vaults must be eligible for rebalancing (under trigger ratio)",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "Reentrancy must occur during swap execution before shared target vault state is updated in original call",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The rebalance function performs external calls (token swaps) with user-controlled calldata before completing state updates to the target vault",
+    "Arbitrary swap data allows routing through malicious ERC20 implementations that execute callbacks (e.g., ERC777, ERC677, or custom hooks) transferring control to the attacker",
+    "During the callback, the attacker can reenter the rebalance function on a different vault instance that shares the same target vault, creating nested execution contexts",
+    "The second (reentrant) rebalance completes and commits state changes to the shared target vault while the first rebalance is paused mid-execution with stale state",
+    "When the first rebalance resumes, it operates on incorrect assumptions about the target vault's value, allowing validation bypass and extraction of unbacked value"
+  ],
+  "metadata": {
+    "solodit_id": "3143",
+    "source_link": "https://code4rena.com/reports/2022-08-mimo",
+    "quality_score": 4,
+    "tags": [
+      "Reentrancy",
+      "Vault"
+    ],
+    "ingested_at": "2026-02-19T02:49:21.518230+00:00",
+    "title": "[M-01] Vault rebalancing can be exploited if two vaults rebalance into the same vault",
+    "impact": "MEDIUM"
+  }
+}

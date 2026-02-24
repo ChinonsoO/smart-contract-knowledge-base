@@ -1,0 +1,57 @@
+{
+  "entry_id": "token_integration/nonstandard_approve#7236",
+  "category": "token_integration",
+  "subcategory": "nonstandard_approve",
+  "vulnerability_pattern": "missing_zero_approval_reset_for_nonstandard_tokens",
+  "exploit_instance": {
+    "protocol": "Connext",
+    "loss": "0",
+    "date": "N/A",
+    "severity": "Medium",
+    "entry_function": "xcall",
+    "steps": [
+      "User initiates cross-chain operation involving a non-standard ERC20 token (e.g., USDT) via entry function",
+      "Contract attempts to increase token allowance using safeIncreaseAllowance without first resetting approval to zero",
+      "Transaction reverts because token requires existing allowance to be zero before new non-zero approval",
+      "Cross-chain bridge operation fails, resulting in denial of service for the specific token transfer"
+    ],
+    "code_snippet": "contract BridgeFacet is BaseConnextFacet {\n    function xcall(XCallArgs calldata _args) external payable nonReentrant whenNotPaused returns (bytes32) {\n        ...\n        safeIncreaseAllowance(IERC20(bridged), address(s.bridgeRouter), bridgedAmt);\n        ...\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Token contract implements non-standard ERC20 approve behavior requiring allowance to be zero before non-zero approval (e.g., USDT)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Existing allowance between the vulnerable contract and the spender is non-zero from a previous transaction",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Function executes safeIncreaseAllowance or approve without prior safeApprove(..., 0)",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Standard ERC20 tokens allow increasing allowance directly, but non-standard tokens like USDT require resetting allowance to 0 first to prevent front-running",
+    "The vulnerable code paths use safeIncreaseAllowance directly without checking or resetting the current allowance state",
+    "If a previous operation left a residual allowance (e.g., partial pull by external pool), the subsequent safeIncreaseAllowance call will revert",
+    "This creates a permanent denial of service for the affected token until the allowance is manually cleared or the code is patched to include safeApprove(..., 0)"
+  ],
+  "metadata": {
+    "solodit_id": "7236",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Connext-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "USDT"
+    ],
+    "ingested_at": "2026-02-19T03:45:19.564593+00:00",
+    "title": "Not always safeApprove(..., 0)",
+    "impact": "MEDIUM"
+  }
+}

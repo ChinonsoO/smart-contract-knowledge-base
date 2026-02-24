@@ -1,0 +1,57 @@
+{
+  "entry_id": "arithmetic/precision_loss#3715",
+  "category": "arithmetic",
+  "subcategory": "precision_loss",
+  "vulnerability_pattern": "Decimals mismatch causes precision-loss in slippage/invariant checks by directly comparing token amounts with different decimal scales, leading to false reverts or ineffective protection",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Redeem becomes unavailable and funds can be frozen when the underlying token has fewer decimals than the principal/interest-bearing token; conversely, slippage check becomes ineffective when underlying has more decimals, enabling manipulation risk",
+    "date": "2022-10",
+    "severity": "HIGH",
+    "entry_function": "redeem(uint8 p, address u, uint256 m, uint256 s, address a)",
+    "steps": [
+      "User (via the system) holds principal tokens whose decimals follow an interest-bearing token (e.g., 8 decimals) rather than the underlying (e.g., 6 decimals).",
+      "Call `redeem()` which transfers the principal token balance and converts through an adapter/converter into underlying.",
+      "Contract computes `redeemed` as the delta of underlying balance and compares `redeemed < amount` directly without normalizing decimals.",
+      "If underlying decimals are smaller, the comparison incorrectly evaluates as true and reverts, preventing redemption and freezing funds; if underlying decimals are larger, the check always passes and fails to enforce slippage protection."
+    ],
+    "code_snippet": "uint256 amount = token.balanceOf(cachedLender);\n...\nuint256 starting = IERC20(u).balanceOf(address(this));\n...\nuint256 redeemed = IERC20(u).balanceOf(address(this)) - starting;\n\n// Verify that underlying are received 1:1 - cannot trust the adapter\nif (redeemed < amount) {\n    revert Exception(13, 0, 0, address(0), address(0));\n}\n\nholdings[u][m] = holdings[u][m] + redeemed;"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The principal token and the underlying token use different decimals, and the principal token's decimals can be greater than the underlying's (e.g., 8 vs 6).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Caller must be able to invoke `redeem()` for the targeted principal/underlying market and the contract must hold/receive the principal tokens to redeem.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "For the 'no-op slippage check' case (underlying decimals > principal decimals), an attacker benefits only if there is enough trade size/liquidity for sandwich/manipulation to be profitable.",
+      "required": false,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The function treats `amount` (principal token units) and `redeemed` (underlying units) as directly comparable, assuming identical decimal precision.",
+    "In reality, the principal token uses the interest-bearing token's decimals, which may differ from the underlying's decimals.",
+    "When underlying decimals are smaller, `redeemed` is numerically smaller than `amount` for the same economic value, triggering the revert and blocking redemption.",
+    "When underlying decimals are larger, `redeemed` is numerically larger, so the check always passes and provides no effective slippage/integrity guarantee."
+  ],
+  "metadata": {
+    "solodit_id": "3715",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Decimals"
+    ],
+    "ingested_at": "2026-02-18T18:02:31.793624+00:00",
+    "title": "H-3: Sense redeem is unavailable and funds are frozen for underlyings whose decimals are smaller than the corresponding IBT decimals",
+    "impact": "HIGH"
+  }
+}

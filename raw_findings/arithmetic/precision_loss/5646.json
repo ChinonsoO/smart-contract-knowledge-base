@@ -1,0 +1,99 @@
+{
+  "assignment": {
+    "category": "arithmetic",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "arithmetic.precision_loss"
+    ],
+    "subcategory": "precision_loss"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2022-11-opyn-judging/issues/236 \n\n## Found by \nkeccak123, hyh\n\n## Summary\n\n_debtToMint() will return `0` decimals amounts and `sqthToSell` in depositAuction() will be insignificant, leading to ignoring the market orders used and depositing auction to be void as no external funding will be brought in.\n\n## Vulnerability Detail\n\n`feeAdjustment = _calcFeeAdjustment()` is `(squeethEthPrice * feeRate) / 10000` and have `18` decimals.\n\n`wSqueethToMint = (_amount * debt) / (collateral + (debt * feeAdjustment))` will have `36` decimals in numerator and the same `36` in denominator, yielding `0` decimals figure. That figure is `sqthToSell`, so no market buying orders will be ever filled.\n\n## Impact\n\ndepositAuction() will malfunction all the time, either reverting or producing less WETH and less CRAB than desired, i.e. there will be no deposit auction as market order part is needed to bring in the liquidity to be distributed.\n\nSetting the severity to be high as this is system malfunction with material impact and no prerequisites.\n\n## Code Snippet\n\nfeeAdjustment is treated as if it has no decimals:\n\nhttps://github.com/sherlock-audit/2022-11-opyn/blob/main/crab-netting/src/CrabNetting.sol#L476-L485\n\n```solidity\n    /**\n     * @dev calculates wSqueeth minted when amount is deposited\n     * @param _amount to deposit into crab\n     */\n    function _debtToMint(uint256 _amount) internal view returns (uint256) {\n        uint256 feeAdjustment = _calcFeeAdjustment();\n        (,, uint256 collateral, uint256 debt) = ICrabStrategyV2(crab).getVaultDetails();\n        uint256 wSqueethToMint = (_amount * debt) / (collateral + (debt * feeAdjustment));\n        return wSqueethToMint;\n    }\n```\n\nwhile it has 18 decimals:\n\nhttps://github.com/sherlock-audit/2022-11-opyn/blob/main/crab-netting/src/CrabNetting.sol#L795-L800\n\n```solidity\n    function _calcFeeAdjustment() internal view returns (uint256) {\n        uint256 feeRate = IController(sqthController).feeRate();\n        if (feeRate == 0) return 0;\n        uint256 squeethEthPrice = IOracle(oracle).getTwap(ethSqueethPool, sqth, weth, sqthTwapPeriod, true);\n        return (squeethEthPrice * feeRate) / 10000;\n    }\n```\n\nAs `sqthToSell` to be insignificant, there will be no Squeeth selling at all:\n\nhttps://github.com/sherlock-audit/2022-11-opyn/blob/main/crab-netting/src/CrabNetting.sol#L491-L504\n\n```solidity\n    function depositAuction(DepositAuctionParams calldata _p) external onlyOwner {\n        _checkOTCPrice(_p.clearingPrice, false);\n        /**\n         * step 1: get eth from mm\n         *     step 2: get eth from deposit usdc\n         *     step 3: crab deposit\n         *     step 4: flash deposit\n         *     step 5: send sqth to mms\n         *     step 6: send crab to depositors\n         */\n        uint256 initCrabBalance = IERC20(crab).balanceOf(address(this));\n        uint256 initEthBalance = address(this).balance;\n\n        uint256 sqthToSell = _debtToMint(_p.totalDeposit);\n```\n\nThis renders sqth buying orders block void, i.e. it will be always `_p.orders[0].quantity >= remainingToSell`:\n\nhttps://github.com/sherlock-audit/2022-11-opyn/blob/main/crab-netting/src/CrabNetting.sol#L504-L524\n\n```solidity\n        uint256 sqthToSell = _debtToMint(_p.totalDeposit);\n        // step 1 get all the eth in\n        uint256 remainingToSell = sqthToSell;\n        for (uint256 i = 0; i < _p.orders.length; i++) {\n            require(_p.orders[i].isBuying, \"auction order not buying sqth\");\n            require(_p.orders[i].price >= _p.clearingPrice, \"buy order price less than clearing\");\n            _checkOrder(_p.orders[i]);\n            if (_p.orders[i].quantity >= remainingToSell) {\n                IWETH(weth).transferFrom(\n                    _p.orders[i].trader, address(this), (remainingToSell * _p.clearingPrice) / 1e18\n                );\n                remainingToSell = 0;\n                break;\n            } else {\n                IWETH(weth).transferFrom(\n                    _p.orders[i].trader, address(this), (_p.orders[i].quantity * _p.clearingPrice) / 1e18\n                );\n                remainingToSell -= _p.orders[i].quantity;\n            }\n        }\n        require(remainingToSell == 0, \"not enough buy orders for sqth\");\n```\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nConsider adding decimals treatment, for example:\n\nhttps://github.com/sherlock-audit/2022-11-opyn/blob/main/crab-netting/src/CrabNetting.sol#L476-L485\n\n```solidity\n    /**\n     * @dev calculates wSqueeth minted when amount is deposited\n     * @param _amount to deposit into crab\n     */\n    function _debtToMint(uint256 _amount) internal view returns (uint256) {\n        uint256 feeAdjustment = _calcFeeAdjustment();\n        (,, uint256 collateral, uint256 debt) = ICrabStrategyV2(crab).getVaultDetails();\n-       uint256 wSqueethToMint = (_amount * debt) / (collateral + (debt * feeAdjustment));\n+       uint256 wSqueethToMint = (_amount * debt) / (collateral + (debt * feeAdjustment) / 1e18);\n        return wSqueethToMint;\n    }\n```\n\n## Discussion\n\n**thec00n**\n\nNice find. Fix lgtm.",
+    "contest_id": "26",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/26",
+    "contest_prize_txt": "25000 USDC",
+    "finders_count": 2,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 5,
+    "github_link": "https://github.com/sherlock-audit/2022-11-opyn-judging/issues/236",
+    "id": "5646",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "keccak123"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "hyh"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Decimals"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "92",
+    "protocol_name": "Opyn Crab Netting",
+    "protocols_protocol": {
+      "name": "Opyn Crab Netting",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "RWA"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "h-1-debttomint-incorrectly-treats-feeadjustment-decimals-sherlock-opyn-opyn-crab-netting-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Opyn",
+    "summary": "\nIssue H-1 is a bug in the debtToMint() function in the CrabNetting.sol contract which is part of the Opyn protocol. It was discovered by keccak123 and hyh. The bug is caused by the fact that feeAdjustment is not treated correctly and has 18 decimals, causing the calculation of wSqueethToMint to return a 0 decimals figure. This will lead to the depositAuction() function malfunctioning, either reverting or producing less WETH and less CRAB than desired. This will result in no deposit auction as the market order part is needed to bring in the liquidity to be distributed.\n\nThe severity of this bug is set to high as it is a system malfunction with a material impact and no prerequisites. The code snippet which is causing the bug is as follows: \n\n```solidity\n    /**\n     * @dev calculates wSqueeth minted when amount is deposited\n     * @param _amount to deposit into crab\n     */\n    function _debtToMint(uint256 _amount) internal view returns (uint256) {\n        uint256 feeAdjustment = _calcFeeAdjustment();\n        (,, uint256 collateral, uint256 debt) = ICrabStrategyV2(crab).getVaultDetails();\n        uint256 wSqueethToMint = (_amount * debt) / (collateral + (debt * feeAdjustment));\n        return wSqueethToMint;\n    }\n```\n\nThe recommended fix for this bug is to add decimals treatment, as follows: \n\n```solidity\n    /**\n     * @dev calculates wSqueeth minted when amount is deposited\n     * @param _amount to deposit into crab\n     */\n    function _debtToMint(uint256 _amount) internal view returns (uint256) {\n        uint256 feeAdjustment = _calcFeeAdjustment();\n        (,, uint256 collateral, uint256 debt) = ICrabStrategyV2(crab).getVaultDetails();\n-       uint256 wSqueethToMint = (_amount * debt) / (collateral + (debt * feeAdjustment));\n+       uint256 wSqueethToMint =",
+    "title": "H-1: debtToMint incorrectly treats feeAdjustment decimals"
+  }
+}

@@ -1,0 +1,214 @@
+{
+  "assignment": {
+    "category": "arithmetic",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "arithmetic.division_before_multiplication"
+    ],
+    "subcategory": "division_before_multiplication"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\nRecipients of NFTs who accept royalties will not get their fair share of royalties. This is because royalties are calculated by dividing the sales price equally amongst all sold NFTs in that purchase. The issue with this is that it assumes all NFTs cost the same amount when it comes time to deal out royalties. If NFTs cost different amounts, then they should be getting an amount of royalties based on that weight relative to the other NFTs. The impact of this is that Royalties will not be distributed evenly at the expense of the more expensive NFT. Meaning that recipients of the expensive NFT will always receive less than they are owed. And the cheaper ones will get more than owed. In short, this is a loss of funds or misdistribution of funds.\n\n### Proof of Concept\n\nThe easiest way to test this will to be add this snippet into Milady.sol.\n\nUsing this to have access to ERC2981's `setRoyaltyInfo()`:\n\n```solidity\nfile: Milady.sol\n    function setRoyaltyInfo(\n        uint256 _royaltyFeeRate,\n        address _royaltyRecipient\n    ) public {\n        royaltyFeeRate = _royaltyFeeRate;\n        royaltyRecipient = _royaltyRecipient;\n    }\n\n    function supportsInterface(\n        bytes4 interfaceId\n    ) public view override(ERC2981, ERC721) returns (bool) {\n        return super.supportsInterface(interfaceId);\n    }\n\n    function royaltyInfo(\n        uint256 id,\n        uint256 salePrice\n    ) public view override returns (address, uint256) {\n        return super.royaltyInfo(id, salePrice);\n    }\n\n    function setRoyaltyInfo(uint256 id, address reciever, uint96 fee) public {\n        super._setTokenRoyalty(id, reciever, fee);\n    }\n}\n\n```\n\nThen add this snippet to Fixture.sol:\n\n```solidity\nfile: Fixture.sol\n\n    GodsUnchained public gu = new GodsUnchained();\n\n```\n\nThen add this snippet to token-weights.json:\n\nChanging the weights to represent the two NFT's being bought in this case.\n\n```json\n[\n  [\n    1,\n    1\n  ],\n  [\n    2,\n    10\n  ]\n]\n```\n\nLastly to test this, you need to add this test to Buy.t.sol:\n\n```solidity\n    // forge test --match-test test_unevenRoyalties --ffi\n    function test_unevenRoyalties() public {\n        // arrange\n        privatePool = new PrivatePool(\n            address(factory),\n            address(royaltyRegistry),\n            address(stolenNftOracle)\n        );\n        privatePool.initialize(\n            baseToken,\n            address(gu),\n            virtualBaseTokenReserves,\n            12e18,\n            changeFee,\n            feeRate,\n            generateMerkleRoot(),\n            true,\n            true\n        );\n        //> owner of nft's\n        address user1 = address(0xbeefbeef);\n        address user2 = address(0xfeebfeeb);\n\n        //> mint and push nft's one is 1x one is 10x\n        gu.mint(address(privatePool), 1);\n        tokenIds.push(1);\n        tokenWeights.push(1e18);\n\n        gu.mint(address(privatePool), 2);\n        tokenIds.push(2);\n        tokenWeights.push(10e18);\n\n        //> set fees. 1% for one user, 10% for the other\n        gu.setRoyaltyInfo(1, user1, 100);\n        gu.setRoyaltyInfo(2, user2, 1000);\n\n        //> set up\n        proofs = generateMerkleProofs(tokenIds, tokenWeights);\n        uint256 weightSum = privatePool.sumWeightsAndValidateProof(\n            tokenIds,\n            tokenWeights,\n            proofs\n        );\n        (uint256 netInputAmount, , ) = privatePool.buyQuote(weightSum);\n\n        //> buy\n        privatePool.buy{value: netInputAmount * 2}( \n            tokenIds,\n            tokenWeights,\n            proofs\n        );\n\n        //> assert that users got equal reserves. with different weights and royalty fees users should NOT be getting the same amount of royalties\n        //> the royalty fee of user2 is 10 times greater than user one. This shows that user2 is getting 10 times as much royaltys when user 2 should be getting 100 times as much as user one.\n        //> user 1: 1% of 1 eth = 0.01 eth\n        //> user 2: 10% of 10 eth = 1 eth\n        //> 0.01 eth * 100 = 1eth.\n        //> user 2 should be getting 100 times more royalties than user 1 but is only getting 10 times the amount.\n        assertEq(user1.balance * 10, address(user2).balance);\n    }\n\n```\n\n### Tools Used\n\nFoundry\n\n### Recommended Mitigation Steps\n\nTo address this issue, it is recommended that the weight of NFTs relative to other NFTs being purchased should be taken into consideration when calculating royalties.\n\n**[outdoteth (Caviar) acknowledged, but disagreed with severity and commented](https://github.com/code-423n4/2023-04-caviar-findings/issues/669#issuecomment-1518657766):**\n > It is commented in the code that it's assumed all NFTs in the purchase are of the same price: https://github.com/code-423n4/2023-04-caviar/blob/main/src/PrivatePool.sol#L334\n> \n> Assuming that the recipient is the same for each NFTs royalty payment (which it almost always is in practice), then this makes sense.\n> \n> NFT 1 is worth 1 ETH<br>\n> NFT 2 is worth 2 ETH<\n> \n> (1 + 2) / 2 = 1.5 ETH<br>\n> 1 / 2 + 2 / 2 = 1.5 ETH\n> \n> The output is the same. The additional complexity of individually calculating each price is not worth it.\n\n**[Alex the Entreprenerd (judge) decreased severity to Medium and commented](https://github.com/code-423n4/2023-04-caviar-findings/issues/669#issuecomment-1529055395):**\n > I believe that the finding is valid because the EIP specifies that each NFT may have a different royalty, the contract is still fetching the specific royalty for each NFT id, leading me to believe that this will cause incorrect royalty payouts in specific cases in which a collection has different royalties based on the NFT id.\n> \n> As a developer, I agree with the Sponsor with a nofix and believe in practice that this should not be an issue.\n>\n> As a Judge, I believe the finding meets the requirements of improperly implementing an EIP, which can cause a loss of yield. For this reason, I think Medium Severity to be appropriate.\n\n\n\n***\n\n",
+    "contest_id": "230",
+    "contest_link": "https://code4rena.com/contests/2023-04-caviar-private-pools",
+    "contest_prize_txt": "$47,000 USDC",
+    "finders_count": 22,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 5,
+    "github_link": "https://github.com/code-423n4/2023-04-caviar-findings/issues/669",
+    "id": "16252",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "J4de"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "yixxas"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Nyx"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Dug"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "savi0ur"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "MiloTruck"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "DishWasher"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "abiih"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "sashik_eth"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Bason"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "T1MOH"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "CodingNameKiki"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Voyvoda"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xLanterns"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "aviggiano"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "adriro"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "bshramin"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "AkshaySrivastav"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "RaymondFam"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Ruhum"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ElKu"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "DadeKuma"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "ERC2981"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Wrong Math"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Royalty"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "NFT"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "76",
+    "protocol_name": "Caviar",
+    "protocols_protocol": {
+      "name": "Caviar",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Indexes"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-07-royalty-recipients-will-not-get-fair-share-of-royalties-code4rena-caviar-caviar-private-pools-git",
+    "source_link": "https://code4rena.com/reports/2023-04-caviar",
+    "sponsor_link": "https://twitter.com/caviarAMM",
+    "sponsor_name": "Caviar",
+    "summary": "\nThis bug report is about a misdistribution of funds when dealing out royalties to recipients of Non-Fungible Tokens (NFTs). The issue is that royalties are currently calculated by dividing the sales price equally amongst all sold NFT's in that purchase, assuming they all cost the same amount. This can lead to the more expensive NFTs receiving less than they are owed, and the cheaper ones getting more than owed. \n\nTo test this bug, the tester added snippets to Milady.sol, Fixture.sol, and token-weights.json, and added a test to Buy.t.sol.\n\nTo address this issue, the tester recommends that the weight of NFTs relative to other NFTs being purchased should be taken into consideration when calculating royalties. This would ensure that recipients of the more expensive NFTs receive the correct amount of royalties.",
+    "title": "[M-07] Royalty recipients will not get fair share of royalties"
+  }
+}

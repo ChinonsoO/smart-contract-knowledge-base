@@ -1,0 +1,64 @@
+{
+  "entry_id": "business_logic/missing_validation#31913",
+  "category": "business_logic",
+  "subcategory": "missing_validation",
+  "vulnerability_pattern": "Missing validation to prevent cancellation/withdrawal by the current highest bidder, allowing collateral withdrawal while bid state remains authoritative",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Attacker can withdraw collateral after becoming highest bidder and still remain recorded as highest bidder, enabling winning an auction without paying; also creates contract balance shortfall that can cause future withdrawals to fail or drain other users' collateral.",
+    "date": "2024-02",
+    "severity": "HIGH",
+    "entry_function": "cancelAllBidsAndWithdrawCollateral (via internal _cancelAllBids)",
+    "steps": [
+      "Attacker places the highest bid for a token in the current auction round, locking collateral.",
+      "Attacker calls cancelAllBidsAndWithdrawCollateral, which invokes _cancelAllBids for all rounds up to and including the current round.",
+      "_cancelAllBids credits the attacker\u2019s collateral to availableCollateral and zeroes bid storage but does not check whether the attacker is the highest bidder for the current round.",
+      "The contract still records the attacker as highest bidder (highestBids is not updated), and _withdrawCollateral transfers the credited collateral back to the attacker.",
+      "When the auction ends, the attacker can still be treated as winner despite having withdrawn backing collateral, shifting an equivalent amount to someone else\u2019s claim and/or leaving the contract undercollateralized."
+    ],
+    "code_snippet": "function _cancelAllBids(uint256 tokenId, address bidder) internal {\n    EnglishPeriodicAuctionStorage.Layout storage l = EnglishPeriodicAuctionStorage.layout();\n\n    uint256 currentAuctionRound = l.currentAuctionRound[tokenId];\n\n    for (uint256 i = 0; i <= currentAuctionRound; i++) {\n        Bid storage bid = l.bids[tokenId][i][bidder];\n\n        if (bid.collateralAmount > 0) {\n            // Make collateral available to withdraw\n            l.availableCollateral[bidder] += bid.collateralAmount;\n\n            // Reset collateral and bid\n            bid.collateralAmount = 0;\n            bid.bidAmount = 0;\n        }\n    }\n}\n\n// Missing check analogous to:\n// require(bidder != l.highestBids[tokenId][round].bidder, '...Cannot cancel bid if highest bidder');"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Caller must currently be the recorded highest bidder for tokenId in at least one round that _cancelAllBids processes (notably the current round).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "_cancelAllBids iterates through rounds including the current round (loop uses i <= currentAuctionRound), and does not update/reset highest-bid tracking for affected rounds.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Contract must have enough ETH/token balance (from other auctions/bidders or unwithdrawn collateral) for withdrawals/settlement to succeed immediately; otherwise failures surface later as undercollateralization.",
+      "required": false,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "Cancellation/withdraw must occur after becoming highest bidder and before the auction round is finalized in a way that would invalidate the attacker as winner.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Auction integrity requires that the current highest bid remains backed by locked collateral until outbid or finalized.",
+    "_cancelBid enforces this by rejecting cancellations from the current highest bidder, but _cancelAllBids omits the equivalent validation.",
+    "_cancelAllBids zeroes the bidder\u2019s stored collateral and credits it to availableCollateral across rounds up to the current round, enabling immediate withdrawal.",
+    "Because highest-bid state is not cleared/updated, the system can still treat the bidder as highest bidder/winner while their collateral has been withdrawn, resulting in a free win and/or shifting losses to other users via an eventual contract balance deficit."
+  ],
+  "metadata": {
+    "solodit_id": "31913",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Validation"
+    ],
+    "ingested_at": "2026-02-18T18:41:02.974468+00:00",
+    "title": "H-1: Highest bidder can withdraw his collateral due to a missing check in _cancelAllBids",
+    "impact": "HIGH"
+  }
+}

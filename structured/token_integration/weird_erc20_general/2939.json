@@ -1,0 +1,60 @@
+{
+  "entry_id": "token_integration/weird_erc20_general#2939",
+  "category": "token_integration",
+  "subcategory": "weird_erc20_general",
+  "vulnerability_pattern": "Coupled Fee Transfer in User Withdrawal Path Exposed to Weird ERC20 Revert Behaviors",
+  "exploit_instance": {
+    "protocol": "Putty",
+    "loss": "DOS - User strike funds frozen, withdrawal availability permanently blocked",
+    "date": "2022-06",
+    "severity": "Medium",
+    "entry_function": "withdraw(Order memory order)",
+    "steps": [
+      "User calls withdraw() to retrieve their escrowed strike amount from the protocol",
+      "Contract executes fee transfer to owner via safeTransfer before sending remaining strike to user",
+      "Fee transfer reverts due to weird ERC20 behavior (revert-on-zero-address or ERC777 tokensReceived hook reverting)",
+      "User withdrawal transaction reverts completely, preventing access to their strike funds"
+    ],
+    "code_snippet": "ERC20(order.baseAsset).safeTransfer(owner(), feeAmount);\nERC20(order.baseAsset).safeTransfer(msg.sender, order.strike - feeAmount);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Owner address must be zero address or a contract implementing reverting tokensReceived hook (ERC777)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Fee must be non-zero (>0) to trigger the fee transfer attempt",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Owner must be able to transfer ownership to zero address or control malicious recipient contract",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Withdrawal function implements sequential transfers coupling owner fee payment with user strike return",
+    "Weird ERC20 implementations revert on transfers to zero address or when recipient hooks reject (ERC777)",
+    "Sequential execution without isolation creates hard dependency where owner-side transfer failure blocks user operation",
+    "This architectural coupling enables DOS vectors where external token behaviors or owner configurations freeze user funds"
+  ],
+  "metadata": {
+    "solodit_id": "2939",
+    "source_link": "https://code4rena.com/reports/2022-06-putty",
+    "quality_score": 4,
+    "tags": [
+      "DOS",
+      "ERC20",
+      "ERC777",
+      "Withdraw Pattern"
+    ],
+    "ingested_at": "2026-02-19T04:49:34.875983+00:00",
+    "title": "[M-06] [Denial-of-Service] Contract Owner Could Block Users From Withdrawing Their Strike",
+    "impact": "MEDIUM"
+  }
+}

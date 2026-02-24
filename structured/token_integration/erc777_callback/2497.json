@@ -1,0 +1,57 @@
+{
+  "entry_id": "token_integration/erc777_callback#2497",
+  "category": "token_integration",
+  "subcategory": "erc777_callback",
+  "vulnerability_pattern": "Reentrancy via ERC777 tokensToSend Hook Inflating Balance-Difference Calculations",
+  "exploit_instance": {
+    "protocol": "Rubicon",
+    "loss": "Excess share minting (attacker mints 2x shares relative to actual deposited assets)",
+    "date": "2022-05",
+    "severity": "HIGH",
+    "entry_function": "_deposit",
+    "steps": [
+      "Attacker initiates deposit with minimal amount of ERC777 token, triggering the tokensToSend pre-transfer hook before balances update",
+      "Hook callback re-enters deposit function before original transfer completes, capturing identical pre-deposit balance state for second calculation",
+      "Both deposit executions calculate minted shares based on final balance minus the shared initial snapshot, resulting in double-counting of deposited assets"
+    ],
+    "code_snippet": "uint256 _before = underlyingToken.balanceOf(address(this));\nunderlyingToken.transferFrom(msg.sender, address(this), assets);\nuint256 _after = underlyingToken.balanceOf(address(this));\nassets = _after.sub(_before);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Contract calculates deposited amount using difference between pre-transfer and post-transfer balances",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Underlying token implements ERC777 standard with tokensToSend callback functionality",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Deposit function lacks reentrancy guard or mutual exclusion mechanism",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The vulnerable function determines deposit amounts by comparing contract token balance before and after transferFrom execution",
+    "ERC777 standard executes sender callbacks via tokensToSend before modifying balances, creating a reentrancy window during the transfer",
+    "Attacker exploits this window to recursively call deposit, causing multiple executions to reference the same stale pre-transfer balance",
+    "Each execution calculates shares using the total contract balance increase across all transfers, inflating the apparent deposit amount and minting disproportionate shares"
+  ],
+  "metadata": {
+    "solodit_id": "2497",
+    "source_link": "https://code4rena.com/reports/2022-05-rubicon",
+    "quality_score": 4,
+    "tags": [
+      "ERC777",
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T03:30:05.723168+00:00",
+    "title": "[H-10] BathToken.sol#_deposit() attacker can mint more shares with re-entrancy from hookable tokens",
+    "impact": "HIGH"
+  }
+}

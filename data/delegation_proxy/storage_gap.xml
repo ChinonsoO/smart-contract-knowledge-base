@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="delegation_proxy" subcategory="storage_gap">
+  <vulnerability category="delegation_proxy" subcategory="storage_gap">
+    <pattern>missing_storage_gap_upgradeable_contracts</pattern>
+    <exploit>
+      <protocol>Rubicon</protocol>
+      <loss>0</loss>
+      <date>2022-05</date>
+      <severity>MEDIUM</severity>
+      <entry_function>upgradeTo</entry_function>
+      <steps>
+        <step index="1">Deploy upgradeable contract inheritance chain (SimpleMarket -&gt; ExpiringMarket -&gt; RubiconMarket) without storage gaps in parent contracts</step>
+        <step index="2">Child contract declares state variables (e.g., stopped, buyEnabled) that occupy storage slots immediately following parent contract variables</step>
+        <step index="3">Upgrade parent contract implementation to add new state variables at the end of its storage layout</step>
+        <step index="4">New variables in upgraded parent contract overwrite storage slots occupied by child contract variables due to sequential storage slot allocation</step>
+        <step index="5">Corrupted state variables cause unintended contract behavior, potential denial of service, or loss of funds in subsequent operations</step>
+      </steps>
+      <code_snippet>contract SimpleMarket {
+    // ... existing variables ...
+    // Missing: uint256[50] private __gap;
+}
+
+contract ExpiringMarket is SimpleMarket {
+    bool public stopped; // Overwritten if SimpleMarket adds variables
+    // Missing: uint256[50] private __gap;
+}
+
+contract RubiconMarket is ExpiringMarket {
+    bool public buyEnabled; // Overwritten if ExpiringMarket adds variables
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Contract uses proxy pattern for upgradeability (delegatecall)</precondition>
+      <precondition type="state" level="REQUIRED">Contract inheritance exists with parent and child contracts sharing storage layout</precondition>
+      <precondition type="state" level="REQUIRED">Base contract lacks reserved storage gap array (uint256[N] __gap)</precondition>
+      <precondition type="access" level="REQUIRED">Upgrade authority can deploy new implementation with additional state variables</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Upgradeable proxy contracts preserve storage state at the proxy address while delegating execution to implementation contracts</step>
+      <step index="2">Solidity sequentially allocates storage slots starting from slot 0 for base contracts, continuing with inherited contracts in declaration order</step>
+      <step index="3">Without explicit storage gaps, adding new variables to a base contract shifts subsequent storage slots, causing misalignment with child contract variable locations</step>
+      <step index="4">Child contract variables occupying slots immediately after parent variables become vulnerable to overwriting when parent contracts expand their storage</step>
+      <step index="5">This storage collision corrupts critical state variables leading to undefined behavior, security vulnerabilities, or complete contract malfunction</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>2504</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-05-rubicon</source_link>
+      <quality_score>4</quality_score>
+      <tags>Storage Gap, Upgradable</tags>
+      <ingested_at>2026-02-18T23:16:51.799864+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="delegation_proxy" subcategory="storage_gap">
+    <pattern>Upgradeable multi-level inheritance missing storage gaps in intermediate parent contracts leading to storage layout corruption on upgrade</pattern>
+    <exploit>
+      <protocol>Sherlock</protocol>
+      <loss>Vault storage layout corruption after an upgrade may break vault logic and cause user assets to become stuck</loss>
+      <date>2022-09</date>
+      <severity>MEDIUM</severity>
+      <entry_function>Upgrade execution via UUPS proxy (implementation upgrade/initializer path)</entry_function>
+      <steps>
+        <step index="1">Deploy an upgradeable vault implementation that inherits multiple parent/mixin contracts where some intermediate parents do not reserve storage gaps</step>
+        <step index="2">Later ship a new implementation that adds one or more state variables to an intermediate parent/mixin contract without a storage gap</step>
+        <step index="3">Perform a UUPS upgrade to the new implementation; the added variables shift storage slots and overwrite existing child/parent state</step>
+        <step index="4">Interact with the vault post-upgrade; corrupted state causes misbehavior (broken accounting/permissions/strategy behavior) and can lock funds</step>
+      </steps>
+      <code_snippet>abstract contract BaseStrategyVault is Initializable, IStrategyVault {
+    // Storage gap for future potential upgrades
+    uint256[45] private __gap;
+}
+
+abstract contract BalancerStrategyBase is BaseStrategyVault, UUPSUpgradeable {
+    /** Immutables */
+    uint32 internal immutable SETTLEMENT_PERIOD_IN_SECONDS;
+    // Storage gap for future potential upgrades
+    uint256[100] private __gap;
+}
+
+// Missing gaps called out in report: intermediate mixins (e.g., pool/oracle/staking mixins) do not define __gap at end of storage</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED" inferred="true">An authorized upgrader/governance role must be able to execute the proxy upgrade to the new implementation</precondition>
+      <precondition type="state" level="REQUIRED">The affected contract uses an upgradeable proxy pattern with persistent storage across implementations (e.g., UUPS) and multi-level inheritance</precondition>
+      <precondition type="state" level="REQUIRED">A future upgrade introduces new storage variables (or changes inheritance order) in an intermediate parent contract that previously had no reserved storage gap</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Upgradeable proxies keep the same storage while swapping logic, so storage layout compatibility across versions is required.</step>
+      <step index="2">In multi-level inheritance, adding variables to an intermediate parent without reserved gap can shift slot assignments for descendants.</step>
+      <step index="3">Some base contracts include storage gaps, but several intermediate mixin parents in the hierarchy do not, leaving no reserved slots at those levels.</step>
+      <step index="4">A later upgrade that adds variables to those gap-less parents can overwrite existing state in the vault, causing broken behavior and potentially stuck assets.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3341</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Storage Gap, Upgradable</tags>
+      <ingested_at>2026-02-18T19:00:13.196001+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

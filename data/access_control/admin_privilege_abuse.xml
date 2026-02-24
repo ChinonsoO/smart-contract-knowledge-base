@@ -1,0 +1,552 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="access_control" subcategory="admin_privilege_abuse">
+  <vulnerability category="access_control" subcategory="admin_privilege_abuse">
+    <pattern>Privileged role can arbitrarily replace a trusted controller/strategy address, enabling immediate asset migration and subsequent unauthorized withdrawals via the new controller</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Drain of all ERC20 tokens held/available in the vault (up to full vault balance)</loss>
+      <date>unknown</date>
+      <severity>HIGH</severity>
+      <entry_function>Vault.setController(address)</entry_function>
+      <steps>
+        <step index="1">Owner calls setController() to set the controller to an attacker-controlled contract address.</step>
+        <step index="2">During controller replacement, the previous controller is instructed to migrate assets to the new controller via controller.migrate(newController).</step>
+        <step index="3">Attacker (as keeper if configured, otherwise any caller) calls utilize() to transfer the vault's available token balance to the attacker-controlled controller and trigger controller.earn().</step>
+        <step index="4">Attacker withdraws/moves the received tokens out of the malicious controller to an external attacker address.</step>
+      </steps>
+      <code_snippet>function setController(address _controller) public override onlyOwner {
+    require(_controller != address(0), &quot;ERROR_ZERO_ADDRESS&quot;);
+
+    if (address(controller) != address(0)) {
+        controller.migrate(address(_controller));
+        controller = IController(_controller);
+    } else {
+        controller = IController(_controller);
+    }
+
+    emit ControllerSet(_controller);
+}
+
+function utilize() external override returns (uint256 _amount) {
+    if (keeper != address(0)) {
+        require(msg.sender == keeper, &quot;ERROR_NOT_KEEPER&quot;);
+    }
+    _amount = available();
+    if (_amount &gt; 0) {
+        IERC20(token).safeTransfer(address(controller), _amount);
+        balance -= _amount;
+        controller.earn(address(token), _amount);
+    }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Caller must be the vault owner to invoke setController() and point controller to an attacker-controlled address</precondition>
+      <precondition type="access" level="REQUIRED">To call utilize(), either keeper is unset (anyone can call) or attacker controls/impersonates the keeper if keeper is set</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Vault must have a non-zero available token balance so utilize() transfers meaningful funds</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">If an existing controller is set, controller.migrate(newController) must transfer/move assets to the new controller address</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">setController() is restricted to onlyOwner, so the owner can unilaterally choose any controller address, including a malicious one.</step>
+      <step index="2">When a controller already exists, setController() calls controller.migrate(newController), creating a privileged asset-migration path to an arbitrary destination.</step>
+      <step index="3">utilize() transfers the vault's entire available token balance to the current controller and then invokes controller.earn(), giving the controller custody/control over those funds.</step>
+      <step index="4">If the controller is attacker-controlled, it can retain the transferred assets and provide withdrawal methods to move tokens to the attacker, effectively draining the vault.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>1302</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-01-insure</source_link>
+      <quality_score>5</quality_score>
+      <tags>Admin</tags>
+      <ingested_at>2026-02-18T17:40:43.943412+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="access_control" subcategory="admin_privilege_abuse">
+    <pattern>Admin-controlled pause/update workflow with off-chain accounting is order-dependent; if privileged operators compute/submit state snapshots before enforcing the pause, users can change on-chain state in-between and later claim against stale snapshots to mint/withdraw excess value (admin privilege abuse via operational sequencing).</pattern>
+    <exploit>
+      <protocol>Cyfrin</protocol>
+      <loss>Attacker can obtain excess staking/claimable tokens by unqueueing after an off-chain snapshot but before pause, then later claiming using the stale Merkle distribution (net increase in staked position without paying).</loss>
+      <date>unknown</date>
+      <severity>MEDIUM</severity>
+      <entry_function>updateDistribution()</entry_function>
+      <steps>
+        <step index="1">User creates queued state by depositing above current capacity, resulting in some tokens queued.</step>
+        <step index="2">Capacity later increases and user calls depositQueuedTokens() to move queued tokens into staking.</step>
+        <step index="3">Off-chain operator mistakenly calls getAccountData()/getDepositsSinceLastUpdate() to build a Merkle snapshot before calling pauseForUpdate().</step>
+        <step index="4">Before pauseForUpdate() is executed, the user calls unqueueTokens() to withdraw the same queued amount back to their wallet.</step>
+        <step index="5">Admin then calls pauseForUpdate() and submits updateDistribution() using the stale snapshot that still credits the user with the queued amount.</step>
+        <step index="6">User calls claimLSDTokens() with the Merkle proof and receives/claims credit for tokens they already withdrew, ending with an inflated staked balance.</step>
+      </steps>
+      <code_snippet>var a_data = await sq.getAccountData();
+// ... user unqueues while not paused
+await sq.connect(signers[1]).unqueueTokens(0, 0, [], toEther(500));
+// pause happens after snapshot (wrong order)
+await sq.pauseForUpdate();
+// admin submits stale distribution
+await sq.updateDistribution(tree.root, ethers.utils.formatBytes32String('ipfs'), toEther(500), toEther(500));
+// user claims using stale proof
+await sq.connect(signers[1]).claimLSDTokens(toEther(500), toEther(500), tree.getProof(1));</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">A privileged role (oracle/admin) can call pauseForUpdate() and updateDistribution() to resume the pool and apply a new Merkle root.</precondition>
+      <precondition type="timing" level="REQUIRED">Off-chain accounting/snapshot generation (e.g., via getAccountData() and depositsSinceLastUpdate) occurs before the on-chain pause is enforced, leaving a window where users can unqueue/modify state after the snapshot but before updateDistribution().</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">unqueueTokens() remains callable when the contract is not paused, allowing queued balances to change between snapshot and distribution update.</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Merkle-based distribution/claim logic honors the submitted root even if it reflects stale queued balances, enabling double credit (withdraw then claim) for the same amount.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The system relies on off-chain accounting to compute a Merkle tree that represents user entitlements/balances for distribution.</step>
+      <step index="2">Pausing is intended to prevent users from changing queued/unqueue state while the off-chain snapshot is taken and before the new root is applied.</step>
+      <step index="3">If the snapshot is taken before pause, users can legitimately call unqueueTokens() to change balances after the snapshot but before updateDistribution().</step>
+      <step index="4">When the privileged oracle/admin then submits updateDistribution() using the stale snapshot, the on-chain state will credit users based on outdated data.</step>
+      <step index="5">An attacker can combine post-snapshot unqueueing with a stale distribution update to claim additional tokens/credit, resulting in inflated staking balance (theft) without additional deposit.</step>
+      <step index="6">Therefore, correctness depends on privileged operational sequencing, making this an admin-privilege-abuse/timing vulnerability unless enforced on-chain (e.g., pausing within depositQueuedTokens).</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>21188</solodit_id>
+      <source_link>https://github.com/solodit/solodit_content/blob/main/reports/Cyfrin/2023-08-25-cyfrin-stake-link.md</source_link>
+      <quality_score>5</quality_score>
+      <tags>Admin, Pause, Timing</tags>
+      <ingested_at>2026-02-18T17:40:59.134287+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="access_control" subcategory="admin_privilege_abuse">
+    <pattern>Privileged role can misconfigure critical operational parameters and then revoke the operational role, permanently preventing required maintenance actions and causing user withdrawals to fail (admin-induced denial-of-service leading to asset lock).</pattern>
+    <exploit>
+      <protocol>Sherlock (Napier)</protocol>
+      <loss>Users unable to withdraw/redeem; assets effectively stuck due to depleted on-contract buffer and inability to trigger rebalancing/withdrawal requests.</loss>
+      <date>2024-01</date>
+      <severity>MEDIUM</severity>
+      <entry_function>setRebalancer(address)</entry_function>
+      <steps>
+        <step index="1">Owner calls `setRebalancer` to set the rebalancer role to an address controlled by the admin.</step>
+        <step index="2">Rebalancer calls `setTargetBufferPercentage(1%)` to minimize the on-contract buffer so it depletes quickly during withdrawals/redemptions.</step>
+        <step index="3">Owner calls `setRebalancer(address(0))`, disabling any account from calling rebalancer-gated maintenance functions (e.g., withdrawal request functions).</step>
+        <step index="4">With no way to replenish the buffer via the rebalancer-only functions, user withdrawals/redemptions revert and funds become stuck.</step>
+      </steps>
+      <code_snippet>function setRebalancer(address _rebalancer) external onlyOwner {
+    rebalancer = _rebalancer;
+}
+
+function setTargetBufferPercentage(uint256 _targetBufferPercentage) external onlyRebalancer {
+    if (_targetBufferPercentage &lt; MIN_BUFFER_PERCENTAGE || _targetBufferPercentage &gt; BUFFER_PERCENTAGE_PRECISION) {
+        revert InvalidBufferPercentage();
+    }
+    targetBufferPercentage = _targetBufferPercentage;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Caller must have owner privileges to change the rebalancer (onlyOwner on setRebalancer).</precondition>
+      <precondition type="access" level="REQUIRED">Caller must have rebalancer privileges to set the buffer percentage (onlyRebalancer on setTargetBufferPercentage).</precondition>
+      <precondition type="state" level="REQUIRED">Buffer percentage can be set to the minimum allowed value (e.g., 1%), enabling rapid depletion of liquid funds held for withdrawals.</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Setting the rebalancer to the zero address prevents any rebalancer-gated maintenance calls from being executed thereafter.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Critical rebalancing/maintenance operations are gated by a privileged role, and the owner can change who holds that role.</step>
+      <step index="2">The privileged actor can configure operational parameters (buffer percentage) to an extreme that makes normal withdrawals depend on frequent maintenance.</step>
+      <step index="3">The privileged actor can then remove/disable the operational role (set to zero address), ensuring maintenance functions cannot be called by anyone.</step>
+      <step index="4">Once the liquid buffer depletes, withdrawals and redemptions revert, producing an admin-induced denial-of-service that locks user assets.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>30586</solodit_id>
+      <source_link>https://example.invalid/unknown</source_link>
+      <quality_score>5</quality_score>
+      <tags>Admin</tags>
+      <ingested_at>2026-02-18T17:41:23.186079+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="access_control" subcategory="admin_privilege_abuse">
+    <pattern>Admin-controlled risk parameter can be set to a boundary value that implicitly disables user withdrawals, effectively creating an unannounced withdrawal lock (admin privilege abuse via parameter bricking).</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Users with any non-zero outstanding debt become unable to withdraw collateral while the parameter remains at 0; funds are temporarily locked until governance reverses the change (potentially 64+ hours).</loss>
+      <date>unknown</date>
+      <severity>MEDIUM</severity>
+      <entry_function>setCollateralFactorBps() -&gt; getWithdrawalLimitInternal()</entry_function>
+      <steps>
+        <step index="1">Governance/admin calls the parameter setter to update the collateral factor basis points to 0.</step>
+        <step index="2">A user with non-zero debt attempts to withdraw collateral; the withdrawal limit calculation checks the parameter and returns 0 when it equals 0.</step>
+        <step index="3">The withdrawal reverts or yields a zero allowable withdrawal, effectively locking the user's collateral until governance/admin sets the parameter back to a non-zero value.</step>
+      </steps>
+      <code_snippet>if(collateralFactorBps == 0) return 0;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Attacker must control (or influence) the privileged governance/admin path that can call the collateral factor setter.</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Victim must have a non-zero debt balance; otherwise the withdrawal-lock effect may not apply as described.</precondition>
+      <precondition type="timing" level="AMPLIFYING">Reversal depends on governance workflow delays (e.g., proposal lead time and queue/holding period), prolonging the lock before the parameter can be restored.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">A privileged governance function updates a critical numeric risk parameter (collateral factor) that influences both borrowing and withdrawal logic.</step>
+      <step index="2">The withdrawal limit computation contains a boundary check that returns zero whenever the collateral factor equals zero.</step>
+      <step index="3">When the withdrawal limit is forced to zero, users with outstanding debt cannot withdraw collateral, creating an implicit protocol-wide lock for that user cohort.</step>
+      <step index="4">Because the parameter change and its reversal are gated by governance processes, the lock can persist for a significant period even if unintended, constituting admin privilege abuse risk.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5737</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-10-inverse</source_link>
+      <quality_score>4</quality_score>
+      <tags>Admin, Validation</tags>
+      <ingested_at>2026-02-18T17:41:37.097135+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="access_control" subcategory="admin_privilege_abuse">
+    <pattern>Timelock-bypassable admin upgrade due to mutable execution parameters and missing binding between proposal and execution</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Unauthorized/malicious contract upgrade execution by abusing a pre-committed upgrade and swapping init calldata at execution, potentially leading to full system compromise (logic replacement, fund loss, or permanent control takeover).</loss>
+      <date>2022-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>diamondCut</entry_function>
+      <steps>
+        <step index="1">An authorized upgrade is proposed/committed without binding the init calldata to the proposal, leaving execution-time freedom to change `_calldata`.</step>
+        <step index="2">The required notice period elapses (or an equivalent gate condition becomes satisfied), making the committed upgrade executable by anyone who can call the execution path.</step>
+        <step index="3">An attacker who has obtained the admin key monitors for the governor's execution transaction and front-runs it, executing the upgrade first while supplying malicious `_calldata`.</step>
+        <step index="4">The system is upgraded with attacker-controlled initialization logic, enabling arbitrary state changes or control transfer during the upgrade initialization.</step>
+      </steps>
+      <code_snippet>require(approvedBySecurityCouncil || upgradeNoticePeriodPassed, &quot;a6&quot;); // notice period should expire
+require(approvedBySecurityCouncil || !diamondStorage.isFrozen, &quot;f3&quot;);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Attacker must obtain/use the administrative (governor) authority required to execute the upgrade path.</precondition>
+      <precondition type="timing" level="REQUIRED">The committed upgrade must be executable (e.g., the notice period has passed or an approval-based bypass condition is satisfied).</precondition>
+      <precondition type="state" level="AMPLIFYING">The system must not be frozen (unless the bypass approval is present), otherwise execution is blocked.</precondition>
+      <precondition type="timing" level="REQUIRED" inferred="true">Attacker must be able to front-run the legitimate execution transaction to ensure their malicious calldata is applied first.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The upgrade process separates proposing/committing an upgrade from executing it, and execution-time parameters (init calldata) are not bound to what was proposed.</step>
+      <step index="2">A timelock/notice period reduces risk only if the executed payload is fixed; mutable calldata allows a last-moment payload swap after the delay.</step>
+      <step index="3">With compromised admin credentials, an attacker can wait until the upgrade becomes executable and then submit an execution transaction with malicious calldata.</step>
+      <step index="4">By front-running the legitimate admin execution, the attacker ensures the malicious calldata is used, effectively bypassing the intended protection of the notice period.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5748</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-10-zksync</source_link>
+      <quality_score>4</quality_score>
+      <tags>Admin</tags>
+      <ingested_at>2026-02-18T17:41:49.983445+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="access_control" subcategory="admin_privilege_abuse">
+    <pattern>Unrestricted privileged-like state transition enabling repeated griefing of pooled assets (economic access control bypass via low-cost/temporary stake gate)</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>Denial-of-service / operational disruption: pooled holdings can be repeatedly rotated to keep them unavailable for intended staking, delaying utilization and harming users via missed staking windows/opportunity cost.</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>batchRotateLPTokens(address[] _stakingFundsVaults, LPToken[][] _oldLPTokens, LPToken[][] _newLPTokens, uint256[][] _amounts)</entry_function>
+      <steps>
+        <step index="1">Acquire the minimum token balance required by the gate (e.g., obtain &gt;= 0.5 ether worth of the gating LP token) using a reversible deposit/mint action.</step>
+        <step index="2">Call the public batch rotation entrypoint with crafted arrays targeting one or more vaults, rotating LP token positions/amounts to move inventory around.</step>
+        <step index="3">Repeat calls over time to continuously bounce/rotate positions, keeping inventory in flux and preventing/impairing the manager from staking the holdings when needed.</step>
+        <step index="4">Optionally exit by redeeming/burning the gating LP token back to the underlying asset, recovering the temporary stake used to pass the check.</step>
+      </steps>
+      <code_snippet>function batchRotateLPTokens(
+    address[] calldata _stakingFundsVaults,
+    LPToken[][] calldata _oldLPTokens,
+    LPToken[][] calldata _newLPTokens,
+    uint256[][] calldata _amounts
+) external {
+    uint256 numOfRotations = _stakingFundsVaults.length;
+    require(numOfRotations &gt; 0, &quot;Empty arrays&quot;);
+    require(numOfRotations == _oldLPTokens.length, &quot;Inconsistent arrays&quot;);
+    require(numOfRotations == _newLPTokens.length, &quot;Inconsistent arrays&quot;);
+    require(numOfRotations == _amounts.length, &quot;Inconsistent arrays&quot;);
+    require(lpTokenETH.balanceOf(msg.sender) &gt;= 0.5 ether, &quot;No common interest&quot;);
+    for (uint256 i; i &lt; numOfRotations; ++i) {
+        StakingFundsVault(payable(_stakingFundsVaults[i])).batchRotateLPTokens(_oldLPTokens[i], _newLPTokens[i], _amounts[i]);
+    }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Caller must satisfy the on-chain gate: lpTokenETH.balanceOf(msg.sender) &gt;= 0.5 ether at call time.</precondition>
+      <precondition type="economic" level="AMPLIFYING">The gating LP position can be acquired and later unwound (mint via deposit and redeem via burn), so the attacker can minimize net cost while retaining the ability to pass the gate repeatedly.</precondition>
+      <precondition type="state" level="REQUIRED">The function is externally callable and forwards rotations to multiple vaults without enforcing that each rotation is logical/authorized for the targeted inventory.</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">Griefing impact depends on operational windows (e.g., inventory needs to be stable/available for staking within certain time periods); repeated rotations can interfere with timely staking attempts.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The rotation entrypoint is permissionless and can trigger state-changing rotations across arbitrary vaults via a looped external call.</step>
+      <step index="2">The only anti-griefing control is a balance check on a common LP token, which is not tied to ownership/interest in the specific vault inventories being rotated.</step>
+      <step index="3">If the gating LP token can be obtained and later redeemed at low net cost, an attacker can satisfy the check transiently and repeatedly perform disruptive rotations.</step>
+      <step index="4">Repeated, unvalidated rotations can create a denial-of-service style disruption by keeping pooled assets unavailable or operationally difficult to stake during required windows, causing delayed utilization/opportunity cost.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5938</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-11-stakehouse</source_link>
+      <quality_score>5</quality_score>
+      <tags>Admin, Business Logic</tags>
+      <ingested_at>2026-02-18T17:42:03.122536+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="access_control" subcategory="admin_privilege_abuse">
+    <pattern>Privileged role can grant arbitrary token spending approval from custody/escrow, enabling direct fund extraction (admin privilege abuse)</pattern>
+    <exploit>
+      <protocol>Code4rena</protocol>
+      <loss>All ERC20 tokens held by the escrow contract can be transferred out by an admin-approved spender</loss>
+      <date>2022-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>approveAll()</entry_function>
+      <steps>
+        <step index="1">Governor calls approveAll() on the escrow contract, setting an allowance for an arbitrary external address (spender) for a large/token-balance amount.</step>
+        <step index="2">The approved spender calls transferFrom(escrow, attacker, amount) on the token contract to pull tokens from the escrow using the granted allowance.</step>
+        <step index="3">Attacker repeats transferFrom until the escrow balance is depleted, effectively rug-pulling the escrowed funds.</step>
+      </steps>
+      <code_snippet>// BridgeEscrow.sol (lines referenced in finding)
+function approveAll(address spender, uint256 amount) external onlyGovernor {
+    grt.approve(spender, amount);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Caller must have the privileged governor role (or control the governor multisig) to invoke approveAll()</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Escrow contract must hold a positive balance of the ERC20 being approved (otherwise no meaningful loss)</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Token must implement/allow approve + transferFrom semantics so that an approved spender can pull funds from the escrow</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The escrow exposes an admin-only function that can set arbitrary ERC20 allowances from the escrow to any spender.</step>
+      <step index="2">ERC20 allowances allow the spender to move tokens out of the owner account via transferFrom without further escrow authorization.</step>
+      <step index="3">Because the escrow retains tokens (not burned) and holds user-associated value, unlimited/large approvals enable draining the entire balance.</step>
+      <step index="4">This creates a centralization/trust dependency where users must trust the privileged role not to misuse or have its keys compromised, matching admin privilege abuse in access control.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6180</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-10-thegraph</source_link>
+      <quality_score>4</quality_score>
+      <tags>Admin</tags>
+      <ingested_at>2026-02-18T17:42:23.885987+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="access_control" subcategory="admin_privilege_abuse">
+    <pattern>Privileged actor can block user exits and reconfigure critical roles/oracle inputs to drain escrowed assets, nullifying timelock protections (admin privilege abuse via withdrawal freeze + parameter/role takeover).</pattern>
+    <exploit>
+      <protocol>Code4rena (Tigris Trade)</protocol>
+      <loss>Theft of all user/LP funds by draining backing assets from the vault and/or minting/redeeming unbacked tokens; additionally, indefinite freeze of withdrawals/position closure.</loss>
+      <date>2022-12</date>
+      <severity>MEDIUM</severity>
+      <entry_function>StableToken.setMinter() (and other owner-only administrative setters affecting vault/oracle/forwarder/asset listings)</entry_function>
+      <steps>
+        <step index="1">Admin (or compromised admin) leverages control over required signed-price inputs to halt normal user actions by withholding fresh signatures, preventing withdrawals/position closes that require recent signed data.</step>
+        <step index="2">Admin schedules a malicious change via timelock (or executes directly if permitted): replace the authorized minter/roles or list malicious assets/oracles/forwarder to gain a direct path to extract real backing assets.</step>
+        <step index="3">While users are unable to exit (freeze), admin mints excess tokens or creates fake profit paths, then calls vault withdrawal/redemption to pull real stablecoins out of the vault, leaving remaining users with worthless claims.</step>
+      </steps>
+      <code_snippet>// Finding describes owner-controlled admin surfaces affecting minting/withdrawals/oracles.
+// Example paths referenced by report:
+// - StableToken.setMinter() -&gt; change minter, mint, then redeem via StableVault.withdraw()
+// - Owner-controlled listings/oracle/forwarder changes can enable draining or acting on behalf of users
+// See referenced files/lines:
+// Trading.sol#L222-L230, StableVault.sol#L78-L83, StableToken.sol#L38-L46, PairsContract.sol#L48</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Attacker has owner/admin privileges (or compromises the owner/multisig/timelock executor) to call privileged configuration functions (e.g., change minter, list assets/oracles, set forwarder) and influence withdrawal/price requirements.</precondition>
+      <precondition type="state" level="REQUIRED">System relies on a 'recently-signed price' gate for core actions (including withdrawals/position closing), and those signatures are produced by EOAs that can withhold signing.</precondition>
+      <precondition type="timing" level="REQUIRED" inferred="true">During the timelock delay window, users must be unable to withdraw/exit (due to signature withholding or explicit pause/freeze capability), preventing them from escaping before a malicious admin change executes.</precondition>
+      <precondition type="economic" level="REQUIRED" inferred="true">Vault holds valuable backing assets and supports redemption/withdrawal paths that can be abused after admin reconfiguration (e.g., minting unbacked claims or swapping in fake assets/oracles).</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Core protocol actions require fresh signed price data; if signers are EOAs, the controlling party can deny service by withholding signatures, effectively freezing withdrawals and other user exits.</step>
+      <step index="2">A timelock only protects users if they can exit before a queued malicious transaction executes; if the same admin can freeze exits, the timelock’s safety property is neutralized.</step>
+      <step index="3">With admin privileges over minting roles/asset listings/oracle wiring/forwarder configuration, the privileged actor can create unbacked value (minting or fake PnL) or redirect value flows, then redeem/withdraw real backing assets from the vault.</step>
+      <step index="4">Therefore, a compromised or malicious admin can both prevent users from escaping and execute state changes that enable draining the vault, resulting in total loss of user/LP funds.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6342</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-12-tigris</source_link>
+      <quality_score>5</quality_score>
+      <tags>Admin</tags>
+      <ingested_at>2026-02-18T17:42:35.068434+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="access_control" subcategory="admin_privilege_abuse">
+    <pattern>Privileged role bypasses or nullifies an admin-configured parameter by deleting and recreating per-item configuration state, causing a security-critical field to reset to its default value</pattern>
+    <exploit>
+      <protocol>Spearbit</protocol>
+      <loss>Fee bypass: partner/owner can effectively set token-gated drop feeBps to 0, reducing or eliminating protocol fee revenue and breaking intended fee enforcement</loss>
+      <date>unknown</date>
+      <severity>MEDIUM</severity>
+      <entry_function>updateTokenGatedDrop(address seaDropImpl, address allowedNftToken, TokenGatedDropStage calldata dropStage)</entry_function>
+      <steps>
+        <step index="1">Admin sets a non-zero fee via updateTokenGatedDropFee for a given token-gated drop stage (keyed by allowedNftToken).</step>
+        <step index="2">Owner calls updateTokenGatedDrop with dropStage.maxTotalMintableByWallet = 0 for the same allowedNftToken, causing the stage struct not to be stored / wiping stage data on the shared drop contract side.</step>
+        <step index="3">Owner calls updateTokenGatedDrop again with the same allowedNftToken and desired stage parameters, recreating the stage from scratch where feeBps defaults to 0.</step>
+        <step index="4">Mints proceed under the recreated token-gated drop stage with feeBps effectively reset to 0 unless the admin notices and re-applies the fee.</step>
+      </steps>
+      <code_snippet>Only admin can call updateTokenGatedDropFee to set feeBps, but owner can call updateTokenGatedDrop twice: first with dropStage.maxTotalMintableByWallet == 0 to wipe the stored stage, then again with the same allowedNftToken to recreate the stage, which retrieves stage data with feeBps == 0 (default).</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Attacker has owner/partner privileges to call updateTokenGatedDrop for the ERC721 contract integrating the drop system</precondition>
+      <precondition type="access" level="REQUIRED">A separate admin role exists that sets feeBps via updateTokenGatedDropFee, but cannot prevent the owner from subsequently deleting/recreating the stage via updateTokenGatedDrop</precondition>
+      <precondition type="state" level="REQUIRED">The token-gated drop stage storage is removed or not persisted when maxTotalMintableByWallet == 0, enabling a 'wipe' operation through updateTokenGatedDrop</precondition>
+      <precondition type="state" level="REQUIRED">On re-creation of the stage after wiping, feeBps is not carried over and defaults to 0 unless explicitly re-set via the admin-only fee function</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Fee configuration is split across two functions with different privilege domains: admin sets feeBps, while owner can update the broader stage configuration.</step>
+      <step index="2">The stage update function allows an owner-controlled parameter choice (maxTotalMintableByWallet == 0) that results in deletion/non-storage of the stage struct, effectively clearing previously set values.</step>
+      <step index="3">After clearing, recreating the stage with the same key (allowedNftToken) rebuilds stage data but does not restore admin-set feeBps, leaving it at the default (0).</step>
+      <step index="4">This creates a practical privilege-escalation-by-state-reset: the owner cannot call the fee setter directly but can still nullify its effect and run a zero-fee stage until an admin re-applies the fee.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6845</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Seadrop-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Access Control, Admin</tags>
+      <ingested_at>2026-02-18T17:42:54.843104+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="access_control" subcategory="admin_privilege_abuse">
+    <pattern>Privileged administrator can configure an arbitrary external call target and function selector, enabling abuse of user-approved token allowances to perform unauthorized transfers (admin privilege abuse via arbitrary selector/call injection).</pattern>
+    <exploit>
+      <protocol>Spearbit</protocol>
+      <loss>Draining of users' ERC20 balances up to the amount they approved to the protocol (allowance-based theft).</loss>
+      <date>unknown</date>
+      <severity>HIGH</severity>
+      <entry_function>executeTakerBid</entry_function>
+      <steps>
+        <step index="1">As the privileged owner, register a new asset type mapping to a currency token contract as the transfer manager and set the selector to an ERC20 transferFrom-like selector.</step>
+        <step index="2">Craft and sign an order whose 'collection' (or equivalent field) is set to the victim address so it will be interpreted as the 'from' address during the transfer call, and set the order's asset type to the newly registered asset type.</step>
+        <step index="3">Call the trade execution entrypoint with the crafted order so the protocol performs a low-level call to the configured token contract, invoking transferFrom(victim, owner, amount) using the victim's prior allowance to the protocol.</step>
+      </steps>
+      <code_snippet>looksRareProtocol.addTransferManagerForAssetType(
+    2,
+    address(mockERC20),
+    mockERC20.transferFrom.selector
+);
+// makerAsk.collection = victimUser (used as `from`)
+looksRareProtocol.executeTakerBid(
+    takerBid,
+    makerAsk,
+    signature,
+    _EMPTY_MERKLE_TREE,
+    _EMPTY_AFFILIATE
+);
+// result: ERC20 transferFrom(victim -&gt; owner, amount) succeeds due to prior approval</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Attacker controls a privileged role that can register/modify the transfer manager and its function selector for an asset type.</precondition>
+      <precondition type="state" level="REQUIRED">Victim previously approved the protocol contract to spend the victim's ERC20 tokens (sufficient allowance and balance exist).</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Execution path uses the configured transfer manager and selector without enforcing a fixed transfer interface or validating that the target is a compliant transfer manager for that asset type.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The design allows a privileged role to set both an external call target and an arbitrary selector for a new asset type.</step>
+      <step index="2">The trade execution path performs a call using the configured selector, so the privileged role can point it at an ERC20 token and select transferFrom.</step>
+      <step index="3">Because users approve the protocol to spend their currency tokens, the protocol can successfully call transferFrom(victim, attacker, amount) when parameters are arranged accordingly.</step>
+      <step index="4">By crafting order fields so a victim address is treated as the transfer 'from' and choosing the recipient/amount, the privileged role can drain tokens up to the victim's allowance without the victim's consent.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6969</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/LooksRare-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Admin</tags>
+      <ingested_at>2026-02-18T17:43:16.036319+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="access_control" subcategory="admin_privilege_abuse">
+    <pattern>Admin fee distribution uses push-based token transfers inside core state-changing flows, allowing a privileged party to make transfers revert (via blacklisting/callback behavior) and thereby permanently DoS vault operations and lock user funds</pattern>
+    <exploit>
+      <protocol>Spearbit</protocol>
+      <loss>Vault operations (deposit/withdraw/finalize/etc.) can be blocked if manager fee transfer reverts, making vault funds effectively inaccessible until the failure condition is removed</loss>
+      <date/>
+      <severity>HIGH</severity>
+      <entry_function>calculateAndDistributeManagerFees()</entry_function>
+      <steps>
+        <step index="1">A manager address is set (potentially an unknown/malicious party) such that fee distribution will attempt to transfer tokens to it.</step>
+        <step index="2">A vault token used for manager fees is one that can revert on transfer due to external conditions (e.g., blacklist-based ERC20) or callback-related behavior (e.g., ERC777 hooks).</step>
+        <step index="3">When any function that depends on fee distribution is called (deposit/withdraw/setManager/claimManagerFees/initiateFinalization/finalize), it executes calculateAndDistributeManagerFees().</step>
+        <step index="4">The internal loop calls safeTransfer(manager, amount) and a single reverting token transfer causes the entire transaction to revert, preventing the dependent operation from completing.</step>
+        <step index="5">Repeated attempts continue to revert, resulting in a persistent denial of service that blocks user interactions and makes funds inaccessible through normal flows.</step>
+      </steps>
+      <code_snippet>function calculateAndDistributeManagerFees() internal {
+    ...
+    for (uint256 i = 0; i &lt; amounts.length; i++) {
+        tokens[i].safeTransfer(manager, amounts[i]);
+    }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Attacker controls or influences the manager role/address (or becomes the manager) so fee transfers target an address that can trigger transfer failure.</precondition>
+      <precondition type="state" level="REQUIRED">At least one vault-held token used in fee distribution can revert on transfer to the manager (e.g., blacklist-enabled token where manager is blacklisted, or callback token with problematic hook behavior).</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Core user/admin functions are implemented to depend on successful execution of calculateAndDistributeManagerFees(), so a revert in fee transfer bubbles up and blocks those operations.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The fee distribution function performs external token transfers to a manager inside a loop, and any revert will revert the entire call.</step>
+      <step index="2">Multiple critical functions are described as depending on this fee distribution call, so a revert becomes a systemic denial of service across deposits, withdrawals, and lifecycle actions.</step>
+      <step index="3">A privileged (manager) party can intentionally select or maintain conditions that make transfers fail (e.g., being blacklisted on a blacklist-capable token) and thereby abuse admin privilege to lock the vault.</step>
+      <step index="4">Tokens with callback behavior or transfer restrictions introduce non-deterministic or externally-controlled revert conditions, increasing the risk of permanent blockage.</step>
+      <step index="5">Using a pull-based claim pattern decouples fee accounting from core flows, preventing fee transfer failures from blocking vault operations.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7091</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Gauntlet-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Admin, Reentrancy</tags>
+      <ingested_at>2026-02-18T17:43:29.599367+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="access_control" subcategory="admin_privilege_abuse">
+    <pattern>Privileged role renunciation can leave a system with no remaining administrators/owners, permanently disabling critical governance operations and causing fund lock or operational denial-of-service.</pattern>
+    <exploit>
+      <protocol>Connext (Spearbit audit)</protocol>
+      <loss>Operational denial-of-service (inability to unpause/recover after fraud resolution) and potential permanent locking of accumulated admin fees in swap-related contracts due to absence of any authorized withdrawer.</loss>
+      <date>unknown</date>
+      <severity>HIGH</severity>
+      <entry_function>renounceOwnership() and revokeRole(...)</entry_function>
+      <steps>
+        <step index="1">Owner calls renounceOwnership() on one or more governance-critical contracts, leaving them without an owner and disabling owner-only functions (e.g., unpause/recovery actions).</step>
+        <step index="2">The remaining privileged account(s) call revokeRole(...) to remove/renounce the last Admin role (or otherwise reduce Admin set to zero).</step>
+        <step index="3">With zero Owner and zero Admin, admin-only maintenance and recovery operations become impossible; critical actions (e.g., withdrawing accumulated admin fees, re-enabling paused components) can no longer be executed.</step>
+        <step index="4">As the system continues operating, admin fees accrue in swap utility contracts but become irretrievable because the authorized withdrawal path requires Admin/Owner privileges that no longer exist.</step>
+      </steps>
+      <code_snippet>function renounceOwnership() external onlyOwner { _transferOwnership(address(0)); }
+
+function revokeRole(bytes32 role, address account) external onlyRole(getRoleAdmin(role)) { _revokeRole(role, account); }</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">An account with Owner privileges must be able to call renounceOwnership() (or equivalent) on governance-critical contracts.</precondition>
+      <precondition type="access" level="REQUIRED">At least one account with Admin privileges must be able to call revokeRole(...) such that the Admin set can be reduced to zero (no safeguard preventing last-admin removal).</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Critical operations (e.g., unpause/recovery, fee withdrawal) are gated behind Owner/Admin checks and have no alternative emergency access once roles are removed.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Some contracts expose privileged self-removal functions (ownership renunciation and admin role revocation) inherited from shared access-control bases.</step>
+      <step index="2">If ownership is renounced, owner-only operational controls become permanently unavailable, which can prevent recovery actions such as unpausing or re-adding components after incident handling.</step>
+      <step index="3">If the last remaining Admin also revokes its own role (or is revoked), the system can reach a terminal state with zero privileged actors.</step>
+      <step index="4">In that terminal state, any functionality requiring Owner/Admin authorization (including withdrawing accumulated admin fees and other critical maintenance) is effectively bricked, leading to operational DoS and potential fund lock.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7136</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/ConnextNxtp-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Admin, DOS, Ownership</tags>
+      <ingested_at>2026-02-18T17:43:43.895851+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="access_control" subcategory="admin_privilege_abuse">
+    <pattern>Admin-controlled upgrade path allows replay of previously authorized configuration changes due to missing one-time execution tracking / nonce or expiry on signed approvals</pattern>
+    <exploit>
+      <protocol>Connext (audit by Spearbit)</protocol>
+      <loss>Potential re-introduction of previously removed vulnerable logic by reapplying an old, still-valid signed upgrade; governance/upgrade integrity compromised (no direct quantified loss stated)</loss>
+      <date>Unknown</date>
+      <severity>MEDIUM</severity>
+      <entry_function>LibDiamond.diamondCut()</entry_function>
+      <steps>
+        <step index="1">An upgrade (facet/function change) is signed/accepted and becomes executable after the required delay.</step>
+        <step index="2">The owner executes the upgrade to move from version_1 to version_2.</step>
+        <step index="3">A bug is discovered in version_2 and the owner rolls back to version_1 via another diamondCut execution.</step>
+        <step index="4">Because the original signed acceptance for the version_2 upgrade is still valid and not marked as consumed/expired, the owner re-executes the old version_2 upgrade immediately after rollback.</step>
+      </steps>
+      <code_snippet>uint256 time = ds.acceptanceTimes[keccak256(abi.encode(_diamondCut, _init, _calldata))];
+require(time != 0 &amp;&amp; time &lt; block.timestamp, &quot;LibDiamond: delay not elapsed&quot;);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED" inferred="true">Caller must have the privileged role that can execute upgrades (contract owner/admin).</precondition>
+      <precondition type="timing" level="REQUIRED">The stored acceptance time for the exact upgrade payload hash must be non-zero and the delay must have elapsed (acceptanceTimes[hash] &lt; block.timestamp).</precondition>
+      <precondition type="state" level="REQUIRED">The same upgrade payload hash remains valid indefinitely because it is not invalidated/consumed after execution and has no expiry window.</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The mechanism keys authorization to a hash of (_diamondCut, _init, _calldata) and checks only that an acceptance time exists and is in the past.</step>
+      <step index="2">There is no one-time-use flag, nonce consumption, or deletion of the acceptance record upon successful execution.</step>
+      <step index="3">As a result, a previously authorized upgrade payload can be replayed at any later time, including after intervening upgrades or rollbacks.</step>
+      <step index="4">This enables admin privilege abuse: a malicious or compromised owner can reintroduce an older (possibly known-buggy) implementation by re-executing an old, still-valid update authorization.</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7235</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Connext-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Admin, Business Logic</tags>
+      <ingested_at>2026-02-18T17:43:58.024912+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

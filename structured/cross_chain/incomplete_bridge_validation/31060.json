@@ -1,0 +1,57 @@
+{
+  "entry_id": "cross_chain/incomplete_bridge_validation#31060",
+  "category": "cross_chain",
+  "subcategory": "incomplete_bridge_validation",
+  "vulnerability_pattern": "Bridge receive-hook is conditionally skipped due to missing/empty cross-chain payload, leaving transferred native assets unaccounted and withdrawable via unrelated contract features",
+  "exploit_instance": {
+    "protocol": "Sherlock (Tapioca / LayerZero + Stargate integration)",
+    "loss": "All rebalanced native ETH can be drained from the destination token contract balance",
+    "date": "2024-02",
+    "severity": "HIGH",
+    "entry_function": "Balancer.sol rebalancing path calling routerETH.swapETH(...)",
+    "steps": [
+      "Protocol initiates a cross-chain rebalance of a native-asset-holding token using an ETH router that performs a swap with an empty payload.",
+      "On the destination chain, the bridge transfers ETH to the destination contract address, but does not invoke the contract's receive-hook because the payload length is zero.",
+      "Native ETH remains stuck as raw balance on the destination contract instead of being deposited into the intended vault/accounting module.",
+      "Attacker triggers a contract function that can spend/drain the contract's native balance (e.g., sending a message with a native-drop option funded by the contract balance) to move the stuck ETH to an attacker-controlled address."
+    ],
+    "code_snippet": "if (_payload.length > 0) {\n    try IStargateReceiver(_to).sgReceive{gas: _dstGasForCall}(\n        _srcChainId, _srcAddress, _nonce, pool.token(), amountLD, _payload\n    ) {\n    } catch (bytes memory reason) {\n        cachedSwapLookup[_srcChainId][_srcAddress][_nonce] = CachedSwap(pool.token(), amountLD, _to, _payload);\n        emit CachedSwapSaved(_srcChainId, _srcAddress, _nonce, pool.token(), amountLD, _to, _payload, reason);\n    }\n}\n"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Destination contract must be able to receive native assets and retain them as a raw balance when the bridge does not call the receive-hook/accounting path",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Cross-chain router/bridge path used must send an empty (or otherwise non-calling) payload so the destination receive-hook is skipped",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must have access to some callable function or mechanism that can cause the contract to spend its own native balance to an attacker-controlled address (e.g., a native-drop/message option paid from contract balance)",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The rebalance uses an ETH swap router that explicitly supplies an empty payload, which signals the bridge/router that no destination callback should be executed.",
+    "The bridge/router logic only calls the destination contract's receive-hook when the payload is non-empty, so the hook is skipped in this flow.",
+    "Without the hook, the destination contract does not forward native ETH into the intended vault/accounting function, leaving ETH as an untracked contract balance.",
+    "Once native ETH accumulates on the contract, any callable pathway that can spend contract-held native funds (directly or via message options funded by the contract) enables theft of the entire stranded balance."
+  ],
+  "metadata": {
+    "solodit_id": "31060",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "LayerZero"
+    ],
+    "ingested_at": "2026-02-18T18:55:47.157108+00:00",
+    "title": "H-6: All ETH can be stolen during rebalancing for `mTOFTs` that hold native",
+    "impact": "HIGH"
+  }
+}

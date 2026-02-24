@@ -1,0 +1,99 @@
+{
+  "assignment": {
+    "category": "frontrunning_mev",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "frontrunning_mev.slippage_protection_failure"
+    ],
+    "subcategory": "slippage_protection_failure"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2023-01-uxd-judging/issues/429 \n\n## Found by \nHollaDieWaldfee, hansfriese\n\n## Summary\nUsers can lose funds while rebalancing.\n\n## Vulnerability Detail\nThe protocol provides two kinds of rebalancing functions - `rebalance()` and `rebalanceLite()`.\nWhile the function `rebalance()` is protected from an unintended slippage because the caller can specify `amountOutMinimum`, `rebalanceLite()` does not have this protection.\nThis makes the user vulnerable to unintended slippage due to various scenarios.\n```solidity\nPerpDepository.sol\n597:     function rebalanceLite(\n598:         uint256 amount,\n599:         int8 polarity,\n600:         uint160 sqrtPriceLimitX96,\n601:         address account\n602:     ) external nonReentrant returns (uint256, uint256) {\n603:         if (polarity == -1) {\n604:             return\n605:                 _rebalanceNegativePnlLite(amount, sqrtPriceLimitX96, account);\n606:         } else if (polarity == 1) {\n607:             // disable rebalancing positive PnL\n608:             revert PositivePnlRebalanceDisabled(msg.sender);\n609:             // return _rebalancePositivePnlLite(amount, sqrtPriceLimitX96, account);\n610:         } else {\n611:             revert InvalidRebalance(polarity);\n612:         }\n613:     }\n614:\n615:     function _rebalanceNegativePnlLite(\n616:         uint256 amount,\n617:         uint160 sqrtPriceLimitX96,\n618:         address account\n619:     ) private returns (uint256, uint256) {\n620:         uint256 normalizedAmount = amount.fromDecimalToDecimal(\n621:             ERC20(quoteToken).decimals(),\n622:             18\n623:         );\n624:\n625:         _checkNegativePnl(normalizedAmount);\n626:         IERC20(quoteToken).transferFrom(account, address(this), amount);\n627:         IERC20(quoteToken).approve(address(vault), amount);\n628:         vault.deposit(quoteToken, amount);\n629:\n630:         bool isShort = false;\n631:         bool amountIsInput = true;\n632:         (uint256 baseAmount, uint256 quoteAmount) = _placePerpOrder(\n633:             normalizedAmount,\n634:             isShort,\n635:             amountIsInput,\n636:             sqrtPriceLimitX96\n637:         );\n638:         vault.withdraw(assetToken, baseAmount);\n639:         IERC20(assetToken).transfer(account, baseAmount);\n640:\n641:         emit Rebalanced(baseAmount, quoteAmount, 0);\n642:\n643:         return (baseAmount, quoteAmount);\n644:     }\n```\nEspecially, according to the communication with the PERP dev team, it is possible for the Perp's ClearingHouse to fill the position partially when the price limit is specified (`sqrtPriceLimitX96`).\nIt is also commented in the Perp contract comments [here](https://github.com/perpetual-protocol/perp-curie-contract/blob/27ea8e2c4be37d1dd58c1eed3b3cc269d398a091/contracts/ClearingHouse.sol#L63).\n```solidity\n63:     /// @param sqrtPriceLimitX96 tx will fill until it reaches this price but WON'T REVERT\n64:     struct InternalOpenPositionParams {\n65:         address trader;\n66:         address baseToken;\n67:         bool isBaseToQuote;\n68:         bool isExactInput;\n69:         bool isClose;\n70:         uint256 amount;\n71:         uint160 sqrtPriceLimitX96;\n72:     }\n```\nSo it is possible that the order is not placed to the full amount.\nAs we can see in the #L626~#L628, the UXD protocol grabs the quote token of `amount` and deposits to the Perp's vault.\nAnd the unused amount will remain in the Perp vault while this is supposed to be returned to the user who called this rebalance function.\n\n## Impact\nUsers can lose funds while lite rebalancing.\n\n## Code Snippet\nhttps://github.com/sherlock-audit/2023-01-uxd/blob/main/contracts/integrations/perp/PerpDepository.sol#L597\n\n## Tool used\nManual Review\n\n## Recommendation\nAdd a protection parameter to the function `rebalanceLite()` so that the user can specify the minimum out amount.\n\n## Discussion\n\n**WarTech9**\n\nThe caller can specify the target price using the `sqrtPriceLimitX96` parameter to the `rebalanceLite` function. This offers slippage protection.\n\n\n**hansfriese**\n\nEscalate for 10 USDC\n\nI suggest the judge and the sponsor read this issue carefully again.\nThe key problem is that the Perp protocol can partially fill the position, especially when the `sqrtPriceLimitX96 ` is specified.\n(This is related to how Uniswap works, check [here](https://jeiwan.net/posts/public-bug-report-uniswap-swaprouter/))\nSo it is possible that the order is not placed to the full amount and the remaining amount should be returned to the user.\nI admit that my explanation sounded vague because I mentioned slippage.\nI mean, the protocol should return the remaining value or allow the user to explicitly specify the minimum output amount.\nPlease check the screenshot of the chat I had with the Perp team.\nThey confirmed it is possible that the order is not filled to the full amount when the `sqrtPriceLimitX96 ` is specified.\n\n![screenshot_47](https://user-images.githubusercontent.com/45533148/216356589-8b3751ad-8731-401b-853f-dbb93512a80c.png)\n![screenshot_48](https://user-images.githubusercontent.com/45533148/216356592-e752dc2e-26cb-42d1-bf5e-e4c91c3928fe.png)\n\n\n**sherlock-admin**\n\n > Escalate for 10 USDC\n> \n> I suggest the judge and the sponsor read this issue carefully again.\n> The key problem is that the Perp protocol can partially fill the position, especially when the `sqrtPriceLimitX96 ` is specified.\n> (This is related to how Uniswap works, check [here](https://jeiwan.net/posts/public-bug-report-uniswap-swaprouter/))\n> So it is possible that the order is not placed to the full amount and the remaining amount should be returned to the user.\n> I admit that my explanation sounded vague because I mentioned slippage.\n> I mean, the protocol should return the remaining value or allow the user to explicitly specify the minimum output amount.\n> Please check the screenshot of the chat I had with the Perp team.\n> They confirmed it is possible that the order is not filled to the full amount when the `sqrtPriceLimitX96 ` is specified.\n> \n> ![screenshot_47](https://user-images.githubusercontent.com/45533148/216356589-8b3751ad-8731-401b-853f-dbb93512a80c.png)\n> ![screenshot_48](https://user-images.githubusercontent.com/45533148/216356592-e752dc2e-26cb-42d1-bf5e-e4c91c3928fe.png)\n> \n\nYou've created a valid escalation for 10 USDC!\n\nTo remove the escalation from consideration: Delete your comment.\nTo change the amount you've staked on this escalation: Edit your comment **(do not create a new comment)**.\n\nYou may delete or edit your escalation comment anytime before the 48-hour escalation window closes. After that, the escalation becomes final.\n\n**WarTech9**\n\nWith the updated comments I agree there is a valid issue here. If the requested amount is not filled completely in the Perp order, we should only transfer from the user the amount returned from the `_placePerpOrder()` call. \n\n**hrishibhat**\n\nEscalation accepted. \n\nAs pointed out in the Escalation that there is the possibility of partial order fills when sqrtPriceLimitX96 is specified. \n\n**sherlock-admin**\n\n> Escalation accepted. \n> \n> As pointed out in the Escalation that there is the possibility of partial order fills when sqrtPriceLimitX96 is specified. \n\nThis issue's escalations have been accepted!\n\nContestants' payouts and scores will be updated according to the changes made on this issue.",
+    "contest_id": "33",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/33",
+    "contest_prize_txt": "50000 USDC",
+    "finders_count": 2,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 4,
+    "github_link": "https://github.com/sherlock-audit/2023-01-uxd-judging/issues/429",
+    "id": "6259",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "HollaDieWaldfee"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "hansfriese"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Slippage"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "58",
+    "protocol_name": "UXD Protocol",
+    "protocols_protocol": {
+      "name": "UXD Protocol",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Derivatives"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield Aggregator"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "m-1-rebalancelite-should-provide-a-slippage-protection-sherlock-uxd-uxd-protocol-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "UXD",
+    "summary": "\nBug report M-1 is about a vulnerability found in the `rebalanceLite()` function of the protocol. This function does not have a protection parameter to specify the minimum out amount, which makes users vulnerable to unintended slippage due to various scenarios. The Perp's ClearingHouse can fill the position partially when the price limit is specified (`sqrtPriceLimitX96`). The unused amount will remain in the Perp vault while this is supposed to be returned to the user who called this rebalance function. This bug was found by HollaDieWaldfee and hansfriese. \n\nThe impact of this bug is that users can lose funds while lite rebalancing. \n\nThe code snippet for this bug is available at https://github.com/sherlock-audit/2023-01-uxd/blob/main/contracts/integrations/perp/PerpDepository.sol#L597. Manual review was the tool used to find this bug. \n\nThe recommendation for this bug is to add a protection parameter to the function `rebalanceLite()` so that the user can specify the minimum out amount. This was accepted by sherlock-admin, and contestants' payouts and scores will be updated according to the changes made on this issue.",
+    "title": "M-1: `rebalanceLite` should provide a slippage protection"
+  }
+}

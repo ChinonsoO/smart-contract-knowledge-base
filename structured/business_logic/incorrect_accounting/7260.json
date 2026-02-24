@@ -1,0 +1,58 @@
+{
+  "entry_id": "business_logic/incorrect_accounting#7260",
+  "category": "business_logic",
+  "subcategory": "incorrect_accounting",
+  "vulnerability_pattern": "Batch claim processing reverts on already-settled items, causing all-or-nothing accounting that prevents partial progress and enables denial-of-service via claim collisions",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "No direct fund theft; wasted gas and failed batch settlement/bounty collection due to full-transaction reverts on single invalid order in a batch (accounting progress blocked).",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "claim(address claimer, OrderKey[] calldata orderKeys)",
+    "steps": [
+      "An operator constructs a batch call to claim multiple orders via `claim(claimer, orderKeys)`.",
+      "At least one order in `orderKeys` becomes already fulfilled/closed (e.g., claimed or cancelled) before execution, or overlaps with another actor's claim list.",
+      "`_claim` hits `require(mOrder.openOrderAmount > 0, ...)` for that order and reverts.",
+      "Because the loop does not skip invalid/fulfilled orders and the revert bubbles up, the entire batch transaction reverts and none of the valid orders in the list are claimed."
+    ],
+    "code_snippet": "function claim(address claimer, OrderKey[] calldata orderKeys) external nonReentrant revertOnDelegateCall {\n    uint32 totalBounty = 0;\n    for (uint256 i = 0; i < orderKeys.length; i++) {\n        ...\n        (uint256 claimedTokenAmount, uint256 minusFee, uint64 claimedRawAmount) = _claim(\n            queue,\n            mOrder,\n            orderKey,\n            claimer\n        );\n        ...\n    }\n}\n\nfunction _claim(...) private returns (...) {\n    ...\n    require(mOrder.openOrderAmount > 0, Errors.OB_INVALID_CLAIM);\n    ...\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "At least one order in the batch is already fulfilled/closed such that `openOrderAmount == 0` when `_claim` executes.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "There is a race/collision window where another transaction (another operator bot, or the order owner) can claim/cancel between batch construction and execution, or an overlapping batch includes an order that becomes invalid before it is processed.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "An external caller can invoke `claim` with an arbitrary list of order keys (not restricted to the order owner), enabling third-party batch operations that may overlap with others.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The batch `claim` function iterates over multiple orders and calls `_claim` for each, implying intended partial progress over a list.",
+    "`_claim` hard-reverts when an order is not open (`openOrderAmount > 0` requirement), rather than returning a status or allowing the caller to continue.",
+    "Because the loop does not catch/skip failures, any single invalid/previously-settled order causes a full transaction revert, negating earlier successful iterations and preventing correct incremental accounting for batch claims.",
+    "In realistic operation with multiple bots or manual user actions, overlapping order sets and state changes create frequent collisions, turning batch claiming into an all-or-nothing process that wastes gas and blocks settlement/bounty collection until lists are perfectly synchronized.",
+    "A mitigation is to pre-check and skip orders that would revert in `_claim`, enabling partial completion and reducing claim collision impact, which aligns with the verified fix description."
+  ],
+  "metadata": {
+    "solodit_id": "7260",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Clober-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T18:26:01.827368+00:00",
+    "title": "Group claim clashing condition",
+    "impact": "MEDIUM"
+  }
+}

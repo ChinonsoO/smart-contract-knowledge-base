@@ -1,0 +1,64 @@
+{
+  "entry_id": "arithmetic/division_before_multiplication#2986",
+  "category": "arithmetic",
+  "subcategory": "division_before_multiplication",
+  "vulnerability_pattern": "Refund/withdrawal logic uses original per-user contribution amounts instead of pro-rata share of remaining pool assets, causing imbalance after intermediate pool-changing actions; compounded by integer-division ordering/rounding when computing shares (division before multiplication) leading to under/over-refunds.",
+  "exploit_instance": {
+    "protocol": "Code4rena (Fractional, 2022-07)",
+    "loss": "Users can lose funds or be unable to withdraw; early/attacking withdrawers may receive assets belonging to other users when the contract attempts to refund fixed original amounts despite a deficit.",
+    "date": "2022-07",
+    "severity": "HIGH",
+    "entry_function": "Migration.withdrawContribution(uint256 _proposalId)",
+    "steps": [
+      "Multiple users contribute ETH and fractions to a migration proposal; the contract records each user's original contributed amounts in per-user mappings.",
+      "The proposal gets committed and external interactions (e.g., fraction purchases) change the pool balances so that fewer tokens/ETH are returned to the migration contract than the sum of original contributions.",
+      "A user calls withdrawContribution; the contract attempts to transfer back the user's original recorded amounts rather than a pro-rata share of what remains/was returned.",
+      "If the contract balance is insufficient, the withdrawal can revert (user cannot recover funds); if there are other users' assets in the contract, the withdrawer may receive those, leaving others short."
+    ],
+    "code_snippet": "uint256 userFractions = userProposalFractions[_proposalId][msg.sender];\nIFERC1155(token).safeTransferFrom(address(this), msg.sender, id, userFractions, \"\");\nuint256 userEth = userProposalEth[_proposalId][msg.sender];\npayable(msg.sender).transfer(userEth);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The proposal has been committed and later ends unsuccessfully such that a refund path (withdrawContribution) is used.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Pool balances returned to the refunding contract differ from the sum of recorded original contributions (e.g., due to intermediate buy/sell/transfer actions affecting token/ETH balances).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "There exists a deficit (contract holds less ETH/tokens than the total of users' recorded contributions), creating competition over limited remaining assets.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Any contributor can call the withdrawal function for their proposal position; no privileged role is needed to trigger the faulty refund calculation.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The contract stores per-user contribution amounts at deposit time and later reuses those exact values for refunds.",
+    "External actions between deposit and refund can change the actual pool balances, so the contract may not hold enough assets to pay every user their original amounts.",
+    "Using fixed original amounts instead of computing each user's proportional share of whatever assets were returned creates a mismatch between liabilities (recorded contributions) and assets (actual balances).",
+    "When users withdraw sequentially, earlier withdrawals can drain the limited remaining balance, causing later users to revert or receive less, effectively redistributing losses; share calculations, if attempted with division-before-multiplication, can further skew payouts via rounding."
+  ],
+  "metadata": {
+    "solodit_id": "2986",
+    "source_link": "https://code4rena.com/reports/2022-07-fractional",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic",
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T17:53:54.520146+00:00",
+    "title": "[H-05] Migration::withdrawContribution falsely assumes that user should get exactly his original contribution back",
+    "impact": "HIGH"
+  }
+}

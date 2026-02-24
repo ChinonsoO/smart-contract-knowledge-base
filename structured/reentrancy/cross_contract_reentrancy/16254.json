@@ -1,0 +1,60 @@
+{
+  "entry_id": "reentrancy/cross_contract_reentrancy#16254",
+  "category": "reentrancy",
+  "subcategory": "cross_contract_reentrancy",
+  "vulnerability_pattern": "Cross-contract reentrancy where external calls to untrusted recipients (e.g., royalty recipients) enable recursive entry into intermediate router contracts, exploiting balance-based refund logic to steal excess funds held temporarily during multi-step transactions",
+  "exploit_instance": {
+    "protocol": "Caviar",
+    "loss": "Excess ETH from buy orders (stolen by malicious royalty recipient)",
+    "date": "N/A",
+    "severity": "MEDIUM",
+    "entry_function": "EthRouter.buy",
+    "steps": [
+      "Attacker configures malicious NFT collection with self as ERC-2981 royalty recipient",
+      "User initiates buy order through EthRouter which calls PrivatePool.buy, refunding excess ETH to EthRouter before royalty payment",
+      "PrivatePool transfers royalty to malicious recipient via safeTransferETH triggering fallback function",
+      "Attacker's fallback reenters EthRouter.buy with empty Buy[] array and payRoyalties=false",
+      "Reentrant execution reaches surplus refund logic, sending all EthRouter ETH balance (including user's excess) to attacker"
+    ],
+    "code_snippet": "// PrivatePool.sol: refund happens before external call\nif (msg.value > netInputAmount) msg.sender.safeTransferETH(msg.value - netInputAmount);\n...\nrecipient.safeTransferETH(royaltyFee);\n\n// EthRouter.sol: vulnerable refund logic\nif (address(this).balance > 0) {\n    msg.sender.safeTransferETH(address(this).balance);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Intermediate router contract must hold excess ETH from the original buyer",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must control the royalty recipient address returned by royaltyInfo for a tradeable token",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Reentrant call must execute before the original transaction completes and refunds the user",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "PrivatePool.buy calculates netInputAmount and refunds excess ETH to EthRouter before processing royalty payments",
+    "The royalty payment uses low-level call (safeTransferETH) to an arbitrary address returned by royaltyInfo",
+    "A malicious recipient can implement a receive/fallback function that recursively calls EthRouter.buy",
+    "EthRouter.buy contains a final check that refunds all remaining contract balance to msg.sender when buys array is empty",
+    "During reentrancy, msg.sender is the attacker and the contract balance includes the excess ETH from the original user",
+    "The original transaction has not yet completed, so the stolen funds are not yet returned to the legitimate user"
+  ],
+  "metadata": {
+    "solodit_id": "16254",
+    "source_link": "https://code4rena.com/reports/2023-04-caviar",
+    "quality_score": 4,
+    "tags": [
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:17:48.245867+00:00",
+    "title": "[M-09] Malicious royalty recipient can steal excess eth from buy orders",
+    "impact": "MEDIUM"
+  }
+}

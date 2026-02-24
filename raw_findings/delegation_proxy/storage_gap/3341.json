@@ -1,0 +1,104 @@
+{
+  "assignment": {
+    "category": "delegation_proxy",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "delegation_proxy.storage_gap"
+    ],
+    "subcategory": "storage_gap"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2022-09-notional-judging/issues/64 \n\n## Found by \nxiaoming90, supernova\n\n## Summary\n\nStorage of Boosted3TokenAuraVault and MetaStable2TokenAuraVault vaults might be corrupted during an upgrade.\n\n## Vulnerability Detail\n\nFollowing are the inheritance of the Boosted3TokenAuraVault and MetaStable2TokenAuraVault vaults.\n\nNote: The contracts highlighted in Orange mean that there are no gap slots defined. The contracts highlighted in Green mean that gap slots have been defined\n\n**Inheritance of the MetaStable2TokenAuraVault vault**\n\n\n\n```mermaid\ngraph BT;\n\tclassDef nogap fill:#f96;\n\tclassDef hasgap fill:#99cc00;\n    MetaStable2TokenAuraVault-->MetaStable2TokenVaultMixin:::nogap\n    MetaStable2TokenVaultMixin:::nogap-->TwoTokenPoolMixin:::nogap\n    MetaStable2TokenVaultMixin:::nogap-->BalancerOracleMixin:::nogap\n    TwoTokenPoolMixin:::nogap-->PoolMixin:::nogap\n    PoolMixin:::nogap-->AuraStakingMixin:::nogap\n    PoolMixin:::nogap-->BalancerStrategyBase;\n    BalancerStrategyBase:::hasgap-->BaseStrategyVault:::hasgap\n    BalancerStrategyBase:::hasgap-->UUPSUpgradeable\n```\n\n**Inheritance of the Boosted3TokenAuraVault vault**\n\n```mermaid\ngraph BT;\n\tclassDef nogap fill:#f96;\n\tclassDef hasgap fill:#99cc00;\n    Boosted3TokenAuraVault-->Boosted3TokenPoolMixin:::nogap\n    Boosted3TokenPoolMixin:::nogap-->PoolMixin:::nogap\n    PoolMixin:::nogap-->BalancerStrategyBase\n    PoolMixin:::nogap-->AuraStakingMixin:::nogap\n    BalancerStrategyBase:::hasgap-->BaseStrategyVault:::hasgap\n    BalancerStrategyBase:::hasgap-->UUPSUpgradeable\n```\n\nThe Boosted3TokenAuraVault and MetaStable2TokenAuraVault vaults are meant to be upgradeable. However, it inherits contracts that are not upgrade-safe. \n\nThe gap storage has been implemented on the `BaseStrategyVault` and `BalancerStrategyBase` contracts inherited by the Boosted3TokenAuraVault and MetaStable2TokenAuraVault vaults.\n\nhttps://github.com/sherlock-audit/2022-09-notional/blob/main/leveraged-vaults/contracts/vaults/BaseStrategyVault.sol#L14\n\n```solidity\nabstract contract BaseStrategyVault is Initializable, IStrategyVault {\n    using TokenUtils for IERC20;\n    using TradeHandler for Trade;\n    ..SNIP..\n    // Storage gap for future potential upgrades\n    uint256[45] private __gap;\n}\n```\n\nhttps://github.com/sherlock-audit/2022-09-notional/blob/main/leveraged-vaults/contracts/vaults/balancer/BalancerStrategyBase.sol#L9\n\n```solidity\nabstract contract BalancerStrategyBase is BaseStrategyVault, UUPSUpgradeable {\n    /** Immutables */\n    uint32 internal immutable SETTLEMENT_PERIOD_IN_SECONDS;\n    ..SNIP..\n    // Storage gap for future potential upgrades\n    uint256[100] private __gap;\n}\n```\n\nHowever, no gap storage is implemented on the `Boosted3TokenPoolMixin`, `MetaStable2TokenVaultMixin`, `TwoTokenPoolMixin`, `PoolMixin`, `AuraStakingMixin` and `BalancerOracleMixin` contracts inherited by the Boosted3TokenAuraVault and MetaStable2TokenAuraVault vaults. \n\nThus, adding new storage variables to any of these inherited contracts can potentially overwrite the beginning of the storage layout of the child contract. causing critical misbehaviors in the system.\n\n## Impact\n\nStorage of Boosted3TokenAuraVault and MetaStable2TokenAuraVault vaults might be corrupted during upgrading, thus causing the vaults to be broken and assets to be stuck.\n\n## Code Snippet\n\nhttps://github.com/sherlock-audit/2022-09-notional/blob/main/leveraged-vaults/contracts/vaults/BaseStrategyVault.sol#L14\nhttps://github.com/sherlock-audit/2022-09-notional/blob/main/leveraged-vaults/contracts/vaults/balancer/BalancerStrategyBase.sol#L9\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nConsider defining an appropriate storage gap in each upgradeable parent contract at the end of all the storage variable definitions as follows:\n\n```solidity\nuint256[50] __gap; // gap to reserve storage in the contract for future variable additions\n```\n\n#### Reference\n\nA similar issue was found in the past audit report:\n\n- https://blog.openzeppelin.com/notional-audit/ - [M02] Adding new variables to multi-level inherited upgradeable contracts may break storage layout\n\n## Discussion\n\n**jeffywu**\n\n@weitianjie2000",
+    "contest_id": "2",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/2",
+    "contest_prize_txt": "100000 USDC",
+    "finders_count": 2,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 5,
+    "github_link": "https://github.com/sherlock-audit/2022-09-notional-judging/issues/64",
+    "id": "3341",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "supernova"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "xiaoming90"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Upgradable"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Storage Gap"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "137",
+    "protocol_name": "Notional",
+    "protocols_protocol": {
+      "name": "Notional",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Bridge"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield Aggregator"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-16-corruptible-upgradability-pattern-sherlock-notional-notional-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Notional",
+    "summary": "\nThis bug report concerns the potential corruption of storage during an upgrade of the Boosted3TokenAuraVault and MetaStable2TokenAuraVault vaults. These vaults are meant to be upgradeable, however, they inherit contracts that are not upgrade-safe. The gap storage has been implemented on the BaseStrategyVault and BalancerStrategyBase contracts, but not on the Boosted3TokenPoolMixin, MetaStable2TokenVaultMixin, TwoTokenPoolMixin, PoolMixin, AuraStakingMixin, and BalancerOracleMixin contracts. Thus, adding new storage variables to any of these inherited contracts can potentially overwrite the beginning of the storage layout of the child contract, causing critical misbehaviors in the system. \n\nThe impact of this bug is that the storage of Boosted3TokenAuraVault and MetaStable2TokenAuraVault vaults might be corrupted during upgrading, leading to broken vaults and stuck assets.\n\nThe code snippet and reference provided in the report demonstrate how this bug can occur. The recommendation is to define an appropriate storage gap in each upgradeable parent contract at the end of all the storage variable definitions.\n\nThis bug was found by xiaoming90 and supernova and discussed by jeffywu and weitianjie2000.",
+    "title": "M-16: Corruptible Upgradability Pattern"
+  }
+}

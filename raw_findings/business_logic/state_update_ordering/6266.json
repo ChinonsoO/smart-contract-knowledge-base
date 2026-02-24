@@ -1,0 +1,94 @@
+{
+  "assignment": {
+    "category": "business_logic",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "business_logic.state_update_ordering"
+    ],
+    "subcategory": "state_update_ordering"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2023-01-uxd-judging/issues/338 \n\n## Found by \nberndartmueller\n\n## Summary\n\nIf some UXD tokens have been minted via Perp quote minting (i.e. `USDC` - due to negative PnL), rather than asset minting (i.e. `WETH`), redeeming all UXD tokens is not possible anymore due to not accounting for quote minting in the `netAssetDeposits` variable.\n\n## Vulnerability Detail\n\nThe Perp integration allows users to deposit assets and return the redeemable (UXD) amount that can be minted. Assets can be deposited in two ways: either `assetToken` or `quoteToken`. `quoteToken` (i.e., `USDC`) can only be deposited if there's a negative PnL > `amount` to pay off the negative PnL.\n\nDepositing `assetToken` (i.e., `WETH`) increases the internal accounting variable `netAssetDeposits`, which is the amount of `assetToken` deposited minus the amount of `assetToken` withdrawn. Withdrawing `assetToken` decreases `netAssetDeposits` by the amount withdrawn.\n\nHowever, depositing `quoteToken` (if available) does not increase the `netAssetDeposits` variable. This leads to more `UXD` tokens being minted than `assetToken` deposited.\n\nThus, redeeming all `UXD` tokens is not possible anymore if some `UXD` tokens have been minted via quote minting. Users who are left last with redeeming their UXD tokens cannot do so.\n\n**Consider the following example:**\n\n- `assetToken` = `WETH`\n- `quoteToken` = `USDC`\n- `1 ether` of `WETH` = `1_000e6` `USDC` = `1_000e18` UXD\n- Negative PnL occurs during deposits because of market volatility\n\n| Time | Action                                                                 | `netAssetDeposits` | UXD supply  |\n| ---- | ---------------------------------------------------------------------- | ------------------ | ----------- |\n| T0   | Alice deposits `10 ether` of `assetToken`                              | `10 ether`         | `10_000e18` |\n| T1   | Bob deposits `10 ether` of `assetToken`                                | `20 ether`         | `20_000e18` |\n| T2   | Caroline deposits `1_000e6` of `quoteToken` (due to negative PnL)      | `20 ether`         | `21_000e18` |\n| T10  | Caroline redeems `1_000e18 UXD` via `1 ether` `assetToken`             | `19 ether`         | `20_000e18` |\n| T11  | Bob redeems `10_000e18 UXD` via `10 ether` `assetToken`                | `9 ether`          | `10_000e18` |\n| T12  | Alice redeems `10_000e18 UXD` via `10 ether` `assetToken` -> **fails** | `9 ether`          | `10_000e18` |\n\nAlice is not able to redeem her balance of `10_000e18 UXD` because `netAssetDeposits = 9 ether` is insufficient to redeem `10_000e18 UXD = 10 ether`.\n\n## Impact\n\nUXD tokens can not be fully redeemed via the Perp depository if some have been minted via quote minting.\n\n## Code Snippet\n\n[integrations/perp/PerpDepository.sol#L284](https://github.com/sherlock-audit/2023-01-uxd/blob/main/contracts/integrations/perp/PerpDepository.sol#L284)\n\nAsset token deposits increase the internal accounting variable `netAssetDeposits` by the amount deposited.\n\n```solidity\n/// @notice Deposits collateral to back the delta-neutral position\n/// @dev Only called by the controller\n/// @param amount The amount to deposit\nfunction _depositAsset(uint256 amount) private {\n    netAssetDeposits += amount;\n\n    IERC20(assetToken).approve(address(vault), amount);\n    vault.deposit(assetToken, amount);\n}\n```\n\n[integrations/perp/PerpDepository.sol#L298](https://github.com/sherlock-audit/2023-01-uxd/blob/main/contracts/integrations/perp/PerpDepository.sol#L298)\n\nWithdrawing asset tokens (i.e. `WETH`) decreases the internal accounting variable `netAssetDeposits` by the amount withdrawn and thus limits the amount of redeemable UXD tokens to `netAssetDeposits`.\n\n```solidity\n/// @notice Withdraws collateral to used in the delta-neutral position.\n/// @dev This should only happen when redeeming UXD for collateral.\n/// Only called by the controller.\n/// @param amount The amount to deposit\nfunction _withdrawAsset(uint256 amount, address to) private {\n    if (amount > netAssetDeposits) {\n        revert InsufficientAssetDeposits(netAssetDeposits, amount);\n    }\n    netAssetDeposits -= amount;\n\n    vault.withdraw(address(assetToken), amount);\n    IERC20(assetToken).transfer(to, amount);\n}\n```\n\n[integrations/perp/PerpDepository.redeem](https://github.com/sherlock-audit/2023-01-uxd/blob/main/contracts/integrations/perp/PerpDepository.sol#L264)\n\nRedeeming via quote tokens is disabled. Only redeeming via `assetToken` is possible. Thus, leaving no other option than to redeem via `assetToken`.\n\n```solidity\nfunction redeem(\n        address asset,\n    uint256 amount\n) external onlyController returns (uint256) {\n    if (asset == assetToken) {\n        (uint256 base, ) = _openLong(amount);\n        _withdrawAsset(base, address(controller));\n        return base;\n    } else if (asset == quoteToken) {\n        revert QuoteRedeemDisabled(msg.sender);\n        // return _processQuoteRedeem(amount);\n    } else {\n        revert UnsupportedAsset(asset);\n    }\n}\n```\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nConsider changing the internal accounting of `netAssetDeposits` to include `quoteToken` deposits.\n\n\n## Discussion\n\n**berndartmueller**\n\nEscalate for 25 USDC\n\nI think this issue is wrongly duped. The duped issues mention a similar issue in the context of the **rebalancing** functions. This issue demonstrated here is about **quote minting** in the case of a negative PnL.\n\nI think it's justified to leave this issue on its own without the duplicate issues. The duped issues should be left as a separate issue (Please note that #434 does not mention the real impact of not being able to redeem fully).\n\n(https://github.com/sherlock-audit/2023-01-uxd-judging/issues/97 has also been considered a separate issue)\n\n**sherlock-admin**\n\n > Escalate for 25 USDC\n> \n> I think this issue is wrongly duped. The duped issues mention a similar issue in the context of the **rebalancing** functions. This issue demonstrated here is about **quote minting** in the case of a negative PnL.\n> \n> I think it's justified to leave this issue on its own without the duplicate issues. The duped issues should be left as a separate issue (Please note that #434 does not mention the real impact of not being able to redeem fully).\n> \n> (https://github.com/sherlock-audit/2023-01-uxd-judging/issues/97 has also been considered a separate issue)\n\nYou've created a valid escalation for 25 USDC!\n\nTo remove the escalation from consideration: Delete your comment.\nTo change the amount you've staked on this escalation: Edit your comment **(do not create a new comment)**.\n\nYou may delete or edit your escalation comment anytime before the 48-hour escalation window closes. After that, the escalation becomes final.\n\n**hrishibhat**\n\nEscalation accepted\n\nAgreed that the issues is different from its dupes. \nSeparating from the rest of the issues #178, #262, #141 as they are considered as low together, since not updating `netAssetDeposits` on rebalance does not cause any real issues. \nAlso, issue #434 touches upon the issue partially, but does not fully describe the complete issue & its impact. Hence considering it a low. \n\n**sherlock-admin**\n\n> Escalation accepted\n> \n> Agreed that the issues is different from its dupes. \n> Separating from the rest of the issues #178, #262, #141 as they are considered as low together, since not updating `netAssetDeposits` on rebalance does not cause any real issues. \n> Also, issue #434 touches upon the issue partially, but does not fully describe the complete issue & its impact. Hence considering it a low. \n\nThis issue's escalations have been accepted!\n\nContestants' payouts and scores will be updated according to the changes made on this issue.",
+    "contest_id": "33",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/33",
+    "contest_prize_txt": "50000 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 4,
+    "github_link": "https://github.com/sherlock-audit/2023-01-uxd-judging/issues/338",
+    "id": "6266",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "berndartmueller"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Don't update state"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "58",
+    "protocol_name": "UXD Protocol",
+    "protocols_protocol": {
+      "name": "UXD Protocol",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Derivatives"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield Aggregator"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "m-8-redeeming-all-uxd-tokens-is-not-possible-if-some-have-been-minted-via-perp-quote-minting-sherlock-uxd-uxd-protocol-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "UXD",
+    "summary": "\nThis bug report is about the UXD tokens, which are redeemable tokens that can be minted via Perp quote minting. If some UXD tokens have been minted via Perp quote minting (i.e. USDC - due to negative PnL), rather than asset minting (i.e. WETH), redeeming all UXD tokens is not possible anymore due to not accounting for quote minting in the netAssetDeposits variable. \n\nThe Perp integration allows users to deposit assets and return the redeemable (UXD) amount that can be minted. Assets can be deposited in two ways: either assetToken or quoteToken. QuoteToken (i.e., USDC) can only be deposited if there's a negative PnL > amount to pay off the negative PnL. Depositing assetToken (i.e., WETH) increases the internal accounting variable netAssetDeposits, which is the amount of assetToken deposited minus the amount of assetToken withdrawn. Withdrawing assetToken decreases netAssetDeposits by the amount withdrawn. However, depositing quoteToken (if available) does not increase the netAssetDeposits variable. This leads to more UXD tokens being minted than assetToken deposited. Thus, redeeming all UXD tokens is not possible anymore if some UXD tokens have been minted via quote minting.\n\nThe impact of this bug is that UXD tokens can not be fully redeemed via the Perp depository if some have been minted via quote minting. The code snippet from the bug report shows how asset token deposits increase the internal accounting variable netAssetDeposits by the amount deposited, and how withdrawing asset tokens (i.e. WETH) decreases the internal accounting variable netAssetDeposits by the amount withdrawn, thus limiting the amount of redeemable UXD tokens to netAssetDeposits. Redeeming via quote tokens is disabled, leaving no other option than to redeem via assetToken.\n\nThe recommendation for this bug is to consider changing the internal accounting of netAssetDeposits to include quoteToken deposits. This bug was found by berndartmueller and was discussed with sherlock-admin and hrishibhat, who agreed that the issue is different from its dupes and accepted the escalation to remove it from consideration. Contestants' payouts and scores will be updated according",
+    "title": "M-8: Redeeming all UXD tokens is not possible if some have been minted via Perp quote minting"
+  }
+}

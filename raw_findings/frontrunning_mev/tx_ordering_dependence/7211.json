@@ -1,0 +1,104 @@
+{
+  "assignment": {
+    "category": "frontrunning_mev",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "frontrunning_mev.tx_ordering_dependence"
+    ],
+    "subcategory": "tx_ordering_dependence"
+  },
+  "finding": {
+    "auditfirm_id": "6",
+    "auditfirms_auditfirm": {
+      "logo_square": "spearbit_square.png",
+      "name": "Spearbit"
+    },
+    "bookmarked": false,
+    "content": "## Severity: Critical Risk  \n\n## Context  \n- `NomadFacet.sol#L99-L149`  \n- `BridgeRouter.sol#L176-L199`  \n- `BridgeRouter.sol#L347-L381`  \n\n## Description  \nThe `onReceive()` function does not verify the integrity of `transferId` against all other parameters. Although the `onlyBridgeRouter` modifier checks that the call originates from another BridgeRouter (assuming a correct configuration of the whitelist) to the `onReceive()` function, it does not check that the call originates from another Connext Diamond.\n\nThis allows anyone to send arbitrary data to `BridgeRouter.sendToHook()`, which is later interpreted as the `transferId` on Connext\u2019s `NomadFacet.sol` contract. This can be abused by a front-running attack as described in the following scenario:\n\n- **Alice** is a bridge user and makes an honest call to transfer funds over to the destination chain.  \n- **Bob** does not make a transfer but instead calls the `sendToHook()` function with the same `_extraData` but passes an `_amount` of `1 wei`.  \n- Both Alice and Bob have their tokens debited on the source chain and must wait for the Nomad protocol to optimistically verify incoming `TransferToHook` messages.  \n- Once the messages have been replicated onto the destination chain, Bob processes the message before Alice, causing `onReceive()` to be called on the same `transferId`.  \n- However, because `_amount` is not verified against the `transferId`, Alice receives significantly fewer tokens, and the `s.reconciledTransfers` mapping marks the transfer as reconciled. Hence, Alice has effectively lost all her tokens during an attempt to bridge them.  \n\n### Function: `onReceive()`\n```solidity\nfunction onReceive(\n  uint32, // _origin, not used\n  uint32, // _tokenDomain, not used\n  bytes32, // _tokenAddress, of canonical token, not used\n  address _localToken,\n  uint256 _amount,\n  bytes memory _extraData\n) external onlyBridgeRouter {\n  bytes32 transferId = bytes32(_extraData);\n  \n  // Ensure the transaction has not already been handled (i.e. previously reconciled).\n  if (s.reconciledTransfers[transferId]) {\n    revert NomadFacet__reconcile_alreadyReconciled();\n  }\n  \n  // Mark the transfer as reconciled.\n  s.reconciledTransfers[transferId] = true;\n}\n```\n> **Note:** The same issue exists with `_localToken`. As a result, a malicious user could perform the same attack by using a malicious token contract and transferring the same amount of tokens in the call to `sendToHook()`.  \n\n## Recommendation  \nVerify that the call originates from the Connext Diamond on the originator chain. In function `reconcile()`, verify that `transferId` is indeed a hash of the other parameters.  \n\n## Connext  \nSolved in PR 1630 and PR 1678.  \nAn extra audit for BridgeRouter is underway.  \n\n## Spearbit  \n> Note: The BridgeRouter and the interface to it has changed quite a lot during and after this audit. As it was out of scope for this audit, it is also important to conduct a separate review of that particular code, including the interface to Connext.  \nAcknowledged.",
+    "contest_id": "",
+    "contest_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Connext-Spearbit-Security-Review.pdf",
+    "contest_prize_txt": "",
+    "finders_count": 2,
+    "firm_logo_square": "spearbit_square.png",
+    "firm_name": "Spearbit",
+    "general_score": 5,
+    "github_link": "",
+    "id": "7211",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "0xLeastwood"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Jonah1005"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Validation"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Front-Running"
+        }
+      }
+    ],
+    "kind": "PDF",
+    "pdf_link": "https://solodit-bucket.s3.amazonaws.com/storage/reports/spearbit/Connext-Spearbit-Security-Review.pdf",
+    "pdf_page_from": 6,
+    "protocol_id": "72",
+    "protocol_name": "Connext",
+    "protocols_protocol": {
+      "name": "Connext",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Bridge"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "lack-of-transferid-verification-allows-an-attacker-to-front-run-bridge-transfers-spearbit-connext-pdf",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Connext-Spearbit-Security-Review.pdf",
+    "sponsor_link": "",
+    "sponsor_name": "",
+    "summary": "\nThis bug report is about the onReceive() function in NomadFacet.sol and BridgeRouter.sol contracts. The function does not properly verify the integrity of the transferId parameter against all other parameters. This could allow anyone to send arbitrary data to BridgeRouter.sendToHook(), which could be abused by a front-running attack.\n\nIn this attack, Alice is a bridge user who makes an honest call to transfer funds over to the destination chain. Bob does not make a transfer, but instead calls the sendToHook() function with the same _extraData but passes an _amount of 1 wei. Both Alice and Bob have their tokens debited on the source chain. Once the messages have been replicated onto the destination chain, Bob processes the message before Alice, causing onReceive() to be called on the same transferId. Because _amount is not verified against the transferId, Alice receives significantly less tokens and the s.reconciledTransfers mapping marks the transfer as reconciled. Hence, Alice has effectively lost all her tokens during an attempt to bridge them.\n\nThe same issue exists with _localToken, so a malicious user could perform the same attack by using a malicious token contract. Connext has solved this issue with Pull Requests 1630 and 1678. It is also important to conduct a separate review of that particular code, including the interface to Connext, and an extra audit for BridgeRouter is underway.",
+    "title": "Lack of transferId Verification Allows an Attacker to Front-Run Bridge Transfers"
+  }
+}

@@ -1,0 +1,61 @@
+{
+  "entry_id": "frontrunning_mev/tx_ordering_dependence#6950",
+  "category": "frontrunning_mev",
+  "subcategory": "tx_ordering_dependence",
+  "vulnerability_pattern": "Dual-Rate Share Pricing with Asynchronous Loss Realization",
+  "exploit_instance": {
+    "protocol": "Maple Finance",
+    "loss": "Deposited capital devaluation due to entry at inflated share price before loss realization",
+    "date": "",
+    "severity": "MEDIUM",
+    "entry_function": "deposit",
+    "steps": [
+      "Pool enters state with unrealizedLosses > 0 due to loan impairment or liquidation trigger, creating discrepancy between deposit and redemption pricing",
+      "User submits deposit transaction which calculates shares using totalAssets/totalSupply (ignoring unrealized losses)",
+      "Deposit executes minting shares at inflated price before losses are realized in totalAssets",
+      "Losses are subsequently realized via removeLoanImpairment or finishCollateralLiquidation, reducing totalAssets",
+      "Depositor's shares are now worth less than deposited assets, effectively absorbing the unrealized losses"
+    ],
+    "code_snippet": "Deposit pricing: totalAssets() / totalSupply; Redemption pricing: (totalAssets() - unrealizedLosses()) / totalSupply"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Pool has outstanding unrealizedLosses that have not yet been deducted from totalAssets",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Deposit transaction executes after unrealizedLosses increase but before loss realization updates totalAssets",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Deposit function is publicly callable without restrictions during loss states",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The deposit function calculates shares using totalAssets/totalSupply while redemption uses (totalAssets-unrealizedLosses)/totalSupply",
+    "When unrealizedLosses exist, there is a pricing discrepancy where deposits value shares higher than redemptions",
+    "This creates a window where new depositors enter at an inflated share price before losses are realized in totalAssets",
+    "If a deposit is front-run by an impairment transaction, the depositor receives shares based on pre-loss totalAssets but immediately holds shares worth post-loss value",
+    "This results in immediate unrealized loss for the depositor upon entry, violating the expectation of fair share pricing"
+  ],
+  "metadata": {
+    "solodit_id": "6950",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/MapleV2.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic",
+      "Front-Running",
+      "Vault"
+    ],
+    "ingested_at": "2026-02-19T00:39:59.322898+00:00",
+    "title": "Users depositing to a pool with unrealized losses will take on the losses",
+    "impact": "MEDIUM"
+  }
+}

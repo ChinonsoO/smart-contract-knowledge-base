@@ -1,0 +1,64 @@
+{
+  "entry_id": "dos/gas_limit#3308",
+  "category": "dos",
+  "subcategory": "gas_limit",
+  "vulnerability_pattern": "Unaccounted ETH inflates a governance/quorum parameter (e.g., total voting power) beyond claimable voting power, causing a permanent/long-lived governance softlock (gasless DoS) when an unpermissioned finalize/buy function can be called after external value is forcibly added.",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Governance softlock preventing proposals from passing; can lead to permanent loss of access to the acquired NFT (effectively burned/locked) if emergency execution is disabled or delayed recovery is required.",
+    "date": "2022-09",
+    "severity": "HIGH",
+    "entry_function": "BuyCrowdfund.sol#buy",
+    "steps": [
+      "Wait until the crowdfund is filled to just under the governance quorum/pass threshold based on claimable contributions.",
+      "Donate/force-send ETH to the crowdfund contract so it increases the final settled price without increasing claimable voting power.",
+      "Call the unpermissioned buy function to complete the purchase, causing totalVotingPower to be set to the inflated final price.",
+      "After party creation, proposals cannot reach the required votes because the extra voting power cannot be claimed, resulting in a softlocked party."
+    ],
+    "code_snippet": "totalVotingPower: _getFinalPrice().safeCastUint256ToUint96(),\n...\nfunction _getFinalPrice() internal override view returns (uint256) {\n    return settledPrice;\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "The buy/finalize function is callable by arbitrary addresses (not gated by membership/gatekeeper), even for private parties.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Party governance total voting power is derived from the final settled price (includes externally donated ETH) rather than strictly from total claimable contributions.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker can add ETH to the crowdfund contract (donation/forced ETH) without receiving corresponding claimable voting power.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attack is performed after contributions are near the pass threshold but before buy is executed/party is created so inflated totalVotingPower is locked in.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The system sets governance total voting power using the final price returned by an internal function, tying quorum math to a value that can be increased by extra ETH.",
+    "ETH donated/forced into the crowdfund increases the settled/final price but does not create additional claimable voting power for party members.",
+    "When buy is unpermissioned, an attacker can choose the timing to finalize the purchase right after inflating the settled price.",
+    "After party creation, the required votes to pass proposals reflect the inflated totalVotingPower, but members cannot claim votes for the donated ETH, so proposals cannot meet threshold and governance becomes stuck, potentially locking the NFT."
+  ],
+  "metadata": {
+    "solodit_id": "3308",
+    "source_link": "https://code4rena.com/reports/2022-09-party",
+    "quality_score": 5,
+    "tags": [
+      "DOS",
+      "Vote"
+    ],
+    "ingested_at": "2026-02-18T19:05:20.795701+00:00",
+    "title": "[H-07] Attacker can DOS private party by donating ETH then calling buy",
+    "impact": "HIGH"
+  }
+}

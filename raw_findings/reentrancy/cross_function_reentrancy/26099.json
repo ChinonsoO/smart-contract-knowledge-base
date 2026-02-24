@@ -1,0 +1,88 @@
+{
+  "assignment": {
+    "category": "reentrancy",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "reentrancy.cross_function_reentrancy"
+    ],
+    "subcategory": "cross_function_reentrancy"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\n`Virtual account` can perform external calls during the root chain execution process. If it calls `callOut` at the Arbitrum Branch Bridge Agent, the call `anyExecute` in Root Bridge Agent will be reentered. The call `lock` will not work if a user initiates the process on another branch chain. Call `_payExecutionGas` will not charge gas for the reentrancy call. Meanwhile, the storage variables `initialGas` and `userFeeInfo` will be deleted. As a result, no gas will be charged for the original call.\n\n### Proof of Concept\n\n    function anyExecute(bytes calldata data)\n        external\n        virtual\n        requiresExecutor\n        returns (bool success, bytes memory result)\n    {\n        uint256 _initialGas = gasleft();\n        uint24 fromChainId;\n        UserFeeInfo memory _userFeeInfo;\n\n        if (local`AnyCall`ExecutorAddress == msg.sender) {\n            initialGas = _initialGas;\n            (, uint256 _fromChainId) = _getContext();\n            fromChainId = _fromChainId.toUint24();\n\n            _userFeeInfo.depositedGas = _gasSwapIn(\n                uint256(uint128(bytes16(data[data.length - PARAMS_GAS_IN:data.length - PARAMS_GAS_OUT]))), fromChainId).toUint128();\n            _userFeeInfo.gasToBridgeOut = uint128(bytes16(data[data.length - PARAMS_GAS_OUT:data.length]));\n        } else {\n            fromChainId = localChainId;\n            _userFeeInfo.depositedGas = uint128(bytes16(data[data.length - 32:data.length - 16]));\n            _userFeeInfo.gasToBridgeOut = _userFeeInfo.depositedGas;\n        }\n\n        if (_userFeeInfo.depositedGas < _userFeeInfo.gasToBridgeOut) {\n            _forceRevert();\n            return (true, \"Not enough gas to bridge out\");\n        }\n\n        userFeeInfo = _userFeeInfo;\n\n        // execution part\n        ............\n\n        if (initialGas > 0) {\n            _payExecutionGas(userFeeInfo.depositedGas, userFeeInfo.gasToBridgeOut, _initialGas, fromChainId);\n        }\n    }\n\n<!---->\n\n    function _payExecutionGas(uint128 _depositedGas, uint128 _gasToBridgeOut, uint256 _initialGas, uint24 _fromChain) internal {\n        delete(initialGas);\n        delete(userFeeInfo);\n\n        if (_fromChain == localChainId) return;\n\n        uint256 availableGas = _depositedGas - _gasToBridgeOut;\n        uint256 minExecCost = tx.gasprice * (MIN_EXECUTION_OVERHEAD + _initialGas - gasleft());\n        if (minExecCost > availableGas) {\n            _forceRevert();\n            return;\n        }\n\n        _replenishGas(minExecCost);\n\n        accumulatedFees += availableGas - minExecCost;\n    }\n\nDuring the reentrancy call, `initialGas` will not be modified before the execution part; `_payExecutionGas` will be invoked, but it will directly return after deleting `initialGas` and `userFeeInfo`. As a result, after the execution part of the original call, `_payExecutionGas` will be passed, as `initialGas` is now zero.\n\n### Recommended Mitigation Steps\n\nStore `initialGas` and `userFeeInfo` in memory as local variables inside `anyExecute`.\n\n### Assessed type\n\nReentrancy\n\n**[Trust (judge) decreased severity to Medium](https://github.com/code-423n4/2023-05-maia-findings/issues/331#issuecomment-1649558092)**\n\n**[0xBugsy (Maia) confirmed](https://github.com/code-423n4/2023-05-maia-findings/issues/331#issuecomment-1650299437)**\n\n**[0xBugsy (Maia) commented](https://github.com/code-423n4/2023-05-maia-findings/issues/331#issuecomment-1658093666):**\n > We recognize the audit's findings on Anycall Gas Management. These will not be rectified due to the upcoming migration of this section to LayerZero.\n> \n\n***\n\n",
+    "contest_id": "242",
+    "contest_link": "https://code4rena.com/reports/2023-05-maia",
+    "contest_prize_txt": "$300,500 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 5,
+    "github_link": "https://github.com/code-423n4/2023-05-maia-findings/issues/331",
+    "id": "26099",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "xuwinnie"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Reentrancy"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "922",
+    "protocol_name": "Maia DAO Ecosystem",
+    "protocols_protocol": {
+      "name": "Maia DAO Ecosystem",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 202630.75
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 202630.75
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquidity manager"
+          },
+          "score": 202630.75
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Staking Pool"
+          },
+          "score": 202630.75
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-30-a-user-can-call-calloutsigned-without-paying-for-gas-by-reentering-anyexecute-with-virtual-account-code4rena-maia-dao-ecosystem-maia-dao-ecosystem-git",
+    "source_link": "https://code4rena.com/reports/2023-05-maia",
+    "sponsor_link": "",
+    "sponsor_name": "Maia DAO Ecosystem",
+    "summary": "\nThis bug report is about a reentrancy vulnerability in the root chain execution process of the virtual account. If the callOut is initiated at the Arbitrum Branch Bridge Agent, the call anyExecute in Root Bridge Agent will be reentered. This causes the lock call to not work if the user initiates the process on another branch chain. In addition, the call _payExecutionGas will not charge gas for the reentrancy call and the storage variables initialGas and userFeeInfo will be deleted. As a result, no gas will be charged for the original call.\n\nThe recommended mitigation step is to store initialGas and userFeeInfo in memory as local variables inside anyExecute. The severity of this bug has been decreased to Medium by the Trust (judge) and it has been confirmed by 0xBugsy (Maia). However, due to the upcoming migration of this section to LayerZero, it will not be rectified.",
+    "title": "[M-30] A user can call `callOutSigned` without paying for gas by reentering `anyExecute` with Virtual Account"
+  }
+}

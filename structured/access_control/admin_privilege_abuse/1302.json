@@ -1,0 +1,63 @@
+{
+  "entry_id": "access_control/admin_privilege_abuse#1302",
+  "category": "access_control",
+  "subcategory": "admin_privilege_abuse",
+  "vulnerability_pattern": "Privileged role can arbitrarily replace a trusted controller/strategy address, enabling immediate asset migration and subsequent unauthorized withdrawals via the new controller",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Drain of all ERC20 tokens held/available in the vault (up to full vault balance)",
+    "date": "unknown",
+    "severity": "HIGH",
+    "entry_function": "Vault.setController(address)",
+    "steps": [
+      "Owner calls setController() to set the controller to an attacker-controlled contract address.",
+      "During controller replacement, the previous controller is instructed to migrate assets to the new controller via controller.migrate(newController).",
+      "Attacker (as keeper if configured, otherwise any caller) calls utilize() to transfer the vault's available token balance to the attacker-controlled controller and trigger controller.earn().",
+      "Attacker withdraws/moves the received tokens out of the malicious controller to an external attacker address."
+    ],
+    "code_snippet": "function setController(address _controller) public override onlyOwner {\n    require(_controller != address(0), \"ERROR_ZERO_ADDRESS\");\n\n    if (address(controller) != address(0)) {\n        controller.migrate(address(_controller));\n        controller = IController(_controller);\n    } else {\n        controller = IController(_controller);\n    }\n\n    emit ControllerSet(_controller);\n}\n\nfunction utilize() external override returns (uint256 _amount) {\n    if (keeper != address(0)) {\n        require(msg.sender == keeper, \"ERROR_NOT_KEEPER\");\n    }\n    _amount = available();\n    if (_amount > 0) {\n        IERC20(token).safeTransfer(address(controller), _amount);\n        balance -= _amount;\n        controller.earn(address(token), _amount);\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Caller must be the vault owner to invoke setController() and point controller to an attacker-controlled address",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "To call utilize(), either keeper is unset (anyone can call) or attacker controls/impersonates the keeper if keeper is set",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Vault must have a non-zero available token balance so utilize() transfers meaningful funds",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "STATE",
+      "condition": "If an existing controller is set, controller.migrate(newController) must transfer/move assets to the new controller address",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "setController() is restricted to onlyOwner, so the owner can unilaterally choose any controller address, including a malicious one.",
+    "When a controller already exists, setController() calls controller.migrate(newController), creating a privileged asset-migration path to an arbitrary destination.",
+    "utilize() transfers the vault's entire available token balance to the current controller and then invokes controller.earn(), giving the controller custody/control over those funds.",
+    "If the controller is attacker-controlled, it can retain the transferred assets and provide withdrawal methods to move tokens to the attacker, effectively draining the vault."
+  ],
+  "metadata": {
+    "solodit_id": "1302",
+    "source_link": "https://code4rena.com/reports/2022-01-insure",
+    "quality_score": 5,
+    "tags": [
+      "Admin"
+    ],
+    "ingested_at": "2026-02-18T17:40:43.943412+00:00",
+    "title": "[H-09] Vault#setController() owner of the Vault contracts can drain funds from the Vault",
+    "impact": "HIGH"
+  }
+}

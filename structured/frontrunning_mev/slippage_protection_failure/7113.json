@@ -1,0 +1,58 @@
+{
+  "entry_id": "frontrunning_mev/slippage_protection_failure#7113",
+  "category": "frontrunning_mev",
+  "subcategory": "slippage_protection_failure",
+  "vulnerability_pattern": "Asymmetric Slippage Protection Failure on Liquidity Provision",
+  "exploit_instance": {
+    "protocol": "Cron Finance",
+    "loss": "Approximately 61.5% of deposit value (615,324 tokens in demonstrated scenario)",
+    "date": "N/A",
+    "severity": "HIGH",
+    "entry_function": "onJoinPool",
+    "steps": [
+      "Attacker monitors mempool for incoming liquidity addition transactions with significant token amounts",
+      "Attacker executes front-running swap to manipulate pool reserve ratio and distort the effective price",
+      "Victim's transaction executes, minting LP tokens based on the minimum of two input values relative to manipulated reserves, resulting in overpayment of one token",
+      "Attacker executes back-running swap to restore the original price ratio and extract the surplus value from the victim's imbalanced deposit"
+    ],
+    "code_snippet": "amountLP = Math.min(\n    _token0InU112.mul(supplyLP).divDown(_token0ReserveU112),\n    _token1InU112.mul(supplyLP).divDown(_token1ReserveU112)\n);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Pool liquidity reserves must be small enough relative to attacker capital to allow meaningful price manipulation",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Victim transaction must be pending in public mempool to allow sandwiching",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Cost of price manipulation (swap fees, slippage) must be less than profit extracted from victim's overpayment",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The pool calculates LP token mint amount using the minimum of the two token inputs relative to current reserves, assuming proportional contribution from the liquidity provider",
+    "When the price ratio shifts between transaction submission and execution, the user's deposit becomes non-proportional to the current reserves, but the contract accepts the full amounts without validation",
+    "An attacker can force this price movement by sandwiching the transaction with large swaps to temporarily distort the reserve ratio before and after the victim's deposit",
+    "The victim receives LP tokens calculated on the depreciated value of one side of their deposit, effectively donating excess tokens to the pool that become claimable by the attacker",
+    "The attacker captures this excess value by reversing their initial swap after the victim's deposit executes, realizing a net profit from the victim's loss"
+  ],
+  "metadata": {
+    "solodit_id": "7113",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/CronFinance-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Slippage"
+    ],
+    "ingested_at": "2026-02-19T00:23:18.228301+00:00",
+    "title": "Overpayment of one side of LP Pair onJoinPool due to sandwich or user error",
+    "impact": "HIGH"
+  }
+}

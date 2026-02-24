@@ -1,0 +1,59 @@
+{
+  "entry_id": "arithmetic/precision_loss#20908",
+  "category": "arithmetic",
+  "subcategory": "precision_loss",
+  "vulnerability_pattern": "Precision loss from inconsistent fixed-point decimal scaling when applying exponential/logarithmic math, causing small inputs to be treated as near-linear and producing mispriced outputs when converting between assets with different decimal granularities",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Auctions compute incorrect quote asset quantities due to mispriced component price curves when token decimals differ (e.g., 18dp -> 6dp), leading to trades at wrong prices and value leakage to counterparties.",
+    "date": "2023-06",
+    "severity": "MEDIUM",
+    "entry_function": "AuctionRebalanceModuleV1._calculateQuoteAssetQuantity (via exponential/logarithmic adapter getPrice output)",
+    "steps": [
+      "Configure an auction using an exponential/logarithmic price adapter where the component token has higher decimals than the quote token (e.g., 18dp component vs 6dp quote).",
+      "Adapter computes a price change using `scalingFactor * expWad(expArgument) - WAD` (or logarithmic equivalent) without rescaling `scalingFactor` to 1e18 and without applying `preciseMul`.",
+      "Because effective magnitudes are pushed into a lower-decimal domain, the exp/ln fixed-point functions operate in a regime where outputs approximate linear behavior for tiny WAD-relative inputs, producing a distorted curve.",
+      "The adapter returns a mis-scaled `_componentPrice`, and `_calculateQuoteAssetQuantity` multiplies it into a quote amount using `preciseMul/preciseMulCeil`, resulting in incorrect quote transferred during bids."
+    ],
+    "code_snippet": "function _calculateQuoteAssetQuantity(bool isSellAuction, uint256 _componentQuantity, uint256 _componentPrice) private pure returns (uint256) {\n    return isSellAuction ? _componentQuantity.preciseMulCeil(_componentPrice) : _componentQuantity.preciseMul(_componentPrice);\n}\n\nuint256 expExpression = uint256(FixedPointMathLib.expWad(expArgument));\nif (scalingFactor > type(uint256).max / expExpression) {\n    return _getBoundaryPrice(isDecreasing, maxPrice, minPrice);\n}\nuint256 priceChange = scalingFactor * expExpression - WAD;"
+  },
+  "constraints": [
+    {
+      "type": "ECONOMIC",
+      "condition": "The priced pair must involve assets with mismatched decimals such that the adapter parameters effectively operate at lower precision (e.g., higher-dp component sold for lower-dp quote).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "An auction must be active and using the exponential or logarithmic adapter implementation that multiplies `scalingFactor` directly (not via `preciseMul`) while relying on expWad/lnWad fixed-point math.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "Sufficient time buckets elapse to evaluate the curve (i.e., `timeBucket = _timeElapsed / bucketSize` progresses), so exp/ln computations influence price over time.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Quote quantity is computed as `componentQuantity * componentPrice / 1e18`, so the adapter-returned price must be correctly scaled as a fixed-point value consistent with `preciseMul` usage.",
+    "Exponential/logarithmic adapters compute `priceChange` by multiplying a scalar by `expWad/lnWad` results; if the scalar is not in WAD and not applied via `preciseMul`, unit/scale consistency breaks when targeting non-18dp price domains.",
+    "For very small WAD-relative inputs (e.g., 1e6 vs 1e18), expWad behaves as `exp(eps) ~ 1 + eps`, which appears linear at that resolution; if parameters are incorrectly kept at low magnitude, the intended curve shape collapses toward linear.",
+    "The resulting mispriced `_componentPrice` propagates into `_calculateQuoteAssetQuantity`, causing systematic over/under charging in quote asset amounts during auction execution, enabling economically adverse fills."
+  ],
+  "metadata": {
+    "solodit_id": "20908",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Assembly",
+      "Decimals",
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T18:00:11.941632+00:00",
+    "title": "M-5: Exponential and logarithmic price adapters will return incorrect pricing when moving from higher dp token to lower dp token",
+    "impact": "MEDIUM"
+  }
+}

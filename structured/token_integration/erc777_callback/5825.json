@@ -1,0 +1,59 @@
+{
+  "entry_id": "token_integration/erc777_callback#5825",
+  "category": "token_integration",
+  "subcategory": "erc777_callback",
+  "vulnerability_pattern": "erc777_tokensender_callback_reentrancy",
+  "exploit_instance": {
+    "protocol": "SIZE",
+    "loss": "Token theft from auction global pool via inflated auction balances",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "createAuction",
+    "steps": [
+      "Attacker registers their address as an ERC777TokensSender implementer in the ERC1820Registry",
+      "Attacker initiates createAuction with ERC777 token, triggering the tokensToSend hook during token transfer",
+      "In the tokensToSend callback, attacker re-enters createAuction before state updates complete",
+      "Multiple auctions are created with totalBaseAmounts summing to greater than actual tokens transferred"
+    ],
+    "code_snippet": "function tokensToSend(address operator, address from, address to, uint256 amount, bytes calldata userData, bytes calldata operatorData) external {\n    if(entry == 0){\n        entry += 1;\n        seller.createAuction(amount_cut_tax, ...);\n        return;\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must register as ERC777TokensSender implementer in ERC1820Registry",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Base token must implement ERC777 standard with transfer hooks",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Target function lacks reentrancy protection (no mutex or checks-effects-interactions pattern)",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "ERC777 tokens invoke registered hook contracts via ERC1820Registry during transfers",
+    "The createAuction function transfers tokens before establishing final state or checking reentrancy",
+    "During token transfer, the attacker's registered tokensToSend hook executes before the transfer completes",
+    "The hook re-enters createAuction, creating new auction entries while the original call is mid-execution",
+    "Sum of auction totalBaseAmounts exceeds contract token balance, allowing withdrawal of unbacked funds from global pool"
+  ],
+  "metadata": {
+    "solodit_id": "5825",
+    "source_link": "https://code4rena.com/reports/2022-11-size",
+    "quality_score": 5,
+    "tags": [
+      "ERC777",
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T03:32:26.536444+00:00",
+    "title": "[M-04] Auction created by ERC777 Tokens with tax can be stolen by re-entrancy attack",
+    "impact": "MEDIUM"
+  }
+}

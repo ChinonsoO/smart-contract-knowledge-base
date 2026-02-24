@@ -1,0 +1,57 @@
+{
+  "entry_id": "business_logic/incorrect_state_transition#6049",
+  "category": "business_logic",
+  "subcategory": "incorrect_state_transition",
+  "vulnerability_pattern": "Incorrect state transition where user/global accounting is finalized before validating that a distribution path exists, allowing misconfiguration to advance claim state without transferring rewards",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Users (including compounding vaults acting as users) can have claim accounting reset while receiving zero tokens, effectively forfeiting accrued rewards when reward token configuration mismatches the actual harvested tokens",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "PirexRewards.claim",
+    "steps": [
+      "Owner misconfigures the reward token list for a producer (removes a real reward token, adds an unsupported token, or empties the list).",
+      "A user calls the claim function, which harvests/records rewards into internal per-token rewardStates keyed by the harvested token addresses.",
+      "The claim function then reads the owner-configured reward token array and sets the user's rewards accumulator to 0 before attempting transfers.",
+      "Because the configured list does not include the actual harvested tokens (or is empty), the distribution loop sends nothing, yet the claim completes and emits a success event, leaving the user unable to later claim the missed rewards."
+    ],
+    "code_snippet": "ERC20[] memory rewardTokens = p.rewardTokens;\nuint256 rLen = rewardTokens.length;\n\n// User reward state cleared before ensuring any transfer occurs\np.userStates[user].rewards = 0;\n\nfor (uint256 i; i < rLen; ++i) {\n    ERC20 rewardToken = rewardTokens[i];\n    uint256 rewardState = p.rewardStates[rewardToken];\n    uint256 amount = (rewardState * userRewards) / globalRewards;\n\n    if (amount != 0) {\n        p.rewardStates[rewardToken] = rewardState - amount;\n        producer.claimUserReward(address(rewardToken), amount, recipient);\n    }\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Owner (or privileged role) can add/remove reward tokens for a producer, causing the configured reward token list to diverge from the actually harvested/recorded tokens.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Claim logic clears the user's claimable reward state (sets rewards to 0) before verifying at least one reward token was successfully distributed.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The set of tokens used for accounting/recording harvested rewards can differ from the set of tokens iterated for payout, enabling a no-op distribution loop without reverting.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The system has two sources of truth for reward tokens: a fixed list used when harvesting/recording and a mutable, owner-managed list used when distributing.",
+    "During claim, rewards are first harvested and credited into per-token rewardStates keyed by the harvested token addresses.",
+    "The claim function then reads the mutable token list and resets the user's rewards accumulator to 0 before attempting any transfers, creating an incorrect state transition if transfers do not occur.",
+    "If the mutable list omits real reward tokens, includes unsupported tokens, or is empty, the payout loop transfers nothing but the user's state remains cleared and the function does not revert, resulting in lost rewards."
+  ],
+  "metadata": {
+    "solodit_id": "6049",
+    "source_link": "https://code4rena.com/reports/2022-11-redactedcartel",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T18:30:25.316959+00:00",
+    "title": "[M-12] Reward tokens mismanagement can cause users losing rewards",
+    "impact": "MEDIUM"
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "entry_id": "business_logic/incorrect_state_transition#26100",
+  "category": "business_logic",
+  "subcategory": "incorrect_state_transition",
+  "vulnerability_pattern": "Incorrect state transition in accounting where a prepaid execution budget is marked as fully settled (fees/transfer) without reserving required fallback budget, enabling the same deposit to be consumed by both the primary execution path and the fallback path (double-spend of prepaid gas).",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Insolvency via double-spending of a single deposited gas budget: either drains escrowed wrapped-native balance (port) on the destination chain during fallback withdrawal, or exhausts the cross-chain fallback budget, causing budget shortfall.",
+    "date": "2023-05",
+    "severity": "MEDIUM",
+    "entry_function": "_payExecutionGas(...) / _payFallbackGas(...)",
+    "steps": [
+      "User initiates a cross-chain action supplying a single deposited gas amount intended to cover both execution and potential fallback.",
+      "On the execution path, the system replenishes execution gas and then treats remaining deposited gas as surplus (fees or recipient payout), effectively finalizing the deposit without reserving fallback gas.",
+      "The remote execution fails or returns false without a forced revert, so the fallback path is still eligible to run.",
+      "On fallback, the system withdraws/consumes additional gas funds (from escrow/budget) even though the original deposit has already been fully accounted for, resulting in double-spend and insolvency/shortfall."
+    ],
+    "code_snippet": "// Root execution gas accounting\nuint256 availableGas = _depositedGas - _gasToBridgeOut;\nuint256 minExecCost = tx.gasprice * (MIN_EXECUTION_OVERHEAD + _initialGas - gasleft());\nif (minExecCost > availableGas) { _forceRevert(); return; }\n_replenishGas(minExecCost);\naccumulatedFees += availableGas - minExecCost;\n\n// Branch fallback gas payment\nIPort(localPortAddress).withdraw(address(this), address(wrappedNativeToken), minExecCost);\nwrappedNativeToken.withdraw(minExecCost);\n_replenishGas(minExecCost);\n\n// Branch execution sends remainder away\n_replenishGas(minExecCost);\nSafeTransferLib.safeTransferETH(_recipient, gasRemaining - minExecCost);\n\n// Root fallback reduces settlement gasToBridgeOut\nuint256 minExecCost = tx.gasprice * (MIN_FALLBACK_RESERVE + _initialGas - gasleft());\nif (minExecCost > getSettlement[_settlementNonce].gasToBridgeOut) { _forceRevert(); return; }\ngetSettlement[_settlementNonce].gasToBridgeOut -= minExecCost.toUint128();"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "A single deposited gas budget is used for a cross-chain action where both primary execution and fallback are possible, and the accounting marks leftover as fees/recipient transfer before definitively precluding fallback spending.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Fallback can be invoked after a non-force-reverted failed/false execution outcome, allowing both execution charging and fallback charging to occur for the same logical message/deposit.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "There exists an external pool/escrow (e.g., wrapped native held by a port) or a shared budget that funds fallback withdrawals/replenishment; if underfunded, the system becomes insolvent or reverts.",
+      "required": false,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Primary execution gas payment replenishes gas and then treats remaining deposited amount as surplus (fees) or transfers it away, consuming the full deposit from an accounting perspective.",
+    "Fallback gas payment is sourced separately (withdrawal from escrow/budget) and does not require that an unspent portion of the original deposit remains reserved specifically for fallback.",
+    "If execution can fail without a forced revert, both execution charging and fallback charging can happen for the same message, creating an incorrect state transition from 'budget reserved' to 'budget finalized' too early.",
+    "This mismatch allows the same deposited budget to be effectively spent twice, producing insolvency in the funding pool (wrapped-native escrow) or a deficit in the fallback budget configuration."
+  ],
+  "metadata": {
+    "solodit_id": "26100",
+    "source_link": "https://code4rena.com/reports/2023-05-maia",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic"
+    ],
+    "ingested_at": "2026-02-18T18:27:32.522311+00:00",
+    "title": "[M-31] Incorrect accounting logic for `fallback` gas will lead to insolvency",
+    "impact": "MEDIUM"
+  }
+}

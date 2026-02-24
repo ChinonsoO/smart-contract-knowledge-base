@@ -1,0 +1,59 @@
+{
+  "entry_id": "frontrunning_mev/sandwich_attack#8715",
+  "category": "frontrunning_mev",
+  "subcategory": "sandwich_attack",
+  "vulnerability_pattern": "Oracle Update Sandwich Attack",
+  "exploit_instance": {
+    "protocol": "Olympus",
+    "loss": "Arbitrage profit extraction via repeated vault manipulation",
+    "date": "2023-03",
+    "severity": "HIGH",
+    "entry_function": "withdraw",
+    "steps": [
+      "Attacker manipulates AMM pool price to match the pre-update oracle price by executing a large swap",
+      "Attacker deposits liquidity into the vault at the manipulated price, front-running the oracle update transaction",
+      "Oracle update executes, changing the reference price to reflect the post-manipulation market value",
+      "Attacker withdraws liquidity from the vault, receiving the full expected amount calculated based on the new oracle price and capturing the arbitrage spread"
+    ],
+    "code_snippet": "uint256 wstethOhmPrice = manager.getTknOhmPrice();\nuint256 expectedWstethAmountOut = (ohmAmountOut * wstethOhmPrice) / _OHM_DECIMALS;\nuint256 wstethToReturn = wstethAmountOut > expectedWstethAmountOut\n    ? expectedWstethAmountOut\n    : wstethAmountOut;\nif (wstethAmountOut > wstethToReturn)\n    wsteth.safeTransfer(TRSRY(), wstethAmountOut - wstethToReturn);"
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "Oracle update transaction must be pending in mempool with predictable price deviation threshold (e.g., 0.5%) triggering the update",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must possess sufficient capital to move AMM pool price to match the pre-update oracle threshold",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "AMM pool liquidity must be manipulable such that single transactions can significantly alter price ratios",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The vault implements arbitrage protection by comparing actual output amounts against expected values calculated using current oracle prices",
+    "Oracle updates are threshold-based and occur only after price deviations exceed a specific tolerance, creating a predictable update window",
+    "An attacker can predict the upcoming oracle price based on the threshold and manipulate the AMM pool to match the pre-update price before the update executes",
+    "By sandwiching the oracle update transaction, the attacker ensures the vault's protection mechanism uses the old price for entry and the new price for exit calculations",
+    "This temporal manipulation bypasses the arbitrage protection, allowing the attacker to extract value from the price discrepancy between the manipulated pool state and the updated oracle reference"
+  ],
+  "metadata": {
+    "solodit_id": "8715",
+    "source_link": "https://github.com/sherlock-audit/2023-03-olympus-judging/issues/1",
+    "quality_score": 5,
+    "tags": [
+      "Oracle",
+      "Sandwich Attack"
+    ],
+    "ingested_at": "2026-02-19T00:16:41.933310+00:00",
+    "title": "H-1: Adversary can sandwich oracle updates to exploit vault",
+    "impact": "HIGH"
+  }
+}

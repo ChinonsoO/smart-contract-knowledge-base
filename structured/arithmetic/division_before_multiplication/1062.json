@@ -1,0 +1,58 @@
+{
+  "entry_id": "arithmetic/division_before_multiplication#1062",
+  "category": "arithmetic",
+  "subcategory": "division_before_multiplication",
+  "vulnerability_pattern": "Division before multiplication with a mismatched orientation flag causes inverted arithmetic scaling and incorrect unit conversion results",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Incorrect market depth/liquidity computation (inverted) leading to wrong downstream market cap and related economic logic outputs",
+    "date": "unknown",
+    "severity": "HIGH",
+    "entry_function": "OverlayV1UniswapV3Market.fetchPricePoint",
+    "steps": [
+      "Deploy/configure a system where the reference feed pool (used to set the orientation flag) and the market feed pool (used to source liquidity/price) have ETH/WETH in opposite token0/token1 positions.",
+      "Call fetchPricePoint so it reads liquidity from marketFeed.observe(...) but chooses the liquidity conversion branch based on ethIs0 derived from a different pool.",
+      "The function applies either (liquidity << 96) / sqrtPrice or liquidity * sqrtPrice / X96 with the wrong branch, effectively inverting the intended conversion and producing an incorrect marketLiquidity value in ETH terms.",
+      "Any consumer (e.g., depth/market cap logic) that relies on the returned liquidity/depth uses the wrong value, impacting business logic and economic calculations."
+    ],
+    "code_snippet": "ethIs0 = IUniswapV3Pool(_ovlFeed).token0() == _eth;\n\n( _ticks, _liqs ) = IUniswapV3Pool(marketFeed).observe(_secondsAgo);\n_marketLiquidity = ethIs0\n    ? ( uint256(_liquidity) << 96 ) / _sqrtPrice\n    : FullMath.mulDiv(uint256(_liquidity), _sqrtPrice, X96);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "ovlFeed and marketFeed must have different ETH/WETH token ordering (ETH is token0 in one pool and token1 in the other)",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "An external caller can invoke the code path that triggers fetchPricePoint indirectly (e.g., via depth/market cap queries) without needing privileged permissions",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Downstream protocol logic must rely on the computed depth/liquidity (e.g., for market cap or risk parameters) such that a wrong value has meaningful impact",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The function converts Uniswap V3 liquidity into an ETH-denominated liquidity using one of two formulas selected by a boolean orientation flag.",
+    "The orientation flag (ethIs0) is derived from the token0 position in a different pool (ovlFeed) than the pool providing liquidity/price (marketFeed).",
+    "If the token ordering differs between these pools, the selected formula is the reciprocal of what is needed, so the arithmetic applies division-before-multiplication (or the opposite) under the wrong assumption and yields an inverted/scaled incorrect result.",
+    "Because this liquidity/depth feeds into other business logic (e.g., depth() and market cap computation), the error propagates and causes incorrect economic outputs."
+  ],
+  "metadata": {
+    "solodit_id": "1062",
+    "source_link": "https://code4rena.com/reports/2021-11-overlay",
+    "quality_score": 4,
+    "tags": [
+      "Business Logic",
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T17:50:34.956695+00:00",
+    "title": "[H-01] OverlayV1UniswapV3Market computes wrong market liquidity",
+    "impact": "HIGH"
+  }
+}

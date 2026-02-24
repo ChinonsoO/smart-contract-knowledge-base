@@ -1,0 +1,57 @@
+{
+  "entry_id": "arithmetic/precision_loss#6262",
+  "category": "arithmetic",
+  "subcategory": "precision_loss",
+  "vulnerability_pattern": "Decimal normalization mismatch between internal 18-decimal accounting and external token/vault native decimals causing precision loss and incorrect transfer amounts",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Protocol funds can be lost due to over/under-withdrawals or failed operations; may also cause reverts from insufficient allowance/balance when amounts are scaled incorrectly",
+    "date": "2023-01",
+    "severity": "MEDIUM",
+    "entry_function": "_rebalanceNegativePnlWithSwap",
+    "steps": [
+      "Protocol computes trade amounts via an internal function that returns values normalized to 18 decimals (e.g., baseAmount and quoteAmount).",
+      "The contract calls vault.withdraw(assetToken, baseAmount) and/or vault.deposit(quoteToken, quoteAmount) using these 18-decimal amounts without converting to the token's native decimals (e.g., USDC 6 decimals).",
+      "The vault interprets the provided amount as native token units, leading to withdrawing/depositing an incorrect magnitude (precision loss by decimal scaling).",
+      "The incorrect magnitude can cause loss of funds (wrong amount moved) or revert due to insufficient allowance/balance, breaking rebalancing flows."
+    ],
+    "code_snippet": "vault.withdraw(assetToken, baseAmount);\n...\nvault.deposit(quoteToken, quoteAmount);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "At least one involved token uses non-18 decimals (e.g., 6 or 8), while internal calculations/output amounts are 18-decimal normalized",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The vault's deposit/withdraw API expects raw token-unit amounts (native decimals) and does not perform normalization internally",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Sufficient balances/allowances exist such that the mis-scaled amount can be executed; otherwise the call reverts and causes denial of service for rebalancing",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Vault deposit/withdraw functions require amounts expressed in the token's native decimals, as shown by the contract's normal deposit path using the token amount directly.",
+    "The rebalancing path obtains baseAmount/quoteAmount from an internal trade placement function that returns amounts normalized to 18 decimals.",
+    "Passing 18-decimal amounts into a function expecting native-decimal units creates a scale mismatch (precision loss), making the vault transfer an incorrect magnitude.",
+    "Incorrect magnitude transfers can directly move too many/few tokens or cause reverts from insufficient allowance/balance, leading to fund loss or broken functionality."
+  ],
+  "metadata": {
+    "solodit_id": "6262",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 4,
+    "tags": [
+      "Decimals"
+    ],
+    "ingested_at": "2026-02-18T18:06:09.282839+00:00",
+    "title": "M-4: Deposit and withdraw to the vault with the wrong decimals of amount in contract `PerpDepository`",
+    "impact": "MEDIUM"
+  }
+}

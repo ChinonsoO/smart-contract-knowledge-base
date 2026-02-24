@@ -1,0 +1,58 @@
+{
+  "entry_id": "governance/veto_bypass#3589",
+  "category": "governance",
+  "subcategory": "veto_bypass",
+  "vulnerability_pattern": "Double Counting in Delegation Accounting",
+  "exploit_instance": {
+    "protocol": "FrankenDAO",
+    "loss": "None reported",
+    "date": "2022-11",
+    "severity": "HIGH",
+    "entry_function": "delegate",
+    "steps": [
+      "User delegates voting power to an external address, triggering removal of their community voting power from the total",
+      "User retains partial token voting power or the delegatee already possesses voting power",
+      "User subsequently delegates back to themselves, triggering addition of community voting power without checking if already counted",
+      "Total community voting power becomes corrupted through double-counting or incorrect subtraction"
+    ],
+    "code_snippet": "    tokenVotingPower[currentDelegate] -= amount;\n    tokenVotingPower[_delegatee] += amount; \n\n    // If a user is delegating back to themselves, they regain their community voting power, so adjust totals up\n    if (_delegator == _delegatee) {\n      _updateTotalCommunityVotingPower(_delegator, true);\n\n    // If a user delegates away their votes, they forfeit their community voting power, so adjust totals down\n    } else if (currentDelegate == _delegator) {\n      _updateTotalCommunityVotingPower(_delegator, false);\n    }"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Delegator must possess non-zero token voting power",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Delegation operation transitions between self-delegation and external delegation",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Any address can invoke the delegation function",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The contract tracks global totalCommunityVotingPower separately from individual tokenVotingPower balances",
+    "When delegation occurs, the logic updates individual balances but applies global total updates based solely on delegation direction",
+    "The conditional checks only verify if delegator equals delegatee or if currentDelegate equals delegator, without checking existing balance states",
+    "This permits double-counting when adding power that was never removed, or removing power that still exists due to partial delegations",
+    "The corrupted total affects governance mechanisms relying on accurate voting power calculations"
+  ],
+  "metadata": {
+    "solodit_id": "3589",
+    "source_link": "https://github.com/sherlock-audit/2022-11-frankendao-judging/issues/91",
+    "quality_score": 4,
+    "tags": [
+      "DAO"
+    ],
+    "ingested_at": "2026-02-19T00:53:34.334246+00:00",
+    "title": "H-1: The total community voting power is updated incorrectly when a user delegates.",
+    "impact": "HIGH"
+  }
+}

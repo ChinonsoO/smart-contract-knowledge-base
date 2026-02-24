@@ -1,0 +1,109 @@
+{
+  "assignment": {
+    "category": "arithmetic",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "arithmetic.division_before_multiplication"
+    ],
+    "subcategory": "division_before_multiplication"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "_Submitted by berndartmueller, also found by 0x52, hyh, and Ruhum_\n\nThe `JBPayoutRedemptionPaymentTerminal._feeAmount` function is used to calculate the fee based on a given `_amount`, a fee rate `_fee` and an optional discount `_feeDiscount`.\n\nHowever, the current implementation calculates the fee in a way that leads to inaccuracy and to fewer fees being paid than anticipated by the protocol.\n\n### Proof of Concept\n\n[JBPayoutRedemptionPaymentTerminal.\\_feeAmount](https://github.com/jbx-protocol/juice-contracts-v2-code4rena/blob/828bf2f3e719873daa08081cfa0d0a6deaa5ace5/contracts/abstract/JBPayoutRedemptionPaymentTerminal.sol#L1446-L1451)\n\n```solidity\nfunction _feeAmount(\n    uint256 _amount,\n    uint256 _fee,\n    uint256 _feeDiscount\n  ) internal pure returns (uint256) {\n    // Calculate the discounted fee.\n    uint256 _discountedFee = _fee -\n      PRBMath.mulDiv(_fee, _feeDiscount, JBConstants.MAX_FEE_DISCOUNT);\n\n    // The amount of tokens from the `_amount` to pay as a fee.\n    return\n      _amount - PRBMath.mulDiv(_amount, JBConstants.MAX_FEE, _discountedFee + JBConstants.MAX_FEE);\n  }\n```\n\n**Example:**\n\nGiven the following (don't mind the floating point arithmetic, this is only for simplicity. The issues still applies with integer arithmetic and higher decimal precision):\n\n*   `amount` - 1000\n*   `fee` - 5 (5%)\n*   `feeDiscount` - 10 (10%)\n*   `MAX_FEE_DISCOUNT` - 100\n*   `MAX_FEE` - 100\n\n$discountedFee = fee - {{fee \\ast feeDiscount} \\over MAX_FEE_DISCOUNT}$\\\n$discountedFee = 5 - {{5 \\ast 10} \\over 100}$\\\n$discountedFee = 4.5$\n\nCalculating the fee amount based on the discounted fee of $4.5$:\n\n$fee\\_{Amount} = amount - {{amount \\ast MAX_FEE} \\over {discountedFee + MAX_FEE}}$\\\n$fee\\_{Amount} = 1000 - {{1000 \\ast 100} \\over {4.5 + 100}}$\\\n$fee\\_{Amount} = 1000 - 956.93779904$\\\n$fee\\_{Amount} = 43.06220096$\n\nThe calculated and wrong fee amount is `~43`, instead, it should be `45`. The issue comes from dividing by `_discountedFee + JBConstants.MAX_FEE`.\n\n**Now the correct way:**\n\nI omitted the `discountedFee` calculation as this formula is correct.\n\n$fee\\_{Amount} = {{amount \\ast discountedFee} \\over {MAX_FEE}}$\\\n$fee\\_{Amount} = {{1000 \\ast 4.5} \\over {100}}$\\\n$fee\\_{Amount} = 45$\n\n### Recommended Mitigation Steps\n\nFix the discounted fee calculation by adjusting the formula to:\n\n$fee\\_{Amount} = amount \\ast {fee - fee \\ast {discount \\over MAX\\_{FEE_DISCOUNT}} \\over MAX\\_{FEE}}$\n\nIn Solidity:\n\n```solidity\nfunction _feeAmount(\n    uint256 _amount,\n    uint256 _fee,\n    uint256 _feeDiscount\n) internal pure returns (uint256) {\n    // Calculate the discounted fee.\n    uint256 _discountedFee = _fee -\n      PRBMath.mulDiv(_fee, _feeDiscount, JBConstants.MAX_FEE_DISCOUNT);\n\n    // The amount of tokens from the `_amount` to pay as a fee.\n    return PRBMath.mulDiv(_amount, _discountedFee, JBConstants.MAX_FEE);\n}\n```\n\n**[mejango (Juicebox) acknowledged](https://github.com/code-423n4/2022-07-juicebox-findings/issues/275)** \n\n**[jack-the-pug (judge) commented](https://github.com/code-423n4/2022-07-juicebox-findings/issues/275#issuecomment-1193219669):**\n > Great job! One of the best write-ups I have ever seen, simple and clean.\n >\n > Here is a trophy for you: \ud83c\udfc6\n\n\n\n***\n\n",
+    "contest_id": "143",
+    "contest_link": "https://code4rena.com/contests/2022-07-juicebox-v2-contest",
+    "contest_prize_txt": "$75,000 USDC",
+    "finders_count": 4,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 3,
+    "github_link": "https://github.com/code-423n4/2022-07-juicebox-findings/issues/275",
+    "id": "2963",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "berndartmueller"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "hyh"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0x52"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Ruhum"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Wrong Math"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "189",
+    "protocol_name": "Juicebox",
+    "protocols_protocol": {
+      "name": "Juicebox",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Bridge"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "m-05-discounted-fee-calculation-is-imprecise-and-calculates-less-fees-than-anticipated-code4rena-juicebox-juicebox-v2-contest-git",
+    "source_link": "https://code4rena.com/reports/2022-07-juicebox",
+    "sponsor_link": "https://twitter.com/juiceboxETH",
+    "sponsor_name": "Juicebox",
+    "summary": "\nA bug has been discovered in the JBPayoutRedemptionPaymentTerminal._feeAmount function used to calculate the fee based on a given amount, a fee rate, and an optional discount. The current implementation calculates the fee in a way that leads to inaccuracy and to fewer fees being paid than anticipated by the protocol. \n\nThe example given is:\n\n- `amount` - 1000\n- `fee` - 5 (5%)\n- `feeDiscount` - 10 (10%)\n- `MAX_FEE_DISCOUNT` - 100\n- `MAX_FEE` - 100\n\nThe wrong fee amount calculated is `~43`, instead, it should be `45`. The issue comes from dividing by `_discountedFee + JBConstants.MAX_FEE`.\n\nThe recommended mitigation steps to fix the discounted fee calculation is to adjust the formula to:\n\n$fee_{Amount} = amount \\ast {fee - fee \\ast {discount \\over MAX_{FEE\\_DISCOUNT}} \\over MAX_{FEE}}$\n\nThe manual review was used to identify the bug.",
+    "title": "[M-05] Discounted fee calculation is imprecise and calculates less fees than anticipated"
+  }
+}

@@ -1,0 +1,68 @@
+{
+  "entry_id": "reentrancy/cross_contract_reentrancy#6203",
+  "category": "reentrancy",
+  "subcategory": "cross_contract_reentrancy",
+  "vulnerability_pattern": "cross_function_reentrancy_via_erc721_callback",
+  "exploit_instance": {
+    "protocol": "Backed Protocol",
+    "loss": "100k USD equivalent",
+    "date": "N/A",
+    "severity": "HIGH",
+    "entry_function": "removeCollateral",
+    "steps": [
+      "Attacker deposits multiple NFTs (>=7) as collateral and borrows maximum debt at 50% LTV",
+      "Attacker initiates removal of first NFT, triggering onERC721Received callback before vault state updates complete",
+      "During callback, attacker recursively removes remaining collateral NFTs one by one",
+      "After removing 9 of 10 NFTs, attacker starts liquidation auction for the final NFT while vault shows only 1 collateral but full debt",
+      "Attacker immediately purchases own auctioned NFT at 3x oracle price (150k)",
+      "Purchase function wipes remaining debt (115k) due to isLastCollateral check and _reduceDebtWithoutBurn call",
+      "Control returns to original removeCollateral calls which pass debt validation checks because debt was zeroed to 0"
+    ],
+    "code_snippet": "collateralArr[i].addr.safeTransferFrom(address(this), sendTo, collateralArr[i].id); // triggers callback before state update"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Vault must contain at least 7 collateral NFTs such that total borrowed amount exceeds 3x the price of a single NFT",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must control a contract implementing onERC721Received to handle reentrant callbacks",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Liquidation auction start price must be set to 3x oracle price creating a spread between debt and purchase cost",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Protocol must not update debt cache between reentrant function calls",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The removeCollateral function uses safeTransferFrom which invokes the receiver's onERC721Received hook before completing state updates to vault collateral count",
+    "This allows reentrancy into protocol functions while the vault appears to have more collateral backing the debt than actually held on contract",
+    "During reentrancy, the attacker can start a liquidation auction for the final NFT while debt remains constant but collateral count drops to 1, making the vault eligible for liquidation",
+    "Purchasing the auctioned NFT with isLastCollateral=true triggers _reduceDebtWithoutBurn which writes off the remaining debt as unrecoverable",
+    "Upon returning to the original call stack, the debt checks in removeCollateral pass because the global debt was zeroed during the nested purchase call"
+  ],
+  "metadata": {
+    "solodit_id": "6203",
+    "source_link": "https://code4rena.com/reports/2022-12-backed",
+    "quality_score": 5,
+    "tags": [
+      "NFT",
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:32:40.741182+00:00",
+    "title": "[H-02] Stealing fund by applying reentrancy attack on removeCollateral, startLiquidationAuction, and purchaseLiquidationAuctionNFT",
+    "impact": "HIGH"
+  }
+}

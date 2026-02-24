@@ -1,0 +1,57 @@
+{
+  "entry_id": "arithmetic/division_before_multiplication#3629",
+  "category": "arithmetic",
+  "subcategory": "division_before_multiplication",
+  "vulnerability_pattern": "Division performed before full fee normalization causes rounding/miscalculation in arithmetic that should apply a proportional fee formula",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Protocol under-collects settlement fees; traders obtain a larger-than-intended position size for the same fee payment (e.g., pays 100 USDC fee but receives ~192 USDC-equivalent amount instead of ~160 in the example).",
+    "date": "2022-11",
+    "severity": "MEDIUM",
+    "entry_function": "checkParams(OptionParams)",
+    "steps": [
+      "User supplies OptionParams such that totalFee is non-zero and within per-tx fee limits, producing newFee.",
+      "Contract computes unitFee via _fees(10**decimals(), settlementFeePercentage), where total = premium + settlementFee.",
+      "Contract computes amount = (newFee * 10**decimals()) / unitFee, effectively dividing by (0.5 + sf) instead of using the correct inverse-fee formula, inflating amount for the same fee.",
+      "User receives an oversized amount/position relative to fees paid, leading to fee shortfall for the protocol over time."
+    ],
+    "code_snippet": "        (uint256 unitFee, , ) = _fees(10**decimals(), settlementFeePercentage);\n        amount = (newFee * 10**decimals()) / unitFee;\n\n    function _fees(uint256 amount, uint256 settlementFeePercentage)\n        internal\n        pure\n        returns (\n            uint256 total,\n            uint256 settlementFee,\n            uint256 premium\n        )\n    {\n        premium = amount / 2;\n        settlementFee = (amount * settlementFeePercentage) / 1e4;\n        total = settlementFee + premium;\n    }"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Fee cap logic must not reduce newFee to zero (i.e., min(optionParams.totalFee, maxPerTxnFee) > 0) so that the incorrect amount computation has effect.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Caller must be able to invoke the quoting/parameter-check flow that uses checkParams (any external user interacting with the option purchase path).",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Settlement fee percentage is non-zero (or sufficiently large) so the difference between intended and computed amount is meaningful; higher sf amplifies the mispricing.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The contract derives unitFee by calling _fees on a base amount of 10**decimals, where total = amount/2 + (amount*sf)/1e4.",
+    "It then computes amount by scaling newFee and dividing by unitFee, which effectively treats unitFee as a simple linear price per unit without inverting the intended fee relationship.",
+    "Because the premium component is fixed at 50% of amount, the correct formula should solve for amount given total_fee, yielding amount = total_fee * 10000 / (5000 + sf) (or equivalently total_fee = (5000*amount)/(10000 - sf) depending on how sf is defined/applied).",
+    "Using amount = newFee * base / unitFee produces an inflated amount (example: 100e6/520000 \u2248 192) versus the intended result (\u2248160), so the protocol systematically under-collects fees relative to position sizes."
+  ],
+  "metadata": {
+    "solodit_id": "3629",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 4,
+    "tags": [
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T17:55:02.414324+00:00",
+    "title": "M-3: The `_fee()` function is wrongly implemented in the code",
+    "impact": "MEDIUM"
+  }
+}

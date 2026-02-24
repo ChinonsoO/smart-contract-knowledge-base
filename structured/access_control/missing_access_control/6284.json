@@ -1,0 +1,64 @@
+{
+  "entry_id": "access_control/missing_access_control#6284",
+  "category": "access_control",
+  "subcategory": "missing_access_control",
+  "vulnerability_pattern": "Missing state validation on proportional accounting allows zero-effect updates due to integer rounding, enabling repeated partial repayments that desynchronize related state variables and later cause arithmetic underflow/reverts in dependent flows.",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Denial of service: `roll` can be made to revert due to underflow in `newCollateral`, preventing loan rolling/extension.",
+    "date": "2023-01",
+    "severity": "MEDIUM",
+    "entry_function": "repay(uint256 loanID, uint256 repaid)",
+    "steps": [
+      "Select a loan where collateral and debt token decimals (or magnitudes) make `loan.collateral * repaid / loan.amount` round down to 0 for small `repaid` values.",
+      "Call `repay(loanID, repaid)` with a very small `repaid` such that `decollateralized == 0`, decreasing `loan.amount` while leaving `loan.collateral` unchanged.",
+      "Repeat small repayments to further reduce `loan.amount` without reducing `loan.collateral`.",
+      "Attempt to call `roll(loanID)`; the computation `collateralFor(loan.amount, req.loanToCollateral) - loan.collateral` underflows (because required collateral decreases with `loan.amount`), causing a revert and blocking rolling."
+    ],
+    "code_snippet": "uint256 decollateralized = loan.collateral * repaid / loan.amount;\n...\nloan.amount -= repaid;\nloan.collateral -= decollateralized;\n...\nuint256 newCollateral = collateralFor(loan.amount, req.loanToCollateral) - loan.collateral;"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Repayment amount must be small enough that `loan.collateral * repaid / loan.amount == 0` due to integer division rounding.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "`repaid` must be less than `loan.amount` (otherwise the loan is deleted and the desynchronization cannot accumulate).",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "Loan must not be expired at the time of each `repay`/`roll` call (`block.timestamp <= loan.expiry`).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Loan must be rollable (`loan.rollable == true`) for the revert in `roll` to be reachable after passing preliminary checks.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "`repay` computes returned collateral via proportional multiplication and integer division, which truncates toward zero.",
+    "If truncation yields `decollateralized == 0`, `loan.amount` is reduced but `loan.collateral` is effectively unchanged, breaking the intended proportional relationship between debt and collateral.",
+    "After repeated small repayments, the required collateral for the reduced `loan.amount` becomes less than the stored `loan.collateral`.",
+    "In `roll`, `newCollateral` is computed as `requiredCollateral - loan.collateral`; when stored collateral exceeds required collateral, subtraction underflows and the function reverts, creating a denial-of-service for rolling."
+  ],
+  "metadata": {
+    "solodit_id": "6284",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 4,
+    "tags": [
+      "Missing Check",
+      "Overflow/Underflow"
+    ],
+    "ingested_at": "2026-02-18T17:48:16.015680+00:00",
+    "title": "M-3: Repaying loans with small amounts of debt tokens can lead to underflowing in the `roll` function",
+    "impact": "MEDIUM"
+  }
+}

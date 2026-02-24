@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="timing" subcategory="block_number_vs_timestamp">
+  <vulnerability category="timing" subcategory="block_number_vs_timestamp">
+    <pattern>Cross-chain timestamp validation assuming synchronized clocks between source and destination chains</pattern>
+    <exploit>
+      <protocol>Renzo</protocol>
+      <loss>Denial of service on price updates</loss>
+      <date>2024-04</date>
+      <severity>MEDIUM</severity>
+      <entry_function>xRenzoBridge::_updatePrice</entry_function>
+      <steps>
+        <step index="1">Price feed sender calls sendPrice() on L1, encoding the current L1 block.timestamp with the exchange rate</step>
+        <step index="2">Cross-chain message is relayed through CCIP or Connext to the L2 bridge contract</step>
+        <step index="3">L2 contract receives the message and extracts the L1 timestamp for validation</step>
+        <step index="4">The check _timestamp &gt; block.timestamp reverts when L2's clock lags behind L1's timestamp, blocking valid price updates</step>
+      </steps>
+      <code_snippet>if (_timestamp &gt; block.timestamp) {
+    revert InvalidTimestamp(_timestamp);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">L1 block.timestamp is greater than L2 block.timestamp at message delivery time</precondition>
+      <precondition type="state" level="REQUIRED">Cross-chain message containing timestamp is in transit from L1 to L2</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Message is delivered through legitimate bridge mechanism</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Block timestamps are maintained independently by each chain's sequencer or miner and are not synchronized across L1/L2 boundaries</step>
+      <step index="2">Arbitrum and Optimism sequencers can adjust L2 timestamps within boundaries (24 hours past, 1 hour future), creating divergence from L1 time</step>
+      <step index="3">When a contract on L2 validates an L1 timestamp against local block.timestamp, it assumes clock synchronization that does not exist</step>
+      <step index="4">If the L2 sequencer's clock lags behind L1, legitimate price updates from L1 are rejected as 'future timestamps', causing a denial of service</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>33501</solodit_id>
+      <source_link>https://code4rena.com/reports/2024-04-renzo</source_link>
+      <quality_score>5</quality_score>
+      <tags>Timing, block.number vs block.timestamp</tags>
+      <ingested_at>2026-02-19T03:24:34.843771+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

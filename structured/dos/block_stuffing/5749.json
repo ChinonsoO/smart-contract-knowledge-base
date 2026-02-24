@@ -1,0 +1,57 @@
+{
+  "entry_id": "dos/block_stuffing#5749",
+  "category": "dos",
+  "subcategory": "block_stuffing",
+  "vulnerability_pattern": "Misconfigured block-time constant causes block-based expiration math to drift, leading to premature expiry/timeout of queued operations (block stuffing / DoS via shortened deadlines).",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Legitimate priority-queued transactions can be treated as expired ~5.5 hours earlier than intended, enabling denial-of-service against users relying on the full expiration window (forced re-submission, liveness degradation).",
+    "date": "2022-10",
+    "severity": "MEDIUM",
+    "entry_function": "N/A (configuration constant used in expiration calculation for priority queue processing)",
+    "steps": [
+      "Protocol config sets a block period constant that does not match the chain's actual fixed slot time.",
+      "Expiration-in-blocks is derived by dividing a wall-clock duration by this incorrect block period, producing a smaller block-count threshold than intended.",
+      "When the system compares current block number to the queued item's creation block number, the item crosses the (too-small) threshold earlier and is marked expired prematurely.",
+      "An adversary or adverse conditions can leverage the shortened window to cause more queued items to lapse before being processed, reducing availability for users."
+    ],
+    "code_snippet": "uint256 constant BLOCK_PERIOD = 13 seconds;\n\nuint256 constant PRIORITY_EXPIRATION_PERIOD = 3 days;\n/// @dev Expiration delta for priority request to be satisfied (in ETH blocks)\nuint256 constant PRIORITY_EXPIRATION = PRIORITY_EXPIRATION_PERIOD/BLOCK_PERIOD;"
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "The chain's actual block/slot time differs from the hardcoded BLOCK_PERIOD used to convert wall-clock time to blocks.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "A priority-queue item must exist with an expiration check based on (current block - creation block) > PRIORITY_EXPIRATION.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Users incur operational cost or service degradation from premature expiry (e.g., needing to re-submit or losing guaranteed processing window).",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "A wall-clock expiration period is converted into a block-count threshold by dividing by a constant block period.",
+    "If the constant block period is larger than the real block/slot time, the computed number of blocks for a given duration is smaller than it should be.",
+    "Using a smaller block threshold makes the system declare queued transactions expired earlier in real time than intended.",
+    "Earlier-than-intended expiry reduces the effective time window for processing, which can be used to block or disrupt fulfillment of queued operations (DoS/liveness impact)."
+  ],
+  "metadata": {
+    "solodit_id": "5749",
+    "source_link": "https://code4rena.com/reports/2022-10-zksync",
+    "quality_score": 5,
+    "tags": [
+      "Block Period"
+    ],
+    "ingested_at": "2026-02-18T19:00:52.927765+00:00",
+    "title": "[M-02] `BLOCK_PERIOD` is incorrect",
+    "impact": "MEDIUM"
+  }
+}

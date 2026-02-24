@@ -1,0 +1,65 @@
+{
+  "entry_id": "business_logic/missing_validation#3471",
+  "category": "business_logic",
+  "subcategory": "missing_validation",
+  "vulnerability_pattern": "Missing validation to downgrade reward/weight after a time-bound boost expires, allowing accounts to keep enhanced earning rates while retaining immediate withdrawal rights",
+  "exploit_instance": {
+    "protocol": "Sherlock",
+    "loss": "Excess reward emissions to expired-lock deposits, diluting rewards available to other users",
+    "date": "2022-10",
+    "severity": "MEDIUM",
+    "entry_function": "TimeLockPool.sol deposit/withdraw/reward accrual path (expired lock not revalidated); suggested mitigation via kick(uint256,address)",
+    "steps": [
+      "User deposits tokens with a long lock duration to receive boosted shares / higher reward multiplier.",
+      "Time passes until the lock end timestamp is reached (lock expires), but the system does not recompute/burn the boosted portion of shares or downgrade the multiplier.",
+      "User continues earning rewards at the original boosted rate while now being able to withdraw at any time.",
+      "Resulting over-accrual shifts a larger portion of rewards to the expired-lock user, reducing rewards for others."
+    ],
+    "code_snippet": "https://github.com/Merit-Circle/merit-liquidity-mining/blob/ce5feaae19126079d309ac8dd9a81372648437f1/contracts/TimeLockPool.sol#L116-L135"
+  },
+  "constraints": [
+    {
+      "type": "TIMING",
+      "condition": "A deposit must have a time-bound lock with an end timestamp, and block.timestamp must be >= end for the lock to be considered expired.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Reward accounting uses boosted shares/multiplier derived from the original lock and does not automatically update/burn/downgrade when the lock expires.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Rewards are distributed proportionally to shares/multiplier such that retaining boosted shares after expiry yields higher APR than intended and dilutes others.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ACCESS",
+      "condition": "The user (or a third party, if a kick-like function exists) can trigger actions that realize continued boosted accrual without needing privileged permissions.",
+      "required": false,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The system grants higher reward weight (shares/multiplier) in exchange for committing to a longer lock period.",
+    "After the lock expires, the user no longer bears the intended constraint (they can withdraw immediately), so their reward weight should revert to the baseline.",
+    "Because there is no validation/enforcement step on expiry, the boosted reward weight remains in state and continues to drive reward distribution.",
+    "This creates an economic imbalance: expired-lock positions capture more emissions than designed, reducing the share available to other participants."
+  ],
+  "metadata": {
+    "solodit_id": "3471",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic",
+      "Change Validation",
+      "veCRV"
+    ],
+    "ingested_at": "2026-02-18T18:42:21.905119+00:00",
+    "title": "M-2: Expired locks should not continue to earn rewards at the original high multiplier rate",
+    "impact": "MEDIUM"
+  }
+}

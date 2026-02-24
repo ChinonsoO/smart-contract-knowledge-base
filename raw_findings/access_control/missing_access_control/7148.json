@@ -1,0 +1,114 @@
+{
+  "assignment": {
+    "category": "access_control",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "access_control.missing_access_control"
+    ],
+    "subcategory": "missing_access_control"
+  },
+  "finding": {
+    "auditfirm_id": "6",
+    "auditfirms_auditfirm": {
+      "logo_square": "spearbit_square.png",
+      "name": "Spearbit"
+    },
+    "bookmarked": false,
+    "content": "## Severity: Medium Risk\n\n## Context\nRoutersFacet.sol#L401\n\n## Description\nThe comments from the `setRouterRecipient` function mentioned that the router should only be able to set the recipient once. Otherwise, no problem is solved. However, based on the current implementation, it is possible for the router to set its recipient more than once.\n\n### File: RoutersFacet.sol\n```solidity\n394: /**\n395:  * @notice Sets the designated recipient for a router\n396:  * @dev Router should only be able to set this once otherwise if router key compromised,\n397:  * no problem is solved since attacker could just update recipient\n398:  * @param router Router address to set recipient\n399:  * @param recipient Recipient Address to set to router\n400:  */\n401: function setRouterRecipient(address router, address recipient) external onlyRouterOwner(router) {\n```\n\nLet's assume that during router setup, the `setupRouter` function is being called and the owner is set to Alice's first EOA (0x123), and the recipient is set to Alice's second EOA (0x456). Although the comment mentioned that `setRouterRecipient` should only be set once, this is not true because this function will only revert if the `_prevRecipient == recipient`. As long as the new recipient is not the same as the previous recipient, the function will happily accept the new recipient.\n\nTherefore, if the router's signing key is compromised by Bob (attacker), he could call the `setRouterRecipient` function to change the new recipient to his personal EOA and drain the funds within the router.\n\nThe `setRouterRecipient` function is protected by the `onlyRouterOwner` modifier. Since Bob has the compromised router's signing key, he will be able to pass this validation check.\n\n### File: RoutersFacet.sol\n```solidity\n157: /**\n158:  * @notice Asserts caller is the router owner (if set) or the router itself\n159:  */\n160: modifier onlyRouterOwner(address _router) {\n161:     address owner = s.routerPermissionInfo.routerOwners[_router];\n162:     if (!((owner == address(0) && msg.sender == _router) || owner == msg.sender))\n163:         revert RoutersFacet__onlyRouterOwner_notRouterOwner();\n164:     _;\n165: }\n```\n\nThe second validation is at Line 404, which checks if the new recipient is not the same as the previous recipient. The `recipient` variable is set to Bob's EOA wallet, while `_prevRecipient` variable is set to Alice's second EOA (0x456). Therefore, the condition at Line 404 is false, and it will not revert. So Bob successfully set the recipient to his EOA at Line 407.\n\n### File: RoutersFacet.sol\n```solidity\n401: function setRouterRecipient(address router, address recipient) external onlyRouterOwner(router) {\n402:    // Check recipient is changing\n403:    address _prevRecipient = s.routerPermissionInfo.routerRecipients[router];\n404:    if (_prevRecipient == recipient) revert RoutersFacet__setRouterRecipient_notNewRecipient();\n405:\n406:    // Set new recipient\n407:    s.routerPermissionInfo.routerRecipients[router] = recipient;\n```\n\nPer the Github discussion, the motivation for such a design is the following: If a router's signing key is compromised, the attacker could drain the liquidity stored on the contract and send it to any specified address. This effectively means the key is in control of all unused liquidity on-chain, which prevents router operators from adding large amounts of liquidity directly to the contract. Routers should be able to delegate the safe withdrawal address of any unused liquidity, creating a separation of concerns between the router key and liquidity safety.\n\nIn summary, the team is trying to create a separation of concerns between the router key and liquidity safety. With the current implementation, there is no security benefit of segregating the router owner role and recipient role unless the router owner has been burned (e.g., set to address zero). Because once the router's signing key is compromised, the attacker can change the recipient anyway. The security benefits of the separation of concerns will only be achieved if the recipient can truly be set only once.\n\n## Recommendation\nIf the intention is to only allow the router owner to set the recipient once and not allow them to change it afterward, then the code should be as follows:\n\n```solidity\nfunction setRouterRecipient(address router, address recipient) external onlyRouterOwner(router) {\n    // Check recipient is changing\n    address _prevRecipient = s.routerPermissionInfo.routerRecipients[router];\n    + if (_prevRecipient != address(0)) revert RoutersFacet__setRouterRecipient_RecipientAlreadySet();\n    - if (_prevRecipient == recipient) revert RoutersFacet__setRouterRecipient_notNewRecipient();\n    // Set new recipient\n    s.routerPermissionInfo.routerRecipients[router] = recipient;\n    // Emit event\n    emit RouterRecipientSet(router, _prevRecipient, recipient);\n}\n```\n\nThe above implementation will always revert as long as the recipient address has already been set.\n\n**Connext:** Solved in PR 2413.  \n**Spearbit:** Verified.",
+    "contest_id": "",
+    "contest_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/ConnextNxtp-Spearbit-Security-Review.pdf",
+    "contest_prize_txt": "",
+    "finders_count": 5,
+    "firm_logo_square": "spearbit_square.png",
+    "firm_name": "Spearbit",
+    "general_score": 4,
+    "github_link": "",
+    "id": "7148",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Xiaoming90"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Blockdev"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Gerard Persoon"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Sawmon and Natalie"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Csanuragjain"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Access Control"
+        }
+      }
+    ],
+    "kind": "PDF",
+    "pdf_link": "https://solodit-bucket.s3.amazonaws.com/storage/reports/spearbit/ConnextNxtp-Spearbit-Security-Review.pdf",
+    "pdf_page_from": 22,
+    "protocol_id": "72",
+    "protocol_name": "Connext",
+    "protocols_protocol": {
+      "name": "Connext",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Bridge"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "router-recipient-can-be-configured-more-than-once-spearbit-connext-pdf",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/ConnextNxtp-Spearbit-Security-Review.pdf",
+    "sponsor_link": "",
+    "sponsor_name": "",
+    "summary": "\nThis bug report concerns the RoutersFacet.sol file, specifically the setRouterRecipient function. The comments for the function state that it should only be able to set the recipient once, otherwise the security benefits of the separation of concerns between router key and liquidity safety are not achieved. However, the current implementation allows the router to set its recipient more than once, which can be exploited by an attacker if the router's signing key is compromised. \n\nThe function is protected by the onlyRouterOwner modifier, which checks if the caller is the router owner or the router itself. If the router's key is compromised, the attacker will be able to pass this validation check. The second validation check is to ensure that the new recipient is not the same as the previous recipient, but this does not prevent the attacker from changing the recipient to their own address. \n\nThe team is trying to create a separation of concerns between router key and liquidity safety. The security benefits of this separation will only be achieved if the recipient can truly be set only once. To fix this, the code should be changed so that the function will always revert if the recipient address has already been set. This bug was solved in PR 2413 and was verified.",
+    "title": "Router recipient can be configured more than once"
+  }
+}

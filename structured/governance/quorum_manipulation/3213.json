@@ -1,0 +1,57 @@
+{
+  "entry_id": "governance/quorum_manipulation#3213",
+  "category": "governance",
+  "subcategory": "quorum_manipulation",
+  "vulnerability_pattern": "Implicit Vote Targeting with Immediate Proposal Activation",
+  "exploit_instance": {
+    "protocol": "Olympus DAO",
+    "loss": "Governance manipulation; voting power allocated to unintended proposals",
+    "date": "2022-08",
+    "severity": "Medium",
+    "entry_function": "activateProposal",
+    "steps": [
+      "Attacker monitors mempool for pending high-value vote transactions targeting the current active proposal",
+      "Attacker calls activateProposal() for a different proposal they submitted, replacing the active proposal once GRACE_PERIOD has elapsed",
+      "Victim's vote transaction executes after the activation, but vote() implicitly uses the new activeProposal.proposalId without explicit validation",
+      "Votes are incorrectly tallied for the unintended proposal, manipulating governance outcomes and quorum without voter consent"
+    ],
+    "code_snippet": "function vote(bool for_) external {\n    uint256 userVotes = VOTES.balanceOf(msg.sender);\n    if (activeProposal.proposalId == 0) {\n        revert NoActiveProposalDetected();\n    }\n    if (userVotesForProposal[activeProposal.proposalId][msg.sender] > 0) {\n        revert UserAlreadyVoted();\n    }\n    if (for_) {\n        yesVotesForProposal[activeProposal.proposalId] += userVotes;\n    } else {\n        noVotesForProposal[activeProposal.proposalId] += userVotes;\n    }\n    // ...\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "activeProposal can be replaced immediately once GRACE_PERIOD has elapsed with no activation delay",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Victim's vote transaction is pending in mempool when activateProposal executes",
+      "required": false,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must be the submitter of the proposal being activated",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The vote() function lacks an explicit proposalId parameter, instead referencing the mutable activeProposal state variable",
+    "activateProposal() can immediately overwrite activeProposal if the grace period has passed, with no cooldown between activation and voting",
+    "This creates a race condition where pending votes intended for one proposal are applied to a different newly-activated proposal",
+    "An attacker can exploit this by frontrunning or sandwiching votes with activateProposal() calls to redirect voting power and manipulate governance results"
+  ],
+  "metadata": {
+    "solodit_id": "3213",
+    "source_link": "https://code4rena.com/reports/2022-08-olympus",
+    "quality_score": 4,
+    "tags": [
+      "Vote"
+    ],
+    "ingested_at": "2026-02-19T00:48:29.522839+00:00",
+    "title": "[M-09] `activateProposal()` need time delay",
+    "impact": "MEDIUM"
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "entry_id": "reentrancy/cross_contract_reentrancy#6718",
+  "category": "reentrancy",
+  "subcategory": "cross_contract_reentrancy",
+  "vulnerability_pattern": "cross-contract reentrancy with security snapshot invalidation",
+  "exploit_instance": {
+    "protocol": "Hats Protocol",
+    "loss": "Unrestricted administrative control of Safe via unauthorized module installation",
+    "date": "2023-02",
+    "severity": "HIGH",
+    "entry_function": "execTransaction",
+    "steps": [
+      "Attacker initiates Safe transaction triggering checkTransaction() which computes and stores hash of current modules in _existingModulesHash",
+      "During execution, transaction multicall adds malicious module and recursively calls execTransaction() triggering reentrancy",
+      "Reentrant invocation calls checkTransaction() again, overwriting _existingModulesHash with hash including the newly added malicious module",
+      "Inner transaction completes and checkAfterExecution() passes as current modules match the overwritten hash",
+      "Outer transaction completes and checkAfterExecution() passes as it compares against the overwritten hash rather than original, failing to detect the unauthorized module addition"
+    ],
+    "code_snippet": "// checkTransaction increments counter and stores snapshot\n_guardEntries++;\n(address[] memory modules,) = safe.getModulesPaginated(SENTINEL_OWNERS, enabledModuleCount + 1);\n_existingModulesHash = keccak256(abi.encode(modules));\n\n// checkAfterExecution decrements and validates\n_guardEntries--;\nif (keccak256(abi.encode(modules)) != _existingModulesHash) {\n    revert SignersCannotChangeModules();\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Reentrancy guard must use increment/decrement pattern that permits nested calls rather than strict boolean locking",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must possess signing privileges above the Safe's threshold to initiate transactions",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "System must support nested transaction execution via multicall or self-referential calls",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The security invariant relies on comparing pre-execution module state snapshots against post-execution state to prevent unauthorized modifications",
+    "The reentrancy guard implementation uses a counter that increments on entry and decrements on exit, which fails to prevent reentrancy as nested calls simply increase the counter rather than reverting",
+    "During nested execution, the checkTransaction function overwrites the original state snapshot variable with the current (modified) state before the outer transaction completes",
+    "Consequently, the post-execution validation in checkAfterExecution compares the modified state against the overwritten snapshot instead of the original, causing the security check to falsely pass"
+  ],
+  "metadata": {
+    "solodit_id": "6718",
+    "source_link": "https://github.com/sherlock-audit/2023-02-hats-judging/issues/41",
+    "quality_score": 5,
+    "tags": [
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:34:46.008013+00:00",
+    "title": "H-7: Signers can bypass checks to add new modules to a safe by abusing reentrancy",
+    "impact": "HIGH"
+  }
+}

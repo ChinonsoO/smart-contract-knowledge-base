@@ -1,0 +1,58 @@
+{
+  "entry_id": "collateral/factor_manipulation#3372",
+  "category": "collateral",
+  "subcategory": "factor_manipulation",
+  "vulnerability_pattern": "Borrow eligibility check ignores immediate post-borrow state changes (e.g., fees), allowing a position to pass pre-checks but become unhealthy/liquidatable right after execution",
+  "exploit_instance": {
+    "protocol": "Sherlock (Sentiment)",
+    "loss": "Borrower can become liquidatable immediately after borrowing due to fee not accounted in risk check; may also create unrecoverable shortfall where assets < debt preventing liquidation recovery",
+    "date": "2022-08",
+    "severity": "MEDIUM",
+    "entry_function": "AccountManager.borrow(address account, address token, uint amt)",
+    "steps": [
+      "Admin sets a high origination fee for a borrowable asset via updateOriginationFee(uint _originationFee).",
+      "Borrower calls borrow(account, token, amt); the system checks isBorrowAllowed(account, token, amt) which assumes full amt is both received as collateral and added as debt value.",
+      "The lending token contract applies origination fee during lendTo, so borrower receives (amt - fee) while debt effectively reflects amt, making the account unhealthy immediately.",
+      "Account becomes liquidatable right after the borrow; in extreme cases total assets are below total debt, so liquidation cannot fully resolve the position."
+    ],
+    "code_snippet": "function isBorrowAllowed(address account, address token, uint amt) external view returns (bool) {\n    uint borrowValue = _valueInWei(token, amt);\n    return _isAccountHealthy(\n        _getBalance(account) + borrowValue,\n        _getBorrows(account) + borrowValue\n    );\n}\n\nfunction borrow(address account, address token, uint amt) external whenNotPaused onlyOwner(account) {\n    if (registry.LTokenFor(token) == address(0)) revert Errors.LTokenUnavailable();\n    if (!riskEngine.isBorrowAllowed(account, token, amt)) revert Errors.RiskThresholdBreached();\n    if (IAccount(account).hasAsset(token) == false) IAccount(account).addAsset(token);\n    if (ILToken(registry.LTokenFor(token)).lendTo(account, amt)) IAccount(account).addBorrow(token);\n    emit Borrow(account, msg.sender, token, amt);\n}"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Caller must be the account owner (onlyOwner(account)) to initiate the borrow.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The asset must have a configured lending token (registry.LTokenFor(token) != address(0)) and borrowing must not be paused.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Origination fee must be non-zero and large enough that (amt - fee) received causes post-borrow health to fall below liquidation threshold even though pre-check passes.",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "The borrow gate uses a view function that estimates the effect of borrowing by adding the same borrowValue to both balance and borrows.",
+    "Origination fees reduce the amount of tokens actually credited to the borrower, so the post-borrow balance increase is smaller than the modeled increase.",
+    "Because the fee is ignored in isBorrowAllowed, an account can pass the pre-borrow health check but end the transaction unhealthy/liquidatable.",
+    "If the fee is sufficiently high, the account's assets can be worth less than its debt, creating a position that is immediately undercollateralized and potentially not fully liquidatable."
+  ],
+  "metadata": {
+    "solodit_id": "3372",
+    "source_link": "https://example.invalid/unknown",
+    "quality_score": 5,
+    "tags": [
+      "Lending Pool",
+      "Liquidation"
+    ],
+    "ingested_at": "2026-02-18T18:53:55.018497+00:00",
+    "title": "M-16: `originationFee` may result in the borrower account becoming liquidatable immediately",
+    "impact": "MEDIUM"
+  }
+}

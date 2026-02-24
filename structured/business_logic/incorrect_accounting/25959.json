@@ -1,0 +1,58 @@
+{
+  "entry_id": "business_logic/incorrect_accounting#25959",
+  "category": "business_logic",
+  "subcategory": "incorrect_accounting",
+  "vulnerability_pattern": "Rewards are computed from an incorrect accounting base because state is updated (closing a period) and then a pending accumulator is added again, causing the reward fraction to be applied to funds not yet in the distributable pool (double-counting pending reserves).",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Over-distribution of reward tokens to auction/relay recipients by computing rewards over reserve plus newly-accrued pending reserve after the pending reserve was already rolled into reserve on draw close; this inflates payouts and reduces remaining reserves for other users.",
+    "date": "2023-08",
+    "severity": "HIGH",
+    "entry_function": "rngComplete",
+    "steps": [
+      "A bot/relayer queries expected payout via computeRewards, which uses reserve + reserveForOpenDraw to estimate the correct reward base before closing the draw.",
+      "The relayer calls rngComplete, which first closes the draw; during closeDraw, the previous reserveForOpenDraw is moved into reserve, updating accounting state.",
+      "rngComplete then recalculates a reward base as reserve + reserveForOpenDraw again, effectively including pending reserves for two draws (the just-rolled-in amount plus the next pending amount).",
+      "Rewards are computed and distributed using this inflated base, paying recipients more tokens than intended."
+    ],
+    "code_snippet": "uint32 drawId = prizePool.closeDraw(_randomNumber);\n\nuint256 futureReserve = prizePool.reserve() + prizePool.reserveForOpenDraw();\nuint256[] memory _rewards = RewardLib.rewards(auctionResults, futureReserve);"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "The accounting function that finalizes a period (e.g., closeDraw) must roll the previous pending reserve (reserveForOpenDraw) into the main reserve before rewards are computed.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "There must exist a separate pending-reserve accumulator for the currently open period that will only be added to the main reserve on the next finalization (a nonzero reserveForOpenDraw after closing).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "An external actor (relayer/bot) can trigger the completion path that both closes the period and distributes rewards (directly or via a relayer) without privileged access beyond normal participation.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "Reward distribution is based on a fraction of a reserve-like accounting variable, so an incorrect base directly changes token amounts paid.",
+    "Before closing, reserve + pendingReserve represents the future reserve after rolling pending funds into reserve, which is a correct base for estimating rewards for the imminent close.",
+    "The completion flow closes the period first, which already incorporates the previous pendingReserve into reserve, making reserve equal to the pre-close (reserve + pendingReserve).",
+    "After closing, adding reserveForOpenDraw again includes the next period's pendingReserve as well, double-counting pending amounts across two periods and inflating reward payouts."
+  ],
+  "metadata": {
+    "solodit_id": "25959",
+    "source_link": "https://code4rena.com/reports/2023-08-pooltogether",
+    "quality_score": 5,
+    "tags": [
+      "Business Logic",
+      "Wrong Math"
+    ],
+    "ingested_at": "2026-02-18T18:17:39.770104+00:00",
+    "title": "[H-01] Too many rewards are distributed when a draw is closed",
+    "impact": "HIGH"
+  }
+}

@@ -1,0 +1,64 @@
+{
+  "entry_id": "access_control/privilege_escalation#6845",
+  "category": "access_control",
+  "subcategory": "privilege_escalation",
+  "vulnerability_pattern": "Privilege escalation via state reset: a less-privileged role can clear and recreate configuration to bypass a fee/parameter that is supposed to be controlled only by a more-privileged role",
+  "exploit_instance": {
+    "protocol": "Spearbit",
+    "loss": "Protocol/marketplace fees for token-gated drops can be bypassed by resetting feeBps to 0, reducing expected fee revenue and undermining admin-controlled fee policy.",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "updateTokenGatedDrop(address seaDropImpl, address allowedNftToken, TokenGatedDropStage calldata dropStage)",
+    "steps": [
+      "Admin sets a non-zero token-gated drop fee via updateTokenGatedDropFee for a given allowedNftToken.",
+      "Owner calls updateTokenGatedDrop with dropStage.maxTotalMintableByWallet = 0 to wipe the token-gated drop stage storage on the drop contract side.",
+      "Owner calls updateTokenGatedDrop again for the same allowedNftToken with desired stage parameters; the stage is recreated/loaded with feeBps effectively reset to 0.",
+      "Mints proceed under the token-gated drop with feeBps = 0, bypassing the admin-intended fee."
+    ],
+    "code_snippet": "// Exploit outline (conceptual)\n// 1) admin sets feeBps via updateTokenGatedDropFee(...)\n\n// 2) owner wipes stage by setting maxTotalMintableByWallet to 0\nupdateTokenGatedDrop(seaDropImpl, allowedNftToken, TokenGatedDropStage({\n  maxTotalMintableByWallet: 0,\n  // other fields arbitrary / zeroed\n}));\n\n// 3) owner recreates stage with desired params; feeBps now observed as 0\nupdateTokenGatedDrop(seaDropImpl, allowedNftToken, TokenGatedDropStage({\n  maxTotalMintableByWallet: 1,\n  // other desired parameters set\n}));"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Attacker controls the Owner/Partner role that is authorized to call updateTokenGatedDrop, while only Admin can call updateTokenGatedDropFee.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "The token-gated drop stage can be removed/unstored when dropStage.maxTotalMintableByWallet == 0, effectively wiping stored stage data (including prior fee association).",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "After wiping, re-calling updateTokenGatedDrop for the same allowedNftToken recreates/returns stage data with feeBps defaulting to 0 unless re-initialized by admin.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Owner performs the two updateTokenGatedDrop calls after admin has set feeBps and before admin re-applies the intended fee post-update.",
+      "required": true,
+      "inferred": true
+    }
+  ],
+  "reasoning_trace": [
+    "The system intends feeBps for token-gated drops to be controlled by an Admin-only function (updateTokenGatedDropFee).",
+    "A separate Owner-authorized function (updateTokenGatedDrop) can write stage data and can also delete/unstage it when a sentinel value is used (maxTotalMintableByWallet = 0).",
+    "Deleting the stage removes the stored association that preserved the admin-set fee, causing subsequent stage creation/loading to observe feeBps as its default (0).",
+    "Because the Owner can perform delete-then-recreate without calling the admin-only fee setter, the Owner effectively bypasses the Admin-controlled fee, constituting a privilege escalation in access control."
+  ],
+  "metadata": {
+    "solodit_id": "6845",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Seadrop-Spearbit-Security-Review.pdf",
+    "quality_score": 5,
+    "tags": [
+      "Access Control",
+      "Admin"
+    ],
+    "ingested_at": "2026-02-18T17:50:16.743449+00:00",
+    "title": "owner can reset feeBps set byadmin for token gated drops",
+    "impact": "MEDIUM"
+  }
+}

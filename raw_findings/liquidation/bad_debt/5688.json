@@ -1,0 +1,98 @@
+{
+  "assignment": {
+    "category": "liquidation",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "liquidation.bad_debt"
+    ],
+    "subcategory": "bad_debt"
+  },
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2022-11-isomorph-judging/issues/69 \n\n## Found by \n0x52, rvierdiiev\n\n## Summary\n\nUsers are unable close or add to their Lyra vault positions when price is stale or circuit breaker is tripped. This is problematic for a few reasons. First is that the circuit breaker can be tripped indefinitely which means their collateral could be frozen forever and they will be accumulating interest the entire time they are frozen. The second is that since they can't add any additional collateral to their loan, the loan may end up being underwater by the time the price is no longer stale or circuit breaker is no longer tripped. They may have wanted to add more assets and now they are liquidated, which is unfair as users who are liquidated are effectively forced to pay a fee to the liquidator.\n\n## Vulnerability Detail\n\n    function _checkIfCollateralIsActive(bytes32 _currencyKey) internal view override {\n            \n             //Lyra LP tokens use their associated LiquidityPool to check if they're active\n             ILiquidityPoolAvalon LiquidityPool = ILiquidityPoolAvalon(collateralBook.liquidityPoolOf(_currencyKey));\n             bool isStale;\n             uint circuitBreakerExpiry;\n             //ignore first output as this is the token price and not needed yet.\n             (, isStale, circuitBreakerExpiry) = LiquidityPool.getTokenPriceWithCheck();\n             require( !(isStale), \"Global Cache Stale, can't trade\");\n             require(circuitBreakerExpiry < block.timestamp, \"Lyra Circuit Breakers active, can't trade\");\n    }\n\nThe above lines are run every time a user a user tries to interact with the vault. Currently this is overly restrictive and can lead to a lot of undesired situations, as explained in the summary.\n\n## Impact\n\nFrozen assets, unfair interest accumulation and unfair liquidations\n\n## Code Snippet\n\nhttps://github.com/sherlock-audit/2022-11-isomorph/blob/main/contracts/Isomorph/contracts/Vault_Lyra.sol#L45-L55\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nThe contract is frozen when price is stale or circuit breaker is tripped to prevent price manipulation. While it should restrict a majority of actions there are a two that don't need any price validation. If a user wishes to close out their entire loan then there is no need for price validation because the user has no more debt and therefore doesn't need to maintain any level of collateralization. The other situation is if a user adds collateral to their vault and doesn't take out any more loans. In this scenario, the collateralization can only increase, which means that price validation is not necessary.\n\nI recommend the following changes to closeLoan:\n\n    -   _checkIfCollateralIsActive(currencyKey);\n        uint256 isoUSDdebt = (isoUSDLoanAndInterest[_collateralAddress][msg.sender] * virtualPrice) / LOAN_SCALE;\n        require( isoUSDdebt >= _USDToVault, \"Trying to return more isoUSD than borrowed!\");\n        uint256 outstandingisoUSD = isoUSDdebt - _USDToVault;\n        if(outstandingisoUSD >= TENTH_OF_CENT){ //ignore leftover debts less than $0.001\n    +       //only need to check collateral value if user has remaining debt\n    +       _checkIfCollateralIsActive(currencyKey);\n            uint256 collateralLeft = collateralPosted[_collateralAddress][msg.sender] - _collateralToUser;\n            uint256 colInUSD = priceCollateralToUSD(currencyKey, collateralLeft); \n            uint256 borrowMargin = (outstandingisoUSD * minOpeningMargin) / LOAN_SCALE;\n            require(colInUSD > borrowMargin , \"Remaining debt fails to meet minimum margin!\");\n        }\n\nI recommend removing liquidation threshold check from increaseCollateralAmount:\n\n        //debatable check begins here \n    -   uint256 totalCollat = collateralPosted[_collateralAddress][msg.sender] + _colAmount;\n    -   uint256 colInUSD = priceCollateralToUSD(currencyKey, totalCollat);\n    -   uint256 USDborrowed = (isoUSDLoanAndInterest[_collateralAddress][msg.sender] * virtualPrice) / LOAN_SCALE;\n    -   uint256 borrowMargin = (USDborrowed * liquidatableMargin) / LOAN_SCALE;\n    -   require(colInUSD >= borrowMargin, \"Liquidation margin not met!\");\n        //debatable check ends here\n\n## Discussion\n\n**kree-dotcom**\n\nSponsor confirmed, will fix. \nThe liquidation threshold for `increaseCollateralAmount()` has been removed as part of the fix for issue #229\n\nWill update when the closeLoan check has been improved.\n\n**kree-dotcom**\n\n`closeLoan()` fixed here https://github.com/kree-dotcom/isomorph/commit/c14410687e0f2095dd9103b00157b8784430875e",
+    "contest_id": "22",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/22",
+    "contest_prize_txt": "50000 USDC",
+    "finders_count": 2,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 3,
+    "github_link": "https://github.com/sherlock-audit/2022-11-isomorph-judging/issues/69",
+    "id": "5688",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "rvierdiiev"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0x52"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Stale Price"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Liquidation"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "81",
+    "protocol_name": "Isomorph",
+    "protocols_protocol": {
+      "name": "Isomorph",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Synthetics"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Privacy"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "h-5-users-are-unable-close-or-add-to-their-lyra-vault-positions-when-price-is-stale-or-circuit-breaker-is-tripped-sherlock-isomorph-isomorph-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Isomorph",
+    "summary": "\nIssue H-5 is a bug that prevents users from closing or adding to their Lyra vault positions when the price is stale or circuit breaker is tripped. This can lead to a few problems, such as frozen assets and unfair liquidations. The code snippet that is causing this issue can be found at https://github.com/sherlock-audit/2022-11-isomorph/blob/main/contracts/Isomorph/contracts/Vault_Lyra.sol#L45-L55. This was found through manual review.\n\nThe impact of this bug is frozen assets, unfair interest accumulation and unfair liquidations. The recommendation is to make changes to the closeLoan and increaseCollateralAmount functions of the code, such as removing the liquidation threshold check from increaseCollateralAmount and adding a condition to closeLoan that only needs to check collateral value if the user has remaining debt. The sponsor has confirmed the fix and updated the code accordingly.",
+    "title": "H-5: Users are unable close or add to their Lyra vault positions when price is stale or circuit breaker is tripped"
+  }
+}

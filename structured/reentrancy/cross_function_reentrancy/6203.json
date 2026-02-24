@@ -1,0 +1,68 @@
+{
+  "entry_id": "reentrancy/cross_function_reentrancy#6203",
+  "category": "reentrancy",
+  "subcategory": "cross_function_reentrancy",
+  "vulnerability_pattern": "Cross-function reentrancy via ERC721 safeTransferFrom callback in collateral removal, where external calls precede state validation allowing manipulation of shared vault debt and collateral state across multiple protocol functions",
+  "exploit_instance": {
+    "protocol": "Backed Protocol",
+    "loss": "100k USD equivalent",
+    "date": "N/A",
+    "severity": "HIGH",
+    "entry_function": "removeCollateral",
+    "steps": [
+      "Attacker deposits multiple NFTs as collateral and borrows maximum debt (50% of total collateral value)",
+      "Attacker initiates removeCollateral which triggers safeTransferFrom callback before updating vault state or checking debt solvency",
+      "During callback, attacker recursively removes 9 NFTs via reentrancy, reducing collateral count to 1 while debt remains unchanged",
+      "Attacker starts liquidation auction for final NFT with inflated start price (3x oracle price)",
+      "Attacker purchases own auctioned NFT, triggering debt reduction logic where 135k reduces debt but 115k remains",
+      "Exploit clears remaining 115k debt via isLastCollateral forgiveness check triggered by zero collateral count",
+      "Control returns to original removeCollateral frames which pass debt validation checks due to zeroed debt state"
+    ],
+    "code_snippet": "function _removeCollateral(address from, address to, IPaprController.Collateral calldata collateral, uint256 oraclePrice) internal {\n    uint256 debt = _vaultInfo[from][collateral.addr].debt;\n    uint256 max = _maxDebt(oraclePrice * (_vaultInfo[from][collateral.addr].count - 1), cachedTarget);\n    collateral.addr.safeTransferFrom(address(this), to, collateral.id);\n    if (debt > max) {\n        revert IPaprController.ExceedsMaxDebt(debt, max);\n    }\n}\n// In purchaseLiquidationAuctionNFT:\nif (isLastCollateral && remaining != 0) {\n    _reduceDebtWithoutBurn(auction.nftOwner, auction.auctionAssetContract, remaining);\n}"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Vault must contain multiple NFT collateral (minimum 7) such that total debt exceeds 3x single NFT oracle price",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must control contract implementing onERC721Received callback to handle ERC721 transfers",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "External call (safeTransferFrom) must execute before debt and collateral state validation in removal function",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Protocol auction start price multiplier must be 3x oracle price, creating arbitrage when debt > 3x collateral unit value",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "Identify that removeCollateral uses safeTransferFrom which invokes external callback on recipient before updating vault collateral count or validating debt solvency",
+    "Recognize that vault debt and collateral state variables are shared across removeCollateral, startLiquidationAuction, and purchaseLiquidationAuctionNFT functions without reentrancy protection",
+    "Determine that recursive reentrancy can drain collateral count to zero while preserving original debt, making vault insolvent during the atomic transaction",
+    "Observe that purchasing liquidation auction when isLastCollateral=true triggers _reduceDebtWithoutBurn which forgives any remaining debt obligations",
+    "Calculate that auction purchase price (3x oracle) being less than total borrowed amount (50% of 10x collateral) creates profit extraction opportunity of approximately 40% of borrowed value"
+  ],
+  "metadata": {
+    "solodit_id": "6203",
+    "source_link": "https://code4rena.com/reports/2022-12-backed",
+    "quality_score": 5,
+    "tags": [
+      "NFT",
+      "Reentrancy"
+    ],
+    "ingested_at": "2026-02-19T02:56:16.776229+00:00",
+    "title": "[H-02] Stealing fund by applying reentrancy attack on removeCollateral, startLiquidationAuction, and purchaseLiquidationAuctionNFT",
+    "impact": "HIGH"
+  }
+}

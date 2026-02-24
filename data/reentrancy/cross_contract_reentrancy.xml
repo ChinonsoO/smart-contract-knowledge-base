@@ -1,0 +1,1343 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vulnerabilities category="reentrancy" subcategory="cross_contract_reentrancy">
+  <vulnerability category="reentrancy" subcategory="cross_contract_reentrancy">
+    <pattern>Read-Only Reentrancy via Token Callback Hooks</pattern>
+    <exploit>
+      <protocol>EigenLayer</protocol>
+      <loss>Potential share price manipulation; no actual loss reported</loss>
+      <date>N/A (Audit Finding)</date>
+      <severity>MEDIUM</severity>
+      <entry_function>withdraw or deposit (via ERC777/ERC677 token callback)</entry_function>
+      <steps>
+        <step index="1">Attacker initiates withdrawal or deposit using a malicious token with callback hooks (e.g., ERC777)</step>
+        <step index="2">Token transfer triggers callback before balance decrease (withdrawal) or after balance increase (deposit)</step>
+        <step index="3">Attacker reenters StrategyBase view functions (sharesToUnderlyingView) during the callback execution</step>
+        <step index="4">View function calculates using desynchronized state (updated shares but stale token balance, or vice versa)</step>
+        <step index="5">Attacker exploits the corrupted conversion rate in external protocols that query the strategy's accounting functions</step>
+      </steps>
+      <code_snippet>function withdraw(address depositor, IERC20 token, uint256 amountShares) external {
+    // shares burned first
+    totalShares = updatedTotalShares;
+    // token transfer with potential callback last
+    underlyingToken.safeTransfer(depositor, amountToSend);
+}
+
+function sharesToUnderlyingView(uint256 amountShares) public view returns (uint256) {
+    // uses _tokenBalance() which may be stale during reentrancy
+    return (_tokenBalance() * amountShares) / totalShares;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Token contract must implement callback hooks (e.g., ERC777, ERC677, or custom hooks) that execute before or after balance state changes</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Contract state variables (totalShares and token balance) must be temporarily inconsistent during the external call (shares updated but balance not, or balance updated but shares not)</precondition>
+      <precondition type="access" level="REQUIRED">Target functions (sharesToUnderlyingView, underlyingToSharesView, or their state-changing variants) must be externally callable during reentrancy (not protected by onlyStrategyManager modifier)</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">External contracts or oracles must rely on the return values of these view functions for critical financial decisions (liquidations, pricing, collateral calculations)</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Token transfer with callback hooks creates reentrancy opportunity into the strategy contract before the function completes</step>
+      <step index="2">During withdrawal, totalShares is decremented before token transfer; during deposit, token balance increases before shares are minted, creating state desynchronization</step>
+      <step index="3">Reentrant call to view function sharesToUnderlyingView observes inconsistent state where one variable is updated but the other reflects the old value</step>
+      <step index="4">Calculation formula (_tokenBalance() * amountShares / totalShares) produces manipulated results due to the stale or premature variable states</step>
+      <step index="5">External contracts querying these view functions receive corrupted conversion rates, enabling economic exploits such as incorrect pricing or unfair share minting</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>13182</solodit_id>
+      <source_link>https://consensys.net/diligence/audits/2023/03/eigenlabs-eigenlayer/</source_link>
+      <quality_score>4</quality_score>
+      <tags>Read-only Reentrancy, Reentrancy</tags>
+      <ingested_at>2026-02-19T02:15:20.022011+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="reentrancy" subcategory="cross_contract_reentrancy">
+    <pattern>External call to untrusted/mutable address before state finalization allows recursive fund extraction</pattern>
+    <exploit>
+      <protocol>Rocket Pool Atlas (v1.2)</protocol>
+      <loss>Draining of distributor contract ETH balance</loss>
+      <date>N/A</date>
+      <severity>HIGH</severity>
+      <entry_function>distribute()</entry_function>
+      <steps>
+        <step index="1">Attacker configures a malicious contract as the node withdrawal address (or compromises the node operator)</step>
+        <step index="2">Attacker calls distribute() which calculates nodeShare and sends ETH to the malicious withdrawal address via external call</step>
+        <step index="3">The malicious contract's receive/fallback function recursively calls distribute() before the first execution completes</step>
+        <step index="4">Each reentrant call recalculates and transfers the node share again, draining funds before the user share is distributed</step>
+      </steps>
+      <code_snippet>/// @notice Distributes the balance of this contract to its owners
+function distribute() override external {
+    // Calculate node share
+    uint256 nodeShare = getNodeShare();
+    // Transfer node share
+    address withdrawalAddress = rocketStorage.getNodeWithdrawalAddress(nodeAddress);
+    (bool success,) = withdrawalAddress.call{value : nodeShare}(&quot;&quot;);
+    require(success);
+    // Transfer user share
+    uint256 userShare = address(this).balance;
+    address rocketTokenRETH = rocketStorage.getAddress(rocketTokenRETHKey);
+    payable(rocketTokenRETH).transfer(userShare);
+    // Emit event
+    emit FeesDistributed(nodeAddress, userShare, nodeShare, block.timestamp);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Attacker must control the node withdrawal address or be the node operator</precondition>
+      <precondition type="state" level="REQUIRED">Contract must hold sufficient ETH balance to make multiple extractions profitable</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Gas cost of recursive calls must be less than value extracted per iteration</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The distribute() function lacks reentrancy guards and performs an external ETH transfer to a mutable withdrawal address before completing state updates</step>
+      <step index="2">The node withdrawal address can be set to any contract address, allowing deployment of a malicious contract with a recursive fallback function</step>
+      <step index="3">When the external call sends ETH to the malicious contract, it triggers execution that can immediately re-enter distribute()</step>
+      <step index="4">Since no state variable tracks the distribution status, the reentrant call recalculates the node share from the remaining balance and transfers it again, enabling repeated extraction until the contract is drained</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>13202</solodit_id>
+      <source_link>https://consensys.net/diligence/audits/2023/01/rocket-pool-atlas-v1.2/</source_link>
+      <quality_score>5</quality_score>
+      <tags>Reentrancy</tags>
+      <ingested_at>2026-02-19T02:16:05.278986+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="reentrancy" subcategory="cross_contract_reentrancy">
+    <pattern>cross_contract_reentrancy_via_hook_tokens</pattern>
+    <exploit>
+      <protocol>Reserve</protocol>
+      <loss>Theft of collateral assets from RToken holders and misallocation of backing funds to RSR stakers</loss>
+      <date>N/A</date>
+      <severity>MEDIUM</severity>
+      <entry_function>redeem()</entry_function>
+      <steps>
+        <step index="1">Attacker registers callback hook on ERC777 or hook-enabled basket collateral token</step>
+        <step index="2">Attacker calls redeem() which decrements basketsNeeded state variable before completing all token transfers</step>
+        <step index="3">ERC777 transfer triggers receiver hook, allowing reentrancy before remaining collateral tokens are transferred</step>
+        <step index="4">Attacker reenters to call redeem() again bypassing prorata withdrawal bounds, or calls manageTokens() to trigger false excess asset distribution to RSR stakers</step>
+      </steps>
+      <code_snippet>basketsNeeded = basketsNeeded_ - baskets;
+emit BasketsNeededChanged(basketsNeeded_, basketsNeeded);
+// == Interactions ==
+_burn(redeemer, amount);
+// ... loop through tokens ...
+IERC20Upgradeable(erc20s[i]).safeTransferFrom(
+    address(backingManager),
+    redeemer,
+    amounts[i]
+);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Critical state variable (basketsNeeded) modified before external token transfers complete</precondition>
+      <precondition type="access" level="REQUIRED">At least one basket collateral token must implement callback hooks (ERC777 or similar standard)</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">Protocol must be under-collateralized for prorata bypass, or collateralization check must rely on basketsNeeded vs BackingManager balances</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Identify the Checks-Effects-Interactions pattern violation where basketsNeeded is decremented before external token transfers</step>
+      <step index="2">Recognize that ERC777 tokens execute receiver hooks during transfers, creating a reentrancy vector before all collateral is moved</step>
+      <step index="3">Analyze the cross-contract state inconsistency between RToken.basketsNeeded and BackingManager actual token balances</step>
+      <step index="4">Determine that reentrancy can exploit stale balance views to bypass withdrawal bounds or trigger premature revenue distribution to stakers</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>16017</solodit_id>
+      <source_link>https://code4rena.com/reports/2023-01-reserve</source_link>
+      <quality_score>4</quality_score>
+      <tags>Reentrancy</tags>
+      <ingested_at>2026-02-19T02:16:58.745669+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="reentrancy" subcategory="cross_contract_reentrancy">
+    <pattern>Cross-contract reentrancy where external calls to untrusted recipients (e.g., royalty recipients) enable recursive entry into intermediate router contracts, exploiting balance-based refund logic to steal excess funds held temporarily during multi-step transactions</pattern>
+    <exploit>
+      <protocol>Caviar</protocol>
+      <loss>Excess ETH from buy orders (stolen by malicious royalty recipient)</loss>
+      <date>N/A</date>
+      <severity>MEDIUM</severity>
+      <entry_function>EthRouter.buy</entry_function>
+      <steps>
+        <step index="1">Attacker configures malicious NFT collection with self as ERC-2981 royalty recipient</step>
+        <step index="2">User initiates buy order through EthRouter which calls PrivatePool.buy, refunding excess ETH to EthRouter before royalty payment</step>
+        <step index="3">PrivatePool transfers royalty to malicious recipient via safeTransferETH triggering fallback function</step>
+        <step index="4">Attacker's fallback reenters EthRouter.buy with empty Buy[] array and payRoyalties=false</step>
+        <step index="5">Reentrant execution reaches surplus refund logic, sending all EthRouter ETH balance (including user's excess) to attacker</step>
+      </steps>
+      <code_snippet>// PrivatePool.sol: refund happens before external call
+if (msg.value &gt; netInputAmount) msg.sender.safeTransferETH(msg.value - netInputAmount);
+...
+recipient.safeTransferETH(royaltyFee);
+
+// EthRouter.sol: vulnerable refund logic
+if (address(this).balance &gt; 0) {
+    msg.sender.safeTransferETH(address(this).balance);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Intermediate router contract must hold excess ETH from the original buyer</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must control the royalty recipient address returned by royaltyInfo for a tradeable token</precondition>
+      <precondition type="timing" level="REQUIRED">Reentrant call must execute before the original transaction completes and refunds the user</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">PrivatePool.buy calculates netInputAmount and refunds excess ETH to EthRouter before processing royalty payments</step>
+      <step index="2">The royalty payment uses low-level call (safeTransferETH) to an arbitrary address returned by royaltyInfo</step>
+      <step index="3">A malicious recipient can implement a receive/fallback function that recursively calls EthRouter.buy</step>
+      <step index="4">EthRouter.buy contains a final check that refunds all remaining contract balance to msg.sender when buys array is empty</step>
+      <step index="5">During reentrancy, msg.sender is the attacker and the contract balance includes the excess ETH from the original user</step>
+      <step index="6">The original transaction has not yet completed, so the stolen funds are not yet returned to the legitimate user</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>16254</solodit_id>
+      <source_link>https://code4rena.com/reports/2023-04-caviar</source_link>
+      <quality_score>4</quality_score>
+      <tags>Reentrancy</tags>
+      <ingested_at>2026-02-19T02:17:48.245867+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="reentrancy" subcategory="cross_contract_reentrancy">
+    <pattern>Cross-contract reentrancy via callback hook across independent guard instances</pattern>
+    <exploit>
+      <protocol>Sudoswap LSSVM2</protocol>
+      <loss>Potential theft of NFTs or accounting manipulation (theoretical, no confirmed exploit)</loss>
+      <date>N/A</date>
+      <severity>MEDIUM</severity>
+      <entry_function>_takeNFTsFromSender</entry_function>
+      <steps>
+        <step index="1">Attacker initiates NFT swap on Pair A, triggering _takeNFTsFromSender which invokes ERC1155 callback to attacker contract</step>
+        <step index="2">Attacker's callback reenters via Pair B (different contract instance with separate reentrancy guard) to transfer NFTs to _assetRecipient</step>
+        <step index="3">Control returns to Pair A where balanceOf difference check incorrectly validates NFTs from Pair B as coming from the original sender</step>
+        <step index="4">Pair A proceeds with swap logic despite not having received the expected NFTs from the legitimate source</step>
+      </steps>
+      <code_snippet>function _takeNFTsFromSender(IERC1155 _nft, uint256 numNFTs, bool isRouter, address routerCaller) ... {
+    ...
+    if (isRouter) {
+        ...
+        uint256 beforeBalance = _nft.balanceOf(_assetRecipient, _nftId);
+        ...
+        router.pairTransferERC1155From(...); // reentrancy with other pair
+        require((_nft.balanceOf(_assetRecipient, _nftId) - beforeBalance) == numNFTs, ...); // circumvented , !
+    } else {
+        ...
+    }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Two pair contracts must be deployed referencing the same ERC1155 token ID</precondition>
+      <precondition type="access" level="REQUIRED">isRouter flag must be true (whitelisted or permissionless router) to enable callback execution context</precondition>
+      <precondition type="timing" level="REQUIRED">Reentrant transfer via second pair must complete before the balanceOf difference check executes</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The validation logic relies on checking the difference in recipient balance before and after the transfer to verify NFT receipt</step>
+      <step index="2">Each pair contract maintains its own independent reentrancy guard, allowing reentrancy into a different pair instance without triggering the guard on the first pair</step>
+      <step index="3">ERC1155 callback hooks (onERC1155BatchReceived) provide the necessary execution context for the attacker to initiate the cross-contract reentrant call</step>
+      <step index="4">The second pair's NFT transfer inflates the recipient's balance, which satisfies the first pair's validation check erroneously when execution resumes</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>18297</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/SudoswapLSSVM2-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>4</quality_score>
+      <tags>Reentrancy</tags>
+      <ingested_at>2026-02-19T02:18:25.973268+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="reentrancy" subcategory="cross_contract_reentrancy">
+    <pattern>Reentrancy via Privileged State Reset</pattern>
+    <exploit>
+      <protocol>PartyDAO</protocol>
+      <loss>Theft of party ETH/assets (complete drainage)</loss>
+      <date>2023-05</date>
+      <severity>MEDIUM</severity>
+      <entry_function>rageQuit</entry_function>
+      <steps>
+        <step index="1">Victim calls rageQuit() including an attacker-controlled ERC20 token (with callback hooks) in the withdrawTokens array</step>
+        <step index="2">During token transfer, execution control is transferred to the attacker contract via ERC777 callback, receive(), or transfer() hook</step>
+        <step index="3">Attacker (who possesses HOST privilege) calls setRageQuit() to reset the rageQuitTimestamp to a future value, bypassing the zero-check reentrancy guard</step>
+        <step index="4">Attacker recursively calls rageQuit() again to withdraw additional funds before the original function execution completes</step>
+        <step index="5">Original function execution restores the timestamp, but the attacker has already drained excess funds</step>
+      </steps>
+      <code_snippet>function rageQuit(...) external {
+    uint40 currentRageQuitTimestamp = rageQuitTimestamp;
+    // Check enabled...
+    delete rageQuitTimestamp; // Guard set to 0
+    
+    // ... transfers ...
+    
+    rageQuitTimestamp = currentRageQuitTimestamp; // Restore
+}
+
+function setRageQuit(uint40 rageQuitTimestamp_) external {
+    // Host only
+    if (!isHost[msg.sender]) revert NotAuthorized();
+    rageQuitTimestamp = rageQuitTimestamp_; // Can reset during reentrancy
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Attacker must possess HOST privilege to invoke setRageQuit()</precondition>
+      <precondition type="state" level="REQUIRED">Victim must include attacker-controlled malicious ERC20 token (with callbacks) in withdrawTokens parameter</precondition>
+      <precondition type="timing" level="REQUIRED" inferred="true">Bypass must occur after guard deletion (timestamp=0) but before restoration in the original call frame</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The function implements reentrancy protection by deleting rageQuitTimestamp (setting to zero) at the start and restoring it at the end</step>
+      <step index="2">A zero timestamp blocks reentry because block.timestamp &gt; 0 causes the function to revert on subsequent calls</step>
+      <step index="3">However, the setRageQuit() function allows privileged HOST accounts to modify this state variable without checking if rageQuit() is currently executing</step>
+      <step index="4">External calls during ETH/ERC20 transfers provide a window where attacker code gains execution control</step>
+      <step index="5">Therefore, a host attacker can reset the timestamp during the callback to bypass the guard and reenter to drain funds multiple times</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>20143</solodit_id>
+      <source_link>https://code4rena.com/reports/2023-05-party</source_link>
+      <quality_score>5</quality_score>
+      <tags>Reentrancy</tags>
+      <ingested_at>2026-02-19T02:19:10.100501+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="reentrancy" subcategory="cross_contract_reentrancy">
+    <pattern>Cross-Function Reentrancy via External Call Hook</pattern>
+    <exploit>
+      <protocol>Hubble Exchange</protocol>
+      <loss>Gas griefing via queue bloating; denial of service for withdrawal processing</loss>
+      <date>2023-04</date>
+      <severity>Medium</severity>
+      <entry_function>processWithdrawals</entry_function>
+      <steps>
+        <step index="1">Attacker deploys malicious smart contract implementing a receive() function that calls the protocol's deposit (mintWithReserve) and withdraw functions</step>
+        <step index="2">Attacker initiates a withdrawal to the malicious contract address, adding an entry to the withdrawal queue</step>
+        <step index="3">When processWithdrawals executes an external ETH transfer call to the malicious contract, the receive function is triggered mid-execution</step>
+        <step index="4">The receive function reenters the protocol to deposit and immediately withdraw, appending new entries to the withdrawal array while the parent loop is still iterating</step>
+        <step index="5">The queue length increases during the while loop execution (i &lt; withdrawals.length), forcing the current and subsequent transactions to process attacker-created entries and waste excessive gas</step>
+      </steps>
+      <code_snippet>(bool success, bytes memory data) = withdrawal.usr.call{value: withdrawal.amount}(&quot;&quot;);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">State-modifying functions (deposit/withdraw) lack reentrancy guards and share mutable state (withdrawal queue) with the calling function</precondition>
+      <precondition type="access" level="REQUIRED">Attacker controls a smart contract capable of receiving native tokens and executing arbitrary logic in receive/fallback functions</precondition>
+      <precondition type="timing" level="REQUIRED" inferred="true">External call must occur within an iterative loop that depends on dynamic array length as the loop condition</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Cost of reentrancy transactions must be negligible compared to gas wasted by victims processing the bloated queue</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The vulnerability originates from processWithdrawals making an external call to transfer native tokens, which invokes the recipient's receive function and creates a reentrancy hook</step>
+      <step index="2">Critical functions that modify the withdrawal queue (mintWithReserve and withdraw) lack nonReentrant modifiers, allowing state modification during the external call execution</step>
+      <step index="3">An attacker exploits this by reentering from the receive function to deposit and withdraw again, which appends new entries to the withdrawals array while the parent loop condition (i &lt; withdrawals.length) remains unresolved</step>
+      <step index="4">This causes the withdrawal queue to expand indefinitely during a single transaction, creating a first-in-first-out blockage where legitimate users must process attacker entries, resulting in gas exhaustion or excessive costs</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>20692</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-04-hubble-exchange-judging/issues/153</source_link>
+      <quality_score>5</quality_score>
+      <tags>Reentrancy</tags>
+      <ingested_at>2026-02-19T02:19:55.858953+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="reentrancy" subcategory="cross_contract_reentrancy">
+    <pattern>Reentrancy via ERC777 tokensToSend hook in share-minting functions using balance-difference accounting</pattern>
+    <exploit>
+      <protocol>Rubicon</protocol>
+      <loss>Inflation of share tokens allowing withdrawal of excess underlying assets</loss>
+      <date>2022-05</date>
+      <severity>HIGH</severity>
+      <entry_function>_deposit</entry_function>
+      <steps>
+        <step index="1">Attacker initiates deposit(1) using ERC777 token, triggering the tokensToSend hook before balance update</step>
+        <step index="2">Hook re-enters deposit(1000e18) before first transfer completes, capturing the original pre-balance state</step>
+        <step index="3">Second deposit transfers 1000e18 and mints shares based on the 1000e18 balance increase</step>
+        <step index="4">First deposit resumes, observes balance increased by 1000e18+1, and mints additional 1000 shares despite only 1 unit being deposited in this call</step>
+      </steps>
+      <code_snippet>function _deposit(uint256 assets, address receiver)
+    internal
+    returns (uint256 shares)
+{
+    uint256 _pool = underlyingBalance();
+    uint256 _before = underlyingToken.balanceOf(address(this));
+
+    // **Assume caller is depositor**
+    underlyingToken.transferFrom(msg.sender, address(this), assets);
+    uint256 _after = underlyingToken.balanceOf(address(this));
+    assets = _after.sub(_before); // Additional check for deflationary tokens
+    ...</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Underlying token implements ERC777 or ERC677 with pre-transfer hooks (tokensToSend)</precondition>
+      <precondition type="state" level="REQUIRED">Deposit function lacks reentrancy guard (nonReentrant modifier)</precondition>
+      <precondition type="state" level="REQUIRED">Share calculation relies on before-and-after balance difference rather than input amount</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">ERC777 standard mandates a callback to the sender via tokensToSend hook before updating balances during transferFrom</step>
+      <step index="2">The _deposit function calculates shares based on the difference between post-transfer and pre-transfer balances</step>
+      <step index="3">Absence of reentrancy guard allows the attacker to recursively call _deposit during the tokensToSend hook before the first transfer's balance update</step>
+      <step index="4">Recursive calls manipulate the balance tracking such that the initial deposit calculates shares based on the cumulative amount of all reentrant transfers, minting excess shares</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>2497</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-05-rubicon</source_link>
+      <quality_score>4</quality_score>
+      <tags>ERC777, Reentrancy</tags>
+      <ingested_at>2026-02-19T02:20:42.254625+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="reentrancy" subcategory="cross_contract_reentrancy">
+    <pattern>cross-contract reentrancy with storage-based accounting corruption</pattern>
+    <exploit>
+      <protocol>Maia DAO Ecosystem</protocol>
+      <loss>Gas fee evasion (unpaid transaction execution)</loss>
+      <date>2023</date>
+      <severity>Medium</severity>
+      <entry_function>anyExecute</entry_function>
+      <steps>
+        <step index="1">Attacker initiates cross-chain message from branch chain using Virtual Account capability</step>
+        <step index="2">During root chain execution, Virtual Account performs external call triggering reentrancy into anyExecute</step>
+        <step index="3">Reentrant execution invokes _payExecutionGas which deletes shared storage variables initialGas and userFeeInfo</step>
+        <step index="4">Original execution resumes with zeroed gas accounting state, causing _payExecutionGas to skip gas charging</step>
+      </steps>
+      <code_snippet>function anyExecute(bytes calldata data) external virtual requiresExecutor returns (bool success, bytes memory result) {
+    uint256 _initialGas = gasleft();
+    // ...
+    if (initialGas &gt; 0) {
+        _payExecutionGas(userFeeInfo.depositedGas, userFeeInfo.gasToBridgeOut, _initialGas, fromChainId);
+    }
+}
+
+function _payExecutionGas(uint128 _depositedGas, uint128 _gasToBridgeOut, uint256 _initialGas, uint24 _fromChain) internal {
+    delete(initialGas);
+    delete(userFeeInfo);
+    if (_fromChain == localChainId) return;
+    // ...
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Gas accounting variables stored in contract storage rather than local memory</precondition>
+      <precondition type="access" level="REQUIRED">Ability to perform external calls during execution context enabling reentrancy</precondition>
+      <precondition type="state" level="REQUIRED">initialGas storage variable must be non-zero to trigger gas payment logic</precondition>
+      <precondition type="access" level="AMPLIFYING" inferred="true">Cross-chain message execution allows reentrancy from branch chain interactions</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Identify that Virtual Account enables arbitrary external calls during root chain message processing</step>
+      <step index="2">Recognize that anyExecute uses storage variables (initialGas, userFeeInfo) for gas accounting instead of local variables</step>
+      <step index="3">Observe that _payExecutionGas deletes these storage variables when called during reentrancy</step>
+      <step index="4">Conclude that original execution flow skips gas payment when initialGas is zeroed by reentrant call</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>26099</solodit_id>
+      <source_link>https://code4rena.com/reports/2023-05-maia</source_link>
+      <quality_score>5</quality_score>
+      <tags>Reentrancy</tags>
+      <ingested_at>2026-02-19T02:21:20.396441+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="reentrancy" subcategory="cross_contract_reentrancy">
+    <pattern>Cross-function reentrancy via external swap callback enabling duplicate debt liquidation</pattern>
+    <exploit>
+      <protocol>Real Wagmi</protocol>
+      <loss>Complete vault drainage via double liquidation of same collateral position</loss>
+      <date>2023-10</date>
+      <severity>HIGH</severity>
+      <entry_function>repay()</entry_function>
+      <steps>
+        <step index="1">Attacker creates borrowing position using malicious ERC777/hooked token as collateral that executes callbacks on transfer</step>
+        <step index="2">Attacker triggers liquidation via repay() which performs _v3SwapExactInput transferring the malicious token during swap execution</step>
+        <step index="3">Malicious token callback hijacks control flow to reenter takeOverDebt() before repay() clears storage state, transferring the position to a secondary address</step>
+        <step index="4">Original repay() execution resumes, calling _removeKeysAndClearStorage and refunding LP tokens to the attacker while the position remains active on the new address</step>
+        <step index="5">Attacker liquidates the same position again from the secondary address to withdraw additional LP tokens, creating a deficit that drains the vault</step>
+      </steps>
+      <code_snippet>LiquidityManager.sol#L279-L287 (_v3SwapExactInput external call), LiquidityBorrowingManager.sol#L667-672 (state cleanup after external calls), Keys.sol#L31-42 (silent key removal allowing duplicate deletion)</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Target borrowing position must be in liquidatable state (undercollateralized)</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must control a token implementing ERC777 or transfer hooks that executes during the DEX swap callback</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Target function takeOverDebt() must lack reentrancy protection modifier (nonReentrant)</precondition>
+      <precondition type="timing" level="REQUIRED">Reentrant call must execute before _removeKeysAndClearStorage deletes the borrowing key in the original liquidation flow</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Identify that repay() performs external calls via _v3SwapExactInput before updating borrowing storage state, creating a reentrancy window</step>
+      <step index="2">Recognize that custom tokens with callbacks (ERC777) can hijack control flow during token transfers within the swap execution</step>
+      <step index="3">Observe that takeOverDebt() validates position existence via borrowingKey which remains intact in storage during the callback window before cleanup</step>
+      <step index="4">Deduce that completing takeOverDebt() before repay() cleanup creates two independent liquidation paths for the same underlying collateral position</step>
+      <step index="5">Conclude that vault refunds LP tokens twice for single collateral deposit while only receiving takeover collateral once, creating an extractable deficit</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>27395</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-10-real-wagmi-judging/issues/76</source_link>
+      <quality_score>5</quality_score>
+      <tags>Reentrancy</tags>
+      <ingested_at>2026-02-19T02:22:14.797817+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="reentrancy" subcategory="cross_contract_reentrancy">
+    <pattern>cross-contract reentrancy via hook-bearing tokens during flash lending operations</pattern>
+    <exploit>
+      <protocol>Arcadia</protocol>
+      <loss>Complete drainage of liquidity pool assets (ERC777 tokens)</loss>
+      <date>2023-12</date>
+      <severity>HIGH</severity>
+      <entry_function>LendingPool.flashAction()</entry_function>
+      <steps>
+        <step index="1">Attacker deposits collateral at exact minUsdValue threshold and opens margin account</step>
+        <step index="2">Attacker triggers flashAction() borrowing large amount of ERC777 tokens, which mints debt to account before transfer</step>
+        <step index="3">ERC777 token transfer invokes tokensReceived() callback on attacker-controlled actionTarget contract before health check executes</step>
+        <step index="4">Within callback, attacker calls liquidateAccount() to start auction on temporarily unhealthy account (debt &gt; collateral)</step>
+        <step index="5">Attacker calls bid() requesting minimal collateral amount (1 token), pushing remaining collateral below minUsdValue threshold</step>
+        <step index="6">Collateral valuation drops to zero due to minUsdValue logic, triggering settleLiquidationUnhappyFlow() which writes off all remaining debt</step>
+        <step index="7">Flash action completes health check with zero debt, allowing attacker to retain borrowed funds without repayment obligation</step>
+      </steps>
+      <code_snippet>function flashAction(uint256 amountBorrowed, address account, address actionTarget, bytes calldata actionData, bytes3 referrer) external whenBorrowNotPaused processInterests {
+    uint256 amountBorrowedWithFee = amountBorrowed + amountBorrowed.mulDivUp(originationFee, ONE_4);
+    _deposit(amountBorrowedWithFee, account);
+    asset.safeTransfer(actionTarget, amountBorrowed);
+    uint256 accountVersion = IAccount(account).flashActionByCreditor(actionTarget, actionData);
+    if (!isValidVersion[accountVersion]) revert LendingPoolErrors.InvalidVersion();
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Underlying asset implements ERC777 or similar hook standard enabling reentrancy callbacks</precondition>
+      <precondition type="state" level="REQUIRED">Account collateral value is positioned at the minUsdValue threshold such that removing minimal collateral causes valuation to drop to zero</precondition>
+      <precondition type="timing" level="REQUIRED">External call to transfer borrowed funds occurs before account health validation</precondition>
+      <precondition type="access" level="REQUIRED">Attacker controls the actionTarget contract address to receive callbacks</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Flash lending function mints debt tokens to borrower account prior to transferring borrowed assets</step>
+      <step index="2">Transfer of hook-bearing tokens invokes callback on recipient contract before execution returns to lending pool</step>
+      <step index="3">Attacker exploits callback window to manipulate account state while debt is recorded but health check is pending</step>
+      <step index="4">Liquidation mechanism interprets collateral below threshold as zero value due to minUsdValue configuration</step>
+      <step index="5">Unhappy flow liquidation writes off all outstanding debt as bad debt, clearing borrower's obligation</step>
+      <step index="6">Final health check validates account with zero debt, completing the theft of flash-loaned assets</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>30446</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-12-arcadia-judging/issues/153</source_link>
+      <quality_score>5</quality_score>
+      <tags>Reentrancy</tags>
+      <ingested_at>2026-02-19T02:22:56.144555+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="reentrancy" subcategory="cross_contract_reentrancy">
+    <pattern>Cross-contract reentrancy via malicious swap callback on shared target state</pattern>
+    <exploit>
+      <protocol>Mimo DeFi</protocol>
+      <loss>User funds (up to 50% of rebalance value)</loss>
+      <date>2022-08</date>
+      <severity>Medium</severity>
+      <entry_function>rebalance</entry_function>
+      <steps>
+        <step index="1">Attacker initiates rebalance on Vault A targeting Vault B, which caches Vault B's current value ($100)</step>
+        <step index="2">During swap execution, malicious ERC20 token transfers control to attacker contract via callback hook</step>
+        <step index="3">Attacker reenters by calling rebalance on Vault C (also targeting Vault B) before Vault A's state updates</step>
+        <step index="4">Vault C completes rebalancing, depositing $50 into Vault B and validating that Vault B value equals $150</step>
+        <step index="5">Vault A resumes execution, siphons swap funds through malicious pool, and validates against the inflated Vault B value ($150) without depositing equivalent collateral</step>
+      </steps>
+      <code_snippet>MIMOAutoRebalance.sol#rebalance (arbitrary swap data without reentrancy guard)</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Two distinct vaults must be configured to rebalance into the same target vault</precondition>
+      <precondition type="state" level="REQUIRED">Both source vaults must be eligible for rebalancing (under trigger ratio)</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must control a malicious ERC20 token or pool with callback/hook functionality</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Target vault must have sufficient MCR buffer to absorb additional minting without triggering undercollateralization</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The rebalance function accepts arbitrary swap data allowing routing through any ERC20 token including those with callbacks</step>
+      <step index="2">Malicious ERC20 tokens (e.g., ERC777) implement hooks that transfer execution control to external contracts during transfer operations</step>
+      <step index="3">This control transfer enables reentrancy into the rebalance function on a second vault before the first rebalance updates the shared target vault state</step>
+      <step index="4">Both rebalances read the target vault's balance before either writes updates, creating a time-of-check-time-of-use (TOCTOU) vulnerability</step>
+      <step index="5">The second rebalance's deposit increases the target vault value, which validates the first rebalance's check despite the first not depositing equivalent value, resulting in fund theft</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3143</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-08-mimo</source_link>
+      <quality_score>4</quality_score>
+      <tags>Reentrancy, Vault</tags>
+      <ingested_at>2026-02-19T02:23:30.860002+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="reentrancy" subcategory="cross_contract_reentrancy">
+    <pattern>Reentrancy vulnerability in multi-round reward distribution due to state update after external callback in iterative minting loop</pattern>
+    <exploit>
+      <protocol>AI Arena</protocol>
+      <loss>Excess NFT minting (attacker receives more fighter NFTs than entitled rewards)</loss>
+      <date>2024-02</date>
+      <severity>HIGH</severity>
+      <entry_function>claimRewards</entry_function>
+      <steps>
+        <step index="1">Attacker wins multiple fighting rounds and accumulates unclaimed rewards (fighter NFTs)</step>
+        <step index="2">Attacker deploys malicious contract implementing onERC721Received to reenter claimRewards</step>
+        <step index="3">Attacker calls claimRewards which iterates through rounds and mints NFTs via external call to FighterFarm</step>
+        <step index="4">During first mint, onERC721Received callback is triggered before numRoundsClaimed state is updated</step>
+        <step index="5">Attacker reenters claimRewards recursively, bypassing claim checks due to stale state</step>
+        <step index="6">Each reentrancy iteration mints additional NFTs until roundId limit or gas is exhausted</step>
+        <step index="7">Control returns to outer loops completing all iterations, resulting in multiplicative NFT gain</step>
+      </steps>
+      <code_snippet>contract Attack is IERC721Receiver {
+    MergingPool mergingPool;
+    uint256 tickets = 0;
+    
+    function onERC721Received(address, address, uint256, bytes calldata) public returns (bytes4) {
+        if (tickets &lt; 100) {
+            tickets++;
+            (string[] memory _modelURIs, string[] memory _modelTypes, uint256[2][] memory _customAttributes) = setInformation();
+            mergingPool.claimRewards(_modelURIs, _modelTypes, _customAttributes);
+        }
+        return IERC721Receiver.onERC721Received.selector;
+    }
+    
+    function attack() public {
+        (string[] memory _modelURIs, string[] memory _modelTypes, uint256[2][] memory _customAttributes) = setInformation();
+        mergingPool.claimRewards(_modelURIs, _modelTypes, _customAttributes);
+    }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Attacker must have unclaimed reward rounds (numRoundsClaimed &lt; currentRoundId)</precondition>
+      <precondition type="state" level="REQUIRED">Attacker address must be a smart contract implementing IERC721Receiver to receive ERC721 callbacks</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must be registered as winner in the rounds being claimed</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">Exploit must occur before protocol applies nonReentrant modifier fix</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The claimRewards function calculates rewards based on difference between roundId and numRoundsClaimed for the caller</step>
+      <step index="2">The function uses a loop to mint NFTs via external call to FighterFarm contract which triggers onERC721Received</step>
+      <step index="3">Critical state variable numRoundsClaimed is only updated after the loop completes, not before external calls</step>
+      <step index="4">During the callback, the attacker can reenter claimRewards which still sees the old numRoundsClaimed value</step>
+      <step index="5">This allows recursive minting beyond the entitled amount, multiplying rewards by the depth of reentrancy</step>
+      <step index="6">The vulnerability is exploitable because checks-effects-interactions pattern is violated within the loop</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>32190</solodit_id>
+      <source_link>https://code4rena.com/reports/2024-02-ai-arena</source_link>
+      <quality_score>5</quality_score>
+      <tags>Reentrancy</tags>
+      <ingested_at>2026-02-19T02:24:22.849359+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="reentrancy" subcategory="cross_contract_reentrancy">
+    <pattern>Cross-function reentrancy during external DEX swap enabling fee evasion</pattern>
+    <exploit>
+      <protocol>Mover</protocol>
+      <loss>Exchange fee evasion (MEDIUM severity financial bypass)</loss>
+      <date>2022-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>CardTopupPermit</entry_function>
+      <steps>
+        <step index="1">Attacker initiates top-up function with minimal amount, triggering external swap call to DEX aggregator</step>
+        <step index="2">During swap execution at external aggregator, reenter the same top-up function with actual large amount before outer swap completes</step>
+        <step index="3">Inner call processes large amount swap, deducts exchange fee, and transfers received amount including fee back to attacker</step>
+        <step index="4">Control returns to outer call where balance accounting incorrectly validates fee payment, allowing completion without fee deduction</step>
+      </steps>
+      <code_snippet>HardenedTopupProxy.sol#L336-L343, ExchangeProxy.sol#L160-L185</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Contract lacks reentrancy guard protection on state-modifying functions</precondition>
+      <precondition type="access" level="REQUIRED">External call to swap aggregator or DEX router permits arbitrary code execution or callbacks</precondition>
+      <precondition type="state" level="REQUIRED" inferred="true">Fee calculation logic relies on comparing pre-transaction and post-transaction balances rather than input parameters</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The protocol calculates exchange fees based on the difference between pre-swap and post-swap token balances during transaction execution</step>
+      <step index="2">External calls to decentralized exchange aggregators transfer execution control to third-party contracts that can initiate reentrant callbacks</step>
+      <step index="3">Attacker exploits this by nesting top-up function calls, executing the actual high-value swap in the inner reentrant call while the outer call maintains minimal value context</step>
+      <step index="4">Shared state and balance manipulation between the nested execution contexts causes the fee logic to credit the inner call's payment against the outer call's obligation, resulting in fee evasion</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3383</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-10-mover-judging/issues/120</source_link>
+      <quality_score>5</quality_score>
+      <tags>Calldata, Reentrancy</tags>
+      <ingested_at>2026-02-19T02:25:38.002615+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="reentrancy" subcategory="cross_contract_reentrancy">
+    <pattern>External token callback before critical state update enabling cross-function reentrancy</pattern>
+    <exploit>
+      <protocol>Buffer Finance</protocol>
+      <loss>Theft of excess trade fees via double withdrawal</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>resolveQueuedTrades</entry_function>
+      <steps>
+        <step index="1">Attacker creates queued trade with ERC777 token ensuring excess fee condition exists (revisedFee &lt; totalFee)</step>
+        <step index="2">Entry function triggers internal logic that transfers excess fee via ERC777 before updating isQueued state</step>
+        <step index="3">ERC777 callback invokes cancellation function while original state remains uncommitted (isQueued == true)</step>
+        <step index="4">Cancellation logic processes full refund based on stale active state</step>
+        <step index="5">Original execution resumes and finalizes state, resulting in double payment to attacker</step>
+      </steps>
+      <code_snippet>if (revisedFee &lt; queuedTrade.totalFee) {
+    tokenX.transfer(
+        queuedTrade.user,
+        queuedTrade.totalFee - revisedFee
+    );
+}
+
+queuedTrade.isQueued = false;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Token implements ERC777 standard with sender/receiver hooks enabling callbacks</precondition>
+      <precondition type="state" level="REQUIRED">Queued trade has excess fee to refund (revisedFee &lt; totalFee) triggering the external call</precondition>
+      <precondition type="access" level="REQUIRED">Attacker controls the recipient address of the external token transfer</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">ERC777 tokens implement callbacks that execute on transfers, creating potential reentrancy vectors before the transfer completes</step>
+      <step index="2">Target function violates Checks-Effects-Interactions by calling external token transfer before updating the state flag (isQueued)</step>
+      <step index="3">The cancellation function relies on the isQueued flag to validate refund eligibility, creating a dependency on the unupdated state</step>
+      <step index="4">Reentrancy during the transfer allows attacker to invoke cancellation logic while isQueued remains true, authorizing invalid refund</step>
+      <step index="5">This temporal state inconsistency results in double withdrawal: excess fee from the transfer path and full refund from the cancellation path</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3627</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-11-buffer-judging/issues/130</source_link>
+      <quality_score>5</quality_score>
+      <tags>CEI, ERC777, Reentrancy</tags>
+      <ingested_at>2026-02-19T02:26:30.772878+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="reentrancy" subcategory="cross_contract_reentrancy">
+    <pattern>read-only reentrancy via ERC1155 safe transfer callback</pattern>
+    <exploit>
+      <protocol>Bond Protocol</protocol>
+      <loss>price oracle manipulation causing incorrect valuations in integrated protocols</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>_mintToken</entry_function>
+      <steps>
+        <step index="1">Attacker initiates bond minting via create() or _handlePayout() with a contract address as recipient</step>
+        <step index="2">ERC1155 _mint triggers onERC1155Received callback to attacker contract before updating supply state</step>
+        <step index="3">Attacker's callback invokes external protocol that queries tokenMetadata.supply for bond pricing</step>
+        <step index="4">External protocol calculates price using stale pre-mint supply while attacker already holds new tokens</step>
+        <step index="5">Attacker exploits the price discrepancy to extract value from the integrated protocol</step>
+      </steps>
+      <code_snippet>function _mintToken(
+    address to_,
+    uint256 tokenId_,
+    uint256 amount_
+) internal {
+    _mint(to_, tokenId_, amount_, bytes(&quot;&quot;));
+    tokenMetadata[tokenId_].supply += amount_;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Recipient address must implement ERC1155TokenReceiver interface to receive mint callback</precondition>
+      <precondition type="state" level="REQUIRED">Integrated protocol must rely on tokenMetadata.supply for price or valuation calculations</precondition>
+      <precondition type="state" level="REQUIRED">Supply state variable is updated after the external callback execution</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">ERC1155 standard mandates safeTransfer must call onERC1155Received on recipient contracts implementing the interface</step>
+      <step index="2">The vulnerable contract calls _mint (triggering callback) before updating tokenMetadata.supply state variable</step>
+      <step index="3">During the reentrancy window, external protocols querying supply receive the pre-mint value despite tokens being minted</step>
+      <step index="4">This transient state inconsistency causes price calculation errors in dependent protocols using supply as a parameter</step>
+      <step index="5">Attacker can atomically exploit the pricing discrepancy between the stale supply view and actual token balance</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>3759</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-11-bond-judging/issues/23</source_link>
+      <quality_score>5</quality_score>
+      <tags>Reentrancy</tags>
+      <ingested_at>2026-02-19T02:27:27.207151+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="reentrancy" subcategory="cross_contract_reentrancy">
+    <pattern>read-only-reentrancy-cross-contract</pattern>
+    <exploit>
+      <protocol>Sentiment</protocol>
+      <loss>Unfair liquidation of user collateral with extraction of liquidation premiums (e.g., $100k+ profit per attack cycle)</loss>
+      <date>2022-12</date>
+      <severity>HIGH</severity>
+      <entry_function>remove_liquidity</entry_function>
+      <steps>
+        <step index="1">Flash borrow substantial WETH (e.g., 14k ETH) and convert to native ETH</step>
+        <step index="2">Deposit ETH into Curve wstETH-ETH pool via add_liquidity to receive LP tokens</step>
+        <step index="3">Initiate remove_liquidity which transfers ETH to attacker before updating pool's internal balances</step>
+        <step index="4">Reenter via receive() function while pool state is inconsistent and liquidate target accounts using manipulated virtual_price</step>
+        <step index="5">Complete liquidity removal, swap seized collateral back to ETH, and repay flash loan</step>
+      </steps>
+      <code_snippet>function startAttack() external payable {
+    // 1. Deposit
+    uint256[2] memory dep = [amt, 0];
+    POOL.add_liquidity{value: amt}(dep, 1);
+    // 2. Withdraw triggers reentrancy
+    uint256[2] memory dep2 = [uint256(0), uint256(0)];
+    POOL.remove_liquidity(LP.balanceOf(address(this)), dep2);
+}
+receive() external payable {
+    // 3. Reenter here with manipulated virtual_price
+    // liquidate accounts using fakeSentimentPrice()
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="economic" level="REQUIRED">Attacker must control sufficient capital (achievable via flash loans) to manipulate virtual_price by significant margin (&gt;40% price suppression viable)</precondition>
+      <precondition type="state" level="REQUIRED">Exploitation must occur during reentrant window after ETH transfer but before Curve pool updates internal balances and total supply</precondition>
+      <precondition type="access" level="REQUIRED">Target accounts must hold the vulnerable Curve LP token (wstETH-ETH) as collateral with non-zero borrow positions</precondition>
+      <precondition type="timing" level="REQUIRED">Liquidation transaction must execute atomically within the same reentrant call before remove_liquidity completes state updates</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Curve's remove_liquidity implementation sends native ETH to recipient before updating pool reserves and burning LP tokens, creating a temporary state inconsistency</step>
+      <step index="2">During reentrancy, get_virtual_price() calculates price using stale totalSupply versus actual reserves, returning artificially deflated value (as low as 9% of true price)</step>
+      <step index="3">Sentiment's StableCurveEthOracle reads this manipulated virtual_price to determine collateral value, triggering false undercollateralization verdicts in RiskEngine</step>
+      <step index="4">Attacker liquidates healthy positions during the price depression window, seizing collateral at discounts and profiting from liquidation incentives</step>
+      <step index="5">Upon reentrancy exit, Curve completes state updates restoring virtual_price to normal, allowing attacker to swap seized assets and repay flash loans with net profit</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5643</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2022-12-sentiment-judging/issues/7</source_link>
+      <quality_score>5</quality_score>
+      <tags>Read-only Reentrancy, Reentrancy</tags>
+      <ingested_at>2026-02-19T02:28:09.389734+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="reentrancy" subcategory="cross_contract_reentrancy">
+    <pattern>ERC777 Pre-Transfer Hook Reentrancy with Stale External Balance Reads</pattern>
+    <exploit>
+      <protocol>Inverse Finance</protocol>
+      <loss>Complete draining of escrow collateral while retaining outstanding loan principal</loss>
+      <date>2022-10</date>
+      <severity>MEDIUM</severity>
+      <entry_function>withdraw</entry_function>
+      <steps>
+        <step index="1">Attacker deposits ERC777 collateral and takes out a loan against it</step>
+        <step index="2">Attacker initiates withdrawal of the maximum allowed collateral amount, triggering the ERC777 tokensToSend hook</step>
+        <step index="3">Within the tokensToSend hook, attacker reenters the withdraw function before the escrow balance is updated</step>
+        <step index="4">Reentrant withdrawal check queries escrow.balance() which returns the stale (pre-transfer) balance, allowing a second withdrawal</step>
+        <step index="5">Both transfers complete successfully, allowing attacker to withdraw 100% of collateral while the loan remains active</step>
+      </steps>
+      <code_snippet>escrow.pay(to, amount) in withdrawInternal triggers ERC777 tokensToSend hook before balance updates; subsequent escrow.balance() reads stale state during reentrancy</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Collateral token must be ERC777 or implement pre-transfer hooks (tokensToSend)</precondition>
+      <precondition type="access" level="REQUIRED">Withdrawal functions lack reentrancy guards (nonReentrant modifier)</precondition>
+      <precondition type="state" level="REQUIRED">Withdrawal limit calculation queries external escrow balance rather than using internal accounting</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Collateral factor permits partial withdrawal leaving residual collateral in escrow</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">ERC777 tokens execute the tokensToSend hook before updating balances during the transfer operation</step>
+      <step index="2">The withdrawal function transfers collateral via escrow.pay() which invokes the external token contract</step>
+      <step index="3">During hook execution, the escrow contract's token balance remains unchanged (stale state) because the debit hasn't occurred yet</step>
+      <step index="4">Reentering the withdrawal function from the hook causes getWithdrawalLimitInternal to read the unmodified escrow balance</step>
+      <step index="5">The stale balance calculation permits an additional withdrawal exceeding the intended limit, allowing collateral extraction beyond safe thresholds while loan records persist</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5733</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-10-inverse</source_link>
+      <quality_score>5</quality_score>
+      <tags>Reentrancy</tags>
+      <ingested_at>2026-02-19T02:28:42.794379+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="reentrancy" subcategory="cross_contract_reentrancy">
+    <pattern>Reentrancy via ERC777 token callback hooks (tokensToSend) during external token transfers in state-updating functions</pattern>
+    <exploit>
+      <protocol>SIZE</protocol>
+      <loss>Theft of protocol treasury funds and auction collateral via accounting manipulation</loss>
+      <date>2022-11</date>
+      <severity>MEDIUM</severity>
+      <entry_function>createAuction</entry_function>
+      <steps>
+        <step index="1">Attacker registers a malicious ERC777TokensSender implementer contract in the ERC1820Registry for their address</step>
+        <step index="2">Attacker calls createAuction with an ERC777 base token, triggering the tokensToSend hook during the token transfer</step>
+        <step index="3">In the tokensToSend callback, the attacker re-enters createAuction to create additional auctions before the initial transfer completes</step>
+        <step index="4">Multiple auction records are created with totalBaseAmounts summing to more than the actual tokens received by the contract</step>
+        <step index="5">Attacker claims excess collateral from the contract's global pool, effectively stealing from other auctions and the treasury</step>
+      </steps>
+      <code_snippet>function tokensToSend(address operator, address from, address to, uint256 amount, bytes calldata userData, bytes calldata operatorData) external {
+    if(entry == 0){
+        entry += 1;
+        amount_cut_tax = baseToSell / 2;
+        seller.createAuction(amount_cut_tax, reserveQuotePerBase, minimumBidQuote, startTime, endTime, unlockTime, unlockEnd, cliffPercent);
+        return;
+    }
+    // ... subsequent reentrant calls
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Attacker must be able to register an interface implementer in the ERC1820Registry for the ERC777TokensSender interface</precondition>
+      <precondition type="state" level="REQUIRED">The vulnerable function must perform external calls to ERC777 tokens before updating internal accounting state or lack reentrancy guards</precondition>
+      <precondition type="state" level="REQUIRED">The protocol must use a pooled accounting system where auction collateral is aggregated rather than isolated per auction</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">The ERC777 token implements a tax/fee mechanism that facilitates triggering the callback during partial transfers</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">ERC777 tokens implement hooks (tokensToSend/tokensReceived) that execute external calls to registered implementers in the ERC1820 registry during transfers</step>
+      <step index="2">The createAuction function transfers base tokens from the seller to the contract via ERC777 transfer before finalizing auction state updates</step>
+      <step index="3">An attacker can register a malicious callback contract that re-enters createAuction during the initial token transfer, exploiting the lack of reentrancy protection</step>
+      <step index="4">This reentrancy creates multiple auction entries while the initial token transfer is incomplete, resulting in total recorded base amounts exceeding actual contract token balance</step>
+      <step index="5">The accounting discrepancy allows the attacker to withdraw unbacked collateral from the global pool, stealing value from the protocol and other users</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5825</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-11-size</source_link>
+      <quality_score>5</quality_score>
+      <tags>ERC777, Reentrancy</tags>
+      <ingested_at>2026-02-19T02:29:19.768859+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="reentrancy" subcategory="cross_contract_reentrancy">
+    <pattern>External ETH transfer via low-level call preceding state update in reward distribution functions</pattern>
+    <exploit>
+      <protocol>Stakehouse Protocol</protocol>
+      <loss>Theft of accumulated ETH rewards and manipulation of reward accounting state</loss>
+      <date>2022-11</date>
+      <severity>HIGH</severity>
+      <entry_function>beforeTokenTransfer</entry_function>
+      <steps>
+        <step index="1">Attacker obtains LP tokens and accrues ETH rewards within the protocol</step>
+        <step index="2">Attacker triggers a token transfer invoking beforeTokenTransfer hook which calls _distributeETHRewardsToUserForToken</step>
+        <step index="3">_distributeETHRewardsToUserForToken calculates due rewards and executes external ETH call to attacker before updating claimed state</step>
+        <step index="4">Attacker's receive function reenters protocol functions (e.g., transfer) while claimed mapping remains stale</step>
+        <step index="5">Attacker extracts multiple reward payments or manipulates lastInteractedTimestamp before state synchronization completes</step>
+      </steps>
+      <code_snippet>function _distributeETHRewardsToUserForToken(address _recipient, address _token, uint256 _balance) internal {
+    uint256 accumulated = accumulatedETHPerLPShare * _balance / PRECISION;
+    uint256 due = accumulated - claimed[_recipient][_token];
+    if (due &gt; 0) {
+        (bool success, ) = _recipient.call{value: due}(&quot;&quot;);
+        require(success, &quot;Failed to transfer&quot;);
+        claimed[_recipient][_token] = accumulated;
+    }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Reward accounting state (claimed amounts) is updated after the external ETH transfer completes</precondition>
+      <precondition type="access" level="REQUIRED">Attacker controls a contract address capable of receiving ETH and executing reentrant function calls</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Attacker has accrued non-zero ETH rewards to trigger the external transfer</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Identify that _distributeETHRewardsToUserForToken performs external ETH transfer via low-level call to recipient</step>
+      <step index="2">Observe that state variables tracking claimed rewards are only updated after the external call succeeds</step>
+      <step index="3">Note that ERC20 hook architecture creates additional delay in state synchronization until _afterTokenTransfer executes</step>
+      <step index="4">Determine that recipient can reenter protocol functions during external call while accounting state remains inconsistent</step>
+      <step index="5">Conclude that this pattern allows multiple reward claims or state manipulation constituting a reentrancy vulnerability</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>5907</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-11-stakehouse</source_link>
+      <quality_score>5</quality_score>
+      <tags>Reentrancy</tags>
+      <ingested_at>2026-02-19T02:30:17.077180+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="reentrancy" subcategory="cross_contract_reentrancy">
+    <pattern>Reentrancy via ERC777 token receiver hooks enabling manipulation of AMM reserve states during cross-contract calls</pattern>
+    <exploit>
+      <protocol>Caviar</protocol>
+      <loss>Protocol fund drainage through discounted token purchases (94+ base tokens profit per attack cycle)</loss>
+      <date>2022-12</date>
+      <severity>HIGH</severity>
+      <entry_function>buy</entry_function>
+      <steps>
+        <step index="1">Attacker initializes buy() with ERC777 base token, triggering internal transfer of fractional tokens out (reducing fractional reserves)</step>
+        <step index="2">ERC777 tokensToSend hook executes on attacker's contract before base token balance updates, allowing reentrant call back into buy()</step>
+        <step index="3">Reentrant buy() calls observe stale base token reserves but updated fractional reserves, calculating increasingly favorable prices</step>
+        <step index="4">Attacker accumulates excess fractional tokens across multiple reentrant iterations within single transaction</step>
+        <step index="5">Attacker sells accumulated fractional tokens via sell() at inflated base token exchange rates, extracting profit and draining pair</step>
+      </steps>
+      <code_snippet>function buy(uint256 outputAmount, uint256 maxInputAmount) public payable returns (uint256 inputAmount) {
+    inputAmount = buyQuote(outputAmount);
+    require(inputAmount &lt;= maxInputAmount, &quot;Slippage: amount in&quot;);
+    // Effects: fractional balance updated
+    _transferFrom(address(this), msg.sender, outputAmount);
+    // Interactions: base token transfer triggers ERC777 hook
+    ERC20(baseToken).safeTransferFrom(msg.sender, address(this), inputAmount);
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Base token implements ERC777 standard with pre-transfer tokensToSend hook callback</precondition>
+      <precondition type="state" level="REQUIRED">AMM pricing uses real-time reserve balances that update asymmetrically (fractional before base)</precondition>
+      <precondition type="access" level="REQUIRED">Affected functions lack reentrancy guards (nonReentrant modifier)</precondition>
+      <precondition type="economic" level="REQUIRED">Slippage parameters (maxInputAmount) tolerate price drift across reentrant iterations</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Functions transfer fractional tokens (effects) before transferring base tokens (interactions) via external calls</step>
+      <step index="2">ERC777 standard invokes tokensToSend hook on sender before updating balances, enabling reentrancy mid-function</step>
+      <step index="3">During reentrancy, fractional token reserves are decreased while base token reserves remain unchanged, distorting xyk pricing calculations</step>
+      <step index="4">Attacker exploits stale base/fractional reserve ratio across multiple reentrant buys to accumulate fractional tokens cheaply</step>
+      <step index="5">Accumulated fractional tokens are sold at inflated prices due to artificially low fractional supply, completing the value extraction</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6096</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-12-caviar</source_link>
+      <quality_score>5</quality_score>
+      <tags>Reentrancy</tags>
+      <ingested_at>2026-02-19T02:31:22.032671+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="reentrancy" subcategory="cross_contract_reentrancy">
+    <pattern>cross_function_reentrancy_via_erc721_callback</pattern>
+    <exploit>
+      <protocol>Backed Protocol</protocol>
+      <loss>100k USD equivalent</loss>
+      <date>N/A</date>
+      <severity>HIGH</severity>
+      <entry_function>removeCollateral</entry_function>
+      <steps>
+        <step index="1">Attacker deposits multiple NFTs (&gt;=7) as collateral and borrows maximum debt at 50% LTV</step>
+        <step index="2">Attacker initiates removal of first NFT, triggering onERC721Received callback before vault state updates complete</step>
+        <step index="3">During callback, attacker recursively removes remaining collateral NFTs one by one</step>
+        <step index="4">After removing 9 of 10 NFTs, attacker starts liquidation auction for the final NFT while vault shows only 1 collateral but full debt</step>
+        <step index="5">Attacker immediately purchases own auctioned NFT at 3x oracle price (150k)</step>
+        <step index="6">Purchase function wipes remaining debt (115k) due to isLastCollateral check and _reduceDebtWithoutBurn call</step>
+        <step index="7">Control returns to original removeCollateral calls which pass debt validation checks because debt was zeroed to 0</step>
+      </steps>
+      <code_snippet>collateralArr[i].addr.safeTransferFrom(address(this), sendTo, collateralArr[i].id); // triggers callback before state update</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Vault must contain at least 7 collateral NFTs such that total borrowed amount exceeds 3x the price of a single NFT</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must control a contract implementing onERC721Received to handle reentrant callbacks</precondition>
+      <precondition type="economic" level="REQUIRED">Liquidation auction start price must be set to 3x oracle price creating a spread between debt and purchase cost</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">Protocol must not update debt cache between reentrant function calls</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The removeCollateral function uses safeTransferFrom which invokes the receiver's onERC721Received hook before completing state updates to vault collateral count</step>
+      <step index="2">This allows reentrancy into protocol functions while the vault appears to have more collateral backing the debt than actually held on contract</step>
+      <step index="3">During reentrancy, the attacker can start a liquidation auction for the final NFT while debt remains constant but collateral count drops to 1, making the vault eligible for liquidation</step>
+      <step index="4">Purchasing the auctioned NFT with isLastCollateral=true triggers _reduceDebtWithoutBurn which writes off the remaining debt as unrecoverable</step>
+      <step index="5">Upon returning to the original call stack, the debt checks in removeCollateral pass because the global debt was zeroed during the nested purchase call</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6203</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-12-backed</source_link>
+      <quality_score>5</quality_score>
+      <tags>NFT, Reentrancy</tags>
+      <ingested_at>2026-02-19T02:32:40.741182+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="reentrancy" subcategory="cross_contract_reentrancy">
+    <pattern>Reentrancy via Token Transfer Hook Before State Update</pattern>
+    <exploit>
+      <protocol>Debt DAO Line-of-Credit</protocol>
+      <loss>Multiple withdrawals of deposit plus interest causing excess token drainage, and state corruption via count variable underflow</loss>
+      <date/>
+      <severity>MEDIUM</severity>
+      <entry_function>close(bytes32 id)</entry_function>
+      <steps>
+        <step index="1">Attacker deploys malicious lender contract implementing the ERC777 tokensReceived hook interface and establishes a credit position using an ERC777 token</step>
+        <step index="2">Attacker calls close() to initiate credit closure, which invokes _close() and triggers LineLib.sendOutTokenOrETH to transfer tokens to the lender before updating state variables</step>
+        <step index="3">The token transfer invokes the lender's tokensReceived callback, allowing arbitrary code execution before the credit struct is deleted and count is decremented</step>
+        <step index="4">In the callback, the attacker contract recursively calls close() again, exploiting the unchanged state to withdraw additional funds repeatedly and causing the count variable to underflow</step>
+      </steps>
+      <code_snippet>function _close(Credit memory credit, bytes32 id) internal virtual returns (bool) {
+    // ...
+    if (credit.deposit + credit.interestRepaid &gt; 0) {
+        LineLib.sendOutTokenOrETH(
+            credit.token,
+            credit.lender,
+            credit.deposit + credit.interestRepaid
+        );
+    }
+    // state updates happen after external call
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Attacker must be the registered lender for the credit position to receive the token transfer and callback</precondition>
+      <precondition type="state" level="REQUIRED">Credit token must implement transfer hooks (ERC777, ERC677, or similar) to trigger callback on recipient</precondition>
+      <precondition type="state" level="REQUIRED">Credit must have non-zero deposit or interestRepaid balance available to withdraw</precondition>
+      <precondition type="economic" level="AMPLIFYING" inferred="true">Value of tokens extracted must exceed gas costs for recursive calls</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The _close function performs an external call to transfer tokens via LineLib.sendOutTokenOrETH to the lender address before updating the contract's state variables (deleting the credit struct and decrementing count)</step>
+      <step index="2">If the credit token is an ERC777 or hook-bearing ERC20, the transfer triggers a callback (tokensReceived) to the lender contract before the state update completes, violating checks-effects-interactions pattern</step>
+      <step index="3">A malicious lender can implement the callback to recursively call close() again, reentering the function while the original credit state still appears active and before count has been decremented</step>
+      <step index="4">Each reentrant call allows the lender to withdraw deposit plus interest again, and the repeated decrements on count cause an integer underflow that permanently prevents the line contract from reaching REPAID status</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6246</solodit_id>
+      <source_link>https://code4rena.com/reports/2022-11-debtdao</source_link>
+      <quality_score>5</quality_score>
+      <tags>Reentrancy</tags>
+      <ingested_at>2026-02-19T02:33:49.860342+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="reentrancy" subcategory="cross_contract_reentrancy">
+    <pattern>cross-contract reentrancy with security snapshot invalidation</pattern>
+    <exploit>
+      <protocol>Hats Protocol</protocol>
+      <loss>Unrestricted administrative control of Safe via unauthorized module installation</loss>
+      <date>2023-02</date>
+      <severity>HIGH</severity>
+      <entry_function>execTransaction</entry_function>
+      <steps>
+        <step index="1">Attacker initiates Safe transaction triggering checkTransaction() which computes and stores hash of current modules in _existingModulesHash</step>
+        <step index="2">During execution, transaction multicall adds malicious module and recursively calls execTransaction() triggering reentrancy</step>
+        <step index="3">Reentrant invocation calls checkTransaction() again, overwriting _existingModulesHash with hash including the newly added malicious module</step>
+        <step index="4">Inner transaction completes and checkAfterExecution() passes as current modules match the overwritten hash</step>
+        <step index="5">Outer transaction completes and checkAfterExecution() passes as it compares against the overwritten hash rather than original, failing to detect the unauthorized module addition</step>
+      </steps>
+      <code_snippet>// checkTransaction increments counter and stores snapshot
+_guardEntries++;
+(address[] memory modules,) = safe.getModulesPaginated(SENTINEL_OWNERS, enabledModuleCount + 1);
+_existingModulesHash = keccak256(abi.encode(modules));
+
+// checkAfterExecution decrements and validates
+_guardEntries--;
+if (keccak256(abi.encode(modules)) != _existingModulesHash) {
+    revert SignersCannotChangeModules();
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Reentrancy guard must use increment/decrement pattern that permits nested calls rather than strict boolean locking</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must possess signing privileges above the Safe's threshold to initiate transactions</precondition>
+      <precondition type="state" level="REQUIRED">System must support nested transaction execution via multicall or self-referential calls</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The security invariant relies on comparing pre-execution module state snapshots against post-execution state to prevent unauthorized modifications</step>
+      <step index="2">The reentrancy guard implementation uses a counter that increments on entry and decrements on exit, which fails to prevent reentrancy as nested calls simply increase the counter rather than reverting</step>
+      <step index="3">During nested execution, the checkTransaction function overwrites the original state snapshot variable with the current (modified) state before the outer transaction completes</step>
+      <step index="4">Consequently, the post-execution validation in checkAfterExecution compares the modified state against the overwritten snapshot instead of the original, causing the security check to falsely pass</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6718</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-02-hats-judging/issues/41</source_link>
+      <quality_score>5</quality_score>
+      <tags>Reentrancy</tags>
+      <ingested_at>2026-02-19T02:34:46.008013+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="reentrancy" subcategory="cross_contract_reentrancy">
+    <pattern>Reentrancy Guard Bypass via Transient Guard Disabling</pattern>
+    <exploit>
+      <protocol>Hats Protocol (HatsSignerGate)</protocol>
+      <loss>Unauthorized modification of Safe guard and threshold settings, execution of unvalidated transactions</loss>
+      <date>2023-02</date>
+      <severity>Medium</severity>
+      <entry_function>execTransaction</entry_function>
+      <steps>
+        <step index="1">Attacker submits Transaction1 with valid signatures that disables the guard (sets guard address to 0x0) and internally calls safe.execTransaction(Transaction2)</step>
+        <step index="2">checkTransaction executes for Transaction1, increments _guardEntries from 0 to 1, and Transaction1 begins execution</step>
+        <step index="3">During Transaction1 execution, the guard is disabled to 0x0, allowing the nested Transaction2 to execute without triggering guard hooks or reentrancy checks</step>
+        <step index="4">Transaction2 re-enables the guard to the HSG address and performs malicious operations (modifying threshold or removing modules); if hooks are called for Transaction2, they balance the counter</step>
+        <step index="5">Control returns to Transaction1 context, checkAfterExecution decrements _guardEntries without underflow, masking the reentrancy and completing the bypass</step>
+      </steps>
+      <code_snippet>function checkTransaction(...) external override {
+    ...
+    unchecked {
+        ++_guardEntries;
+    }
+}
+
+function checkAfterExecution(bytes32, bool) external override {
+    ...
+    --_guardEntries;
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">The protocol must allow modification of the guard address (setting to 0x0) during transaction execution</precondition>
+      <precondition type="access" level="REQUIRED">Attacker must possess valid signatures or permissions to execute transactions that can modify Safe configuration</precondition>
+      <precondition type="timing" level="REQUIRED">Reentrancy must occur between the pre-execution hook (checkTransaction) and post-execution hook (checkAfterExecution)</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The contract implements reentrancy protection using a simple counter that increments in the pre-execution hook (checkTransaction) and decrements in the post-execution hook (checkAfterExecution)</step>
+      <step index="2">The execution phase between these hooks can modify critical state, specifically disabling the guard itself by setting its address to 0x0</step>
+      <step index="3">When the guard is disabled to 0x0, nested transactions via execTransaction bypass the guard hooks entirely, avoiding counter increments for the nested call or allowing unguarded execution</step>
+      <step index="4">If the nested transaction re-enables the guard, the counter arithmetic remains valid (avoids underflow) because the nested call adds its own increment/decrement pair, masking the reentrancy attempt</step>
+      <step index="5">This architectural flaw allows an attacker to execute reentrant transactions that circumvent the intended reentrancy protection and modify security-critical parameters</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6721</solodit_id>
+      <source_link>https://github.com/sherlock-audit/2023-02-hats-judging/issues/124</source_link>
+      <quality_score>5</quality_score>
+      <tags>Reentrancy</tags>
+      <ingested_at>2026-02-19T02:35:49.946807+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="reentrancy" subcategory="cross_contract_reentrancy">
+    <pattern>Reentrancy in fee payment distribution circumventing per-account minting limits</pattern>
+    <exploit>
+      <protocol>SeaDrop</protocol>
+      <loss>Bypass of maxMintsPerWallet restriction allowing unlimited token minting per wallet</loss>
+      <date>Not specified</date>
+      <severity>HIGH</severity>
+      <entry_function>mintPublic</entry_function>
+      <steps>
+        <step index="1">Attacker deploys malicious contract implementing payable fallback that re-invokes mintPublic</step>
+        <step index="2">Attacker calls mintPublic with quantity=1 specifying malicious contract as feeRecipient</step>
+        <step index="3">Contract validates quantity against maxMintsPerWallet limit before external fee transfer</step>
+        <step index="4">Fee transfer via external call triggers malicious fallback before mint count state update</step>
+        <step index="5">Fallback re-enters mintPublic which validates against unupdated state allowing additional mints</step>
+        <step index="6">Reentrancy repeats until gas exhaustion or attacker stops, exceeding the mint limit</step>
+      </steps>
+      <code_snippet>contract MaliciousRecipient {
+    bool public startAttack;
+    address public token;
+    SeaDrop public seaDrop;
+
+    fallback() external payable {
+        if (startAttack) {
+            startAttack = false;
+            seaDrop.mintPublic{value: 1 ether}({
+                nftContract: token,
+                feeRecipient: address(this),
+                minterIfNotPayer: address(this),
+                quantity: 1
+            });
+        }
+    }
+
+    function attack(SeaDrop _seaDrop, address _token) external payable {
+        token = _token;
+        seaDrop = _seaDrop;
+        startAttack = true;
+        _seaDrop.mintPublic{value: 1 ether}({
+            nftContract: _token,
+            feeRecipient: address(this),
+            minterIfNotPayer: address(this),
+            quantity: 1
+        });
+    }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED" inferred="true">Mint count state is updated after external ETH transfer to fee recipient</precondition>
+      <precondition type="access" level="AMPLIFYING">Attacker can set themselves as feeRecipient or restrictFeeRecipients parameter is false</precondition>
+      <precondition type="economic" level="REQUIRED">Attacker possesses sufficient ETH to pay mint fees for all desired reentrant calls</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">Entry function mintPublic validates mint quantity via _checkMintQuantity against maxMintsPerWallet storage</step>
+      <step index="2">Function proceeds to disperse fees via low-level ETH transfer to feeRecipient before updating minter's mint count</step>
+      <step index="3">Malicious feeRecipient implements reentrant receive/fallback function that recursively calls mintPublic</step>
+      <step index="4">Reentrant call executes _checkMintQuantity against uncommitted state where previous mints are not yet recorded</step>
+      <step index="5">Validation passes repeatedly allowing the attacker to mint unlimited tokens beyond the intended per-wallet limit</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>6837</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Seadrop-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Bypass limit, Reentrancy</tags>
+      <ingested_at>2026-02-19T02:36:54.389982+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="reentrancy" subcategory="cross_contract_reentrancy">
+    <pattern>unrestricted_low_level_call_with_cross_contract_reentrancy</pattern>
+    <exploit>
+      <protocol>LI.FI</protocol>
+      <loss>user_token_approvals</loss>
+      <date>unknown</date>
+      <severity>HIGH</severity>
+      <entry_function>swapAndStartBridgeTokensGeneric</entry_function>
+      <steps>
+        <step index="1">Attacker identifies users with token allowances granted to the LiFi Diamond contract</step>
+        <step index="2">Attacker crafts malicious BridgeData/SwapData with callTo set to target token contract and callData encoding transferFrom(victim, attacker, amount)</step>
+        <step index="3">Attacker invokes entry function causing execution of arbitrary low-level call to token contract</step>
+        <step index="4">Token contract executes transferFrom, transferring approved tokens from victim to attacker</step>
+        <step index="5">Attacker optionally reenters the Diamond contract via functions lacking nonReentrant modifiers to manipulate bridge states or cancel other users' transfers</step>
+      </steps>
+      <code_snippet>(bool success, bytes memory res) = _bridgeData.callTo.call{ value: value }(_bridgeData.callData);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Victim must have granted positive token allowance to the contract</precondition>
+      <precondition type="access" level="REQUIRED">No whitelist validation on external call targets or function selectors</precondition>
+      <precondition type="state" level="AMPLIFYING" inferred="true">Contract contains accessible functions without nonReentrant modifier or updates state after external calls</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The contract executes arbitrary low-level calls with user-controlled target addresses and calldata parameters via _bridgeData.callTo.call()</step>
+      <step index="2">Absence of whitelist validation permits calling any external contract including ERC20 tokens and the Diamond contract itself</step>
+      <step index="3">When targeting tokens, the arbitrary call can invoke transferFrom to drain allowances granted by users to the contract</step>
+      <step index="4">When targeting itself, the call achieves cross-contract reentrancy into functions lacking reentrancy guards, enabling state manipulation such as transfer cancellation</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7040</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/LIFI-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Access Control, External Call, Reentrancy</tags>
+      <ingested_at>2026-02-19T02:37:49.139979+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="reentrancy" subcategory="cross_contract_reentrancy">
+    <pattern>Push-based external callback to untrusted recipient in critical execution path enabling DoS via revert or cross-contract reentrancy</pattern>
+    <exploit>
+      <protocol>Gauntlet</protocol>
+      <loss>Vault funds inaccessible / Denial of Service</loss>
+      <date>N/A</date>
+      <severity>HIGH</severity>
+      <entry_function>calculateAndDistributeManagerFees</entry_function>
+      <steps>
+        <step index="1">Vault integrates push-based fee distribution to manager address within core functions like deposit() and withdraw()</step>
+        <step index="2">Manager is set to an address that triggers a callback upon token receipt (e.g., ERC777 tokensReceived hook) or is subject to transfer restrictions</step>
+        <step index="3">User triggers critical operation which internally invokes calculateAndDistributeManagerFees() to push accrued fees</step>
+        <step index="4">safeTransfer() invokes external callback on manager contract or encounters blacklist/restriction check</step>
+        <step index="5">External call reverts, cascading failure to all dependent vault operations and freezing user funds</step>
+      </steps>
+      <code_snippet>function calculateAndDistributeManagerFees() internal {
+    ...
+    for (uint256 i = 0; i &lt; amounts.length; i++) {
+        tokens[i].safeTransfer(manager, amounts[i]);
+    }
+}</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="access" level="REQUIRED">Manager address is untrusted, blacklisted, or implements a failing callback (e.g., ERC777 receiver)</precondition>
+      <precondition type="state" level="REQUIRED">Vault has accrued non-zero manager fees requiring distribution</precondition>
+      <precondition type="timing" level="AMPLIFYING" inferred="true">External call to manager occurs within the same transaction as critical vault operations</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The vault architecture couples fee distribution with critical user operations via calculateAndDistributeManagerFees()</step>
+      <step index="2">Push pattern transfers tokens to manager, invoking external code if recipient implements ERC777 tokensReceived or similar hooks</step>
+      <step index="3">If manager address is blacklisted or callback reverts, the safeTransfer operation fails</step>
+      <step index="4">Revert propagation blocks deposit, withdraw, and finalization functions, rendering vault funds inaccessible</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7091</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Gauntlet-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>Admin, Reentrancy</tags>
+      <ingested_at>2026-02-19T02:38:32.376535+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="reentrancy" subcategory="cross_contract_reentrancy">
+    <pattern>Arbitrary Cross-Contract Call with Prior Allowance Granting</pattern>
+    <exploit>
+      <protocol>Connext</protocol>
+      <loss>Theft of all unclaimed/residual token balances held in Executor contract</loss>
+      <date>N/A</date>
+      <severity>HIGH</severity>
+      <entry_function>execute</entry_function>
+      <steps>
+        <step index="1">Attacker initiates cross-chain transfer with _args.to set to a token contract address and _args.callData encoding ERC20.approve(attacker, type(uint256).max)</step>
+        <step index="2">Executor grants allowance to the specified _args.to address (token contract) and executes the external call with the malicious calldata</step>
+        <step index="3">The external call invokes token.approve(), setting infinite allowance for the attacker to spend Executor's tokens</step>
+        <step index="4">Attacker calls transferFrom() to drain all residual tokens from the Executor contract</step>
+      </steps>
+      <code_snippet>calldata = abi.encodeWithSelector(ERC20.approve.selector, exploiter, type(uint256).max);
+args.to = tokenAddress;</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="state" level="REQUIRED">Executor contract holds unclaimed token balances (residual funds from previous transfers)</precondition>
+      <precondition type="access" level="REQUIRED">No validation on _args.to destination address allowing arbitrary external contract calls</precondition>
+      <precondition type="access" level="REQUIRED">User-controlled _args.callData permits arbitrary function selector execution</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The Executor contract accumulates residual tokens from cross-chain transfers that remain unclaimed by recipients</step>
+      <step index="2">The execute function grants ERC20 allowance to an arbitrary _args.to address specified by the transaction initiator</step>
+      <step index="3">The function subsequently performs an external call to _args.to with user-supplied _args.callData without validation of the target or calldata content</step>
+      <step index="4">An attacker can specify a token contract as _args.to and encode an approve() call granting infinite allowance to the attacker's address</step>
+      <step index="5">This allows the attacker to subsequently transfer all residual tokens from the Executor using standard ERC20 transferFrom() operations</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>7230</solodit_id>
+      <source_link>https://github.com/spearbit/portfolio/blob/master/pdfs/Connext-Spearbit-Security-Review.pdf</source_link>
+      <quality_score>5</quality_score>
+      <tags>External Call</tags>
+      <ingested_at>2026-02-19T02:39:24.777780+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+  <vulnerability category="reentrancy" subcategory="cross_contract_reentrancy">
+    <pattern>cross-contract reentrancy in settlement function with state-dependent validation threshold</pattern>
+    <exploit>
+      <protocol>Kuiper</protocol>
+      <loss>Complete drainage of basket vault funds</loss>
+      <date/>
+      <severity>HIGH</severity>
+      <entry_function>settleAuction</entry_function>
+      <steps>
+        <step index="1">Attacker creates malicious ERC20 token with reentrant hook in transferFrom function</step>
+        <step index="2">Attacker waits for specific time after auction start to ensure newRatio calculation will be less than current ibRatio</step>
+        <step index="3">Attacker calls settleAuction with malicious token included in inputTokens array</step>
+        <step index="4">During token transfer, malicious contract re-enters settleAuction function recursively</step>
+        <step index="5">Inner reentrant call updates ibRatio to lower value before returning to outer call</step>
+        <step index="6">Outer call calculates newRatio using lowered ibRatio, reducing tokensNeeded safety check</step>
+        <step index="7">Attacker extracts maximum allowable tokens under new threshold, repeating until vault is drained</step>
+      </steps>
+      <code_snippet>IERC20(inputTokens[i]).safeTransferFrom(bonder, address(basket), inputQuantities[i]);</code_snippet>
+    </exploit>
+    <constraints>
+      <precondition type="timing" level="REQUIRED">newRatio must be less than current ibRatio requiring specific block timestamp after auction initiation</precondition>
+      <precondition type="access" level="REQUIRED">Function accepts arbitrary attacker-controlled tokens in inputTokens array without validation</precondition>
+      <precondition type="state" level="REQUIRED">Critical state variable ibRatio updated after external token transfers allowing manipulation in reentrant calls</precondition>
+    </constraints>
+    <reasoning_trace>
+      <step index="1">The settlement function performs external calls to transfer ERC20 tokens before updating the internal ibRatio state variable</step>
+      <step index="2">Attacker supplies malicious token that callbacks into the settlement function during the transferFrom execution</step>
+      <step index="3">Each nested reentrant call updates ibRatio to a lower value before returning control to the previous execution context</step>
+      <step index="4">The lowered ibRatio reduces the tokensNeeded calculation in outer calls, weakening the balance validation check</step>
+      <step index="5">Iterative reentrancy allows progressive drainage of the vault as each cycle permits extraction of additional tokens under relaxed constraints</step>
+    </reasoning_trace>
+    <metadata>
+      <solodit_id>786</solodit_id>
+      <source_link>https://code4rena.com/reports/2021-09-defiprotocol</source_link>
+      <quality_score>5</quality_score>
+      <tags>Reentrancy</tags>
+      <ingested_at>2026-02-19T02:40:15.335790+00:00</ingested_at>
+    </metadata>
+  </vulnerability>
+</vulnerabilities>

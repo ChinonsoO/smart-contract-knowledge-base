@@ -1,0 +1,94 @@
+{
+  "assignment": {
+    "category": "arithmetic",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "arithmetic.rounding_error"
+    ],
+    "subcategory": "rounding_error"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\nOne of the two key parameters in MagicLP pools is `I`, which is defined to be the ideal ratio between the two reserves. It is set during MagicLP initialization:\n`_I_ = i;`\n\nIt is used when performing the initial LP deposit, in `buyShares()`:\n\n    if (totalSupply() == 0) {\n        // case 1. initial supply\n        if (quoteBalance == 0) {\n            revert ErrZeroQuoteAmount();\n        }\n        shares = quoteBalance < DecimalMath.mulFloor(baseBalance, _I_) ? DecimalMath.divFloor(quoteBalance, _I_) : baseBalance;\n        _BASE_TARGET_ = shares.toUint112();\n        _QUOTE_TARGET_ = DecimalMath.mulFloor(shares, _I_).toUint112();\n        if (_QUOTE_TARGET_ == 0) {\n            revert ErrZeroQuoteTarget();\n        }\n        if (shares <= 2001) {\n            revert ErrMintAmountNotEnough();\n        }\n        _mint(address(0), 1001);\n        shares -= 1001;\n\nThe `QUOTE_TARGET` is determined by multiplying the `BASE_TARGET` with `I`.\n\nThe flaw is in the check below:\n`shares = quoteBalance < DecimalMath.mulFloor(baseBalance, _I_) ? DecimalMath.divFloor(quoteBalance, _I_) : baseBalance;`\nEssentially there needs to be enough `quoteBalance` at the `I` ratio to mint `baseBalance` shares, if there's not enough then shares are instead determined by dividing the `quoteBalance` with `I`.\nAn attacker can abuse the `mulFloor()` to create a major inconsistency.\nSuppose `quoteBalance = 1`, `baseBalance = 19999`, `I = 1e14`. Then we have:\n`1 < 19999 * 1e14 / 1e18 => 1 < 1 => False`\nTherefore `shares = 19999` .\nIt sets the targets:\n\n    _BASE_TARGET_ = 19999\n    _QUOTE_TARGET_ = 19999 * 1e14 / 1e18 = 1\n\nThe result is the ratio 1:19999, when the intended ratio from `I` is 1:1000.\n\nEssentially a small rounding error is magnified. The rounding direction should instead be:\n`quoteBalance < DecimalMath.mulCeil(baseBalance, _I_)`\nThis would ensure that `DecimalMath.divFloor(quoteBalance, _I_)` is executed. At this point, when calculating `QUOTE_TARGET` there will not be a precision error as above (it performs the opposing actions to the divFloor).\n\nAn attacker can abuse it by making users perform trades under the assumption `I` is the effective ratio, however the ratio is actually `2I`. The pool's pricing mechanics will be wrong. Note that users will legitimately trust any MagicLP pool created by the Factory as it is supposed to enforce that ratio.\n\nThe attack can be performed on another entity's pool right after the `init()` call, or on a self-created pool. The initial cost for the attack is very small due to the small numbers involved.\n\n### Impact\n\nAttacker can initialize a Pool with malicious pricing mechanics that break the assumed invariants of the pool, leading to incorrect pool interactions.\n\n### POC\n\nStep by step of the initial `buyShares()` was provided above.  `_QUOTE_TARGET_` is used by the pricer:\n\n    function getPMMState() public view returns (PMMPricing.PMMState memory state) {\n        state.i = _I_;\n        state.K = _K_;\n        state.B = _BASE_RESERVE_;\n        state.Q = _QUOTE_RESERVE_;\n        state.B0 = _BASE_TARGET_; // will be calculated in adjustedTarget\n        state.Q0 = _QUOTE_TARGET_;\n        state.R = PMMPricing.RState(_RState_);\n        PMMPricing.adjustedTarget(state);\n    }\n    ...\n    function sellBaseToken(PMMState memory state, uint256 payBaseAmount) internal pure returns (uint256 receiveQuoteAmount, RState newR) {\n        if (state.R == RState.ONE) {\n            // case 1: R=1\n            // R falls below one\n            receiveQuoteAmount = _ROneSellBaseToken(state, payBaseAmount);\n            newR = RState.BELOW_ONE;\n        } else if (state.R == RState.ABOVE_ONE) {\n            uint256 backToOnePayBase = state.B0 - state.B;\n            uint256 backToOneReceiveQuote = state.Q - \n    \t\t// @@@@@@@@@@   USED HERE \n    \t\tstate.Q0;\n\nNote that deposits/withdrawals will continue to apply the bad ratio:\n\n    } else if (baseReserve > 0 && quoteReserve > 0) {\n        // case 2. normal case\n        uint256 baseInputRatio = DecimalMath.divFloor(baseInput, baseReserve);\n        uint256 quoteInputRatio = DecimalMath.divFloor(quoteInput, quoteReserve);\n        uint256 mintRatio = quoteInputRatio < baseInputRatio ? quoteInputRatio : baseInputRatio;\n        shares = DecimalMath.mulFloor(totalSupply(), mintRatio);\n        _BASE_TARGET_ = (uint256(_BASE_TARGET_) + DecimalMath.mulFloor(uint256(_BASE_TARGET_), mintRatio)).toUint112();\n        _QUOTE_TARGET_ = (uint256(_QUOTE_TARGET_) + DecimalMath.mulFloor(uint256(_QUOTE_TARGET_), mintRatio)).toUint112();\n\n### Recommended Mitigation Steps\n\nUse `DecimalMaths.mulCeil()` to protect against the rounding error.\n\n**[0xCalibur (Abracadabra) acknowledged, but disagreed with severity and commented](https://github.com/code-423n4/2024-03-abracadabra-money-findings/issues/221#issuecomment-1997566094):**\n > Based on our previous audit, it was discussed that using mulCeil here would not be the right answer since that would just create imprecision in the ratio in the other direction.\n> \n> It would be good if the submitter could provide a PoC showing a veritable exploit case for this one.\n>\n > Acknowledged, but will not fix it on contract level but filtering pool quality and legitimacy on our main frontend.\n\n**[trust1995 commented](https://github.com/code-423n4/2024-03-abracadabra-money-findings/issues/221#issuecomment-2031868891):**\n > Hi,\n> \n> The impact demonstrated is doubling the ratio of the pool, which is a core invariant of the MIMswap platform. It means pricing will be incorrect, which is the core functionality of an AMM. A user who will make a trade assuming they will follow the price set out by the I parameter will make _incorrect trades_, losing their funds inappropriately.\n> I believe the direct risk of loss of funds by innocent traders who are not making a mistake, warrants the severity of High.\n\n**[cccz (Judge) commented](https://github.com/code-423n4/2024-03-abracadabra-money-findings/issues/221#issuecomment-2040273466):**\n > 1. The attacker can compromise _QUOTE_TARGET_ in buyShares() after the pool is created.\n> ```solidity\n>     function createPool(\n>         address baseToken,\n>         address quoteToken,\n>         uint256 lpFeeRate,\n>         uint256 i,\n>         uint256 k,\n>         address to,\n>         uint256 baseInAmount,\n>         uint256 quoteInAmount\n>     ) external returns (address clone, uint256 shares) {\n>         _validateDecimals(IERC20Metadata(baseToken).decimals(), IERC20Metadata(quoteToken).decimals());\n> \n>         clone = IFactory(factory).create(baseToken, quoteToken, lpFeeRate, i, k);\n> \n>         baseToken.safeTransferFrom(msg.sender, clone, baseInAmount);\n>         quoteToken.safeTransferFrom(msg.sender, clone, quoteInAmount);\n>         (shares, , ) = IMagicLP(clone).buyShares(to);  <========\n>     }\n> ```\n> 2. The victim calls sellBase, and the call chain is as follows. In adjustedTarget, state.Q0 will not be adjusted since state.R == RState.ONE.\n> ```solidity\n>     function sellBase(address to) external nonReentrant returns (uint256 receiveQuoteAmount) {\n>         uint256 baseBalance = _BASE_TOKEN_.balanceOf(address(this));\n>         uint256 baseInput = baseBalance - uint256(_BASE_RESERVE_);\n>         uint256 mtFee;\n>         uint256 newBaseTarget;\n>         PMMPricing.RState newRState;\n>         (receiveQuoteAmount, mtFee, newRState, newBaseTarget) = querySellBase(tx.origin, baseInput); <==============\n> ...\n>     function querySellBase(\n>         address trader,\n>         uint256 payBaseAmount\n>     ) public view returns (uint256 receiveQuoteAmount, uint256 mtFee, PMMPricing.RState newRState, uint256 newBaseTarget) {\n>         PMMPricing.PMMState memory state = getPMMState(); <========\n>         (receiveQuoteAmount, newRState) = PMMPricing.sellBaseToken(state, payBaseAmount); <======\n> ...\n>     function getPMMState() public view returns (PMMPricing.PMMState memory state) {\n>         state.i = _I_;\n>         state.K = _K_;\n>         state.B = _BASE_RESERVE_;\n>         state.Q = _QUOTE_RESERVE_;\n>         state.B0 = _BASE_TARGET_; // will be calculated in adjustedTarget\n>         state.Q0 = _QUOTE_TARGET_;\n>         state.R = PMMPricing.RState(_RState_);\n>         PMMPricing.adjustedTarget(state); <======\n>     }\n> ...\n>     function adjustedTarget(PMMState memory state) internal pure {\n>         if (state.R == RState.BELOW_ONE) {\n>             state.Q0 = Math._SolveQuadraticFunctionForTarget(state.Q, state.B - state.B0, state.i, state.K);\n>         } else if (state.R == RState.ABOVE_ONE) {\n>             state.B0 = Math._SolveQuadraticFunctionForTarget(\n>                 state.B,\n>                 state.Q - state.Q0,\n>                 DecimalMath.reciprocalFloor(state.i),\n>                 state.K\n>             );\n>         }\n>     }\n> ```\n> 3. sellBaseToken calls _ROneSellBaseToken, and _ROneSellBaseToken calls _SolveQuadraticFunctionForTrade to use compromised _QUOTE_TARGET_ for calculation. It'll compromise the victim.\n> ```solidity\n>     function sellBaseToken(PMMState memory state, uint256 payBaseAmount) internal pure returns (uint256 receiveQuoteAmount, RState newR) {\n>         if (state.R == RState.ONE) {\n>             // case 1: R=1\n>             // R falls below one\n>             receiveQuoteAmount = _ROneSellBaseToken(state, payBaseAmount); <======\n>             newR = RState.BELOW_ONE;\n> ...\n>     function _ROneSellBaseToken(\n>         PMMState memory state,\n>         uint256 payBaseAmount\n>     )\n>         internal\n>         pure\n>         returns (\n>             uint256 // receiveQuoteToken\n>         )\n>     {\n>         // in theory Q2 <= targetQuoteTokenAmount\n>         // however when amount is close to 0, precision problems may cause Q2 > targetQuoteTokenAmount\n>         return Math._SolveQuadraticFunctionForTrade(state.Q0, state.Q0, payBaseAmount, state.i, state.K); <======\n>     }\n> ```\n>\n>Therefore, High Severity is warranted.\n\n_Note: For full discussion, see [here](https://github.com/code-423n4/2024-03-abracadabra-money-findings/issues/221)._\n\n***\n\n",
+    "contest_id": "349",
+    "contest_link": "https://code4rena.com/reports/2024-03-abracadabra-money",
+    "contest_prize_txt": "63000",
+    "finders_count": 1,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 2,
+    "github_link": "https://github.com/code-423n4/2024-03-abracadabra-money-findings/issues/221",
+    "id": "32054",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Trust"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Rounding"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "235",
+    "protocol_name": "Abracadabra Money",
+    "protocols_protocol": {
+      "name": "Abracadabra Money",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Oracle"
+          },
+          "score": 1
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Synthetics"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "h-02-attacker-can-amplify-a-rounding-error-in-magiclp-to-break-the-i-invariant-and-cause-malicious-pricing-code4rena-abracadabra-money-abracadabra-money-git",
+    "source_link": "https://code4rena.com/reports/2024-03-abracadabra-money",
+    "sponsor_link": "",
+    "sponsor_name": "Abracadabra Money",
+    "summary": "\nThe report discusses a bug in the MagicLP pools where the `I` parameter, which is used to determine the ideal ratio between two reserves, can be manipulated by an attacker. This can lead to incorrect pricing and trading on the platform, potentially causing users to lose their funds. The report recommends using a different function to protect against this manipulation and suggests steps to mitigate the issue. The severity of the bug is debated by the team, but it is ultimately deemed to be a high severity issue.",
+    "title": "[H-02] Attacker can amplify a rounding error in MagicLP to break the I invariant and cause malicious pricing"
+  }
+}

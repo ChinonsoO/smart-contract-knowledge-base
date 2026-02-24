@@ -1,0 +1,65 @@
+{
+  "entry_id": "vault_yield/first_depositor#21142",
+  "category": "vault_yield",
+  "subcategory": "first_depositor",
+  "vulnerability_pattern": "First Depositor Share Inflation via Direct Transfer and Disproportionate Burn",
+  "exploit_instance": {
+    "protocol": "Lybra Finance",
+    "loss": "Theft of stETH collateral and protocol income; approximately 4 ETH stolen in example scenario with users unable to repay debt due to insufficient share allocation",
+    "date": "2023-06",
+    "severity": "HIGH",
+    "entry_function": "excessIncomeDistribution",
+    "steps": [
+      "Attacker deposits as first user to mint initial shares (e.g., 200e18+1 shares for 200e18+1 debt)",
+      "Attacker transfers assets directly to protocol contract to simulate fake excess income (e.g., 0.2 stETH)",
+      "Attacker calls excessIncomeDistribution to burn shares disproportionately, reducing own shares to 1 while totalSupply remains high (200e18+1)",
+      "Subsequent depositors mint negligible shares (e.g., 19 shares for 4000eUSD debt) due to inflated totalSupply/totalShares ratio and integer division rounding",
+      "Attacker exploits redemption/liquidation functions where share burn calculation rounds to zero, allowing asset extraction without burning shares"
+    ],
+    "code_snippet": "uint256 sharesAmount = _EUSDAmount.mul(_totalShares).div(totalMintedEUSD); // Burns 200e18 shares, leaving 1\n// Later redemption: getSharesByMintedEUSD(210e18) = 210e18 * 20 / (4200e18+1) = 0"
+  },
+  "constraints": [
+    {
+      "type": "STATE",
+      "condition": "Protocol must be in initial state with no existing deposits or minimal totalShares",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ECONOMIC",
+      "condition": "Attacker must possess sufficient capital to make initial deposit and direct transfer of fake income",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "TIMING",
+      "condition": "Attack must be executed as first depositor before other users deposit significant liquidity",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must be able to call excessIncomeDistribution and redemption/liquidation functions",
+      "required": true,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "First depositor initializes totalSupply and totalShares at 1:1 ratio (e.g., 200e18+1)",
+    "Direct asset transfer increases contract balance without minting corresponding shares, creating artificial excess income",
+    "excessIncomeDistribution burns shares based on current ratio, creating extreme disparity where totalSupply (debt) >> totalShares",
+    "Subsequent mint calculations use shares = amount * totalShares / totalSupply, which rounds down to zero or negligible values due to large ratio",
+    "Attacker exploits reverse calculation in redemption (sharesToBurn = eusdAmount * totalShares / totalSupply) which rounds to zero, allowing asset withdrawal without share burn"
+  ],
+  "metadata": {
+    "solodit_id": "21142",
+    "source_link": "https://code4rena.com/reports/2023-06-lybra",
+    "quality_score": 5,
+    "tags": [
+      "First Depositor Issue"
+    ],
+    "ingested_at": "2026-02-19T04:57:57.610916+00:00",
+    "title": "[H-05] Making `_totalSupply` and `_totalShares` imbalance significantly by providing fake income leads to stealing fund",
+    "impact": "HIGH"
+  }
+}

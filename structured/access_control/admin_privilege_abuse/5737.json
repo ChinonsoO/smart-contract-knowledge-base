@@ -1,0 +1,57 @@
+{
+  "entry_id": "access_control/admin_privilege_abuse#5737",
+  "category": "access_control",
+  "subcategory": "admin_privilege_abuse",
+  "vulnerability_pattern": "Admin-controlled risk parameter can be set to a boundary value that implicitly disables user withdrawals, effectively creating an unannounced withdrawal lock (admin privilege abuse via parameter bricking).",
+  "exploit_instance": {
+    "protocol": "Code4rena",
+    "loss": "Users with any non-zero outstanding debt become unable to withdraw collateral while the parameter remains at 0; funds are temporarily locked until governance reverses the change (potentially 64+ hours).",
+    "date": "unknown",
+    "severity": "MEDIUM",
+    "entry_function": "setCollateralFactorBps() -> getWithdrawalLimitInternal()",
+    "steps": [
+      "Governance/admin calls the parameter setter to update the collateral factor basis points to 0.",
+      "A user with non-zero debt attempts to withdraw collateral; the withdrawal limit calculation checks the parameter and returns 0 when it equals 0.",
+      "The withdrawal reverts or yields a zero allowable withdrawal, effectively locking the user's collateral until governance/admin sets the parameter back to a non-zero value."
+    ],
+    "code_snippet": "if(collateralFactorBps == 0) return 0;"
+  },
+  "constraints": [
+    {
+      "type": "ACCESS",
+      "condition": "Attacker must control (or influence) the privileged governance/admin path that can call the collateral factor setter.",
+      "required": true,
+      "inferred": false
+    },
+    {
+      "type": "STATE",
+      "condition": "Victim must have a non-zero debt balance; otherwise the withdrawal-lock effect may not apply as described.",
+      "required": true,
+      "inferred": true
+    },
+    {
+      "type": "TIMING",
+      "condition": "Reversal depends on governance workflow delays (e.g., proposal lead time and queue/holding period), prolonging the lock before the parameter can be restored.",
+      "required": false,
+      "inferred": false
+    }
+  ],
+  "reasoning_trace": [
+    "A privileged governance function updates a critical numeric risk parameter (collateral factor) that influences both borrowing and withdrawal logic.",
+    "The withdrawal limit computation contains a boundary check that returns zero whenever the collateral factor equals zero.",
+    "When the withdrawal limit is forced to zero, users with outstanding debt cannot withdraw collateral, creating an implicit protocol-wide lock for that user cohort.",
+    "Because the parameter change and its reversal are gated by governance processes, the lock can persist for a significant period even if unintended, constituting admin privilege abuse risk."
+  ],
+  "metadata": {
+    "solodit_id": "5737",
+    "source_link": "https://code4rena.com/reports/2022-10-inverse",
+    "quality_score": 4,
+    "tags": [
+      "Admin",
+      "Validation"
+    ],
+    "ingested_at": "2026-02-18T17:41:37.097135+00:00",
+    "title": "[M-08] Protocol withdrawals of collateral can be unexpectedly locked if governance sets the collateralFactorBps to 0",
+    "impact": "MEDIUM"
+  }
+}

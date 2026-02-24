@@ -1,0 +1,119 @@
+{
+  "assignment": {
+    "category": "signature",
+    "modes": [
+      "direct"
+    ],
+    "rule_ids": [
+      "signature.missing_signature_validation"
+    ],
+    "subcategory": "missing_signature_validation"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "_Submitted by Lambda, also found by 0x1f8b, 0x52, horsefacts, vlad&#95;bochok, and wastewa_\n\n[Community.sol#L175](https://github.com/code-423n4/2022-08-rigor/blob/e35f5f61be9ff4b8dc5153e313419ac42964d1fd/contracts/Community.sol#L175)<br>\n[Community.sol#L213](https://github.com/code-423n4/2022-08-rigor/blob/e35f5f61be9ff4b8dc5153e313419ac42964d1fd/contracts/Community.sol#L213)<br>\n[Community.sol#L530](https://github.com/code-423n4/2022-08-rigor/blob/e35f5f61be9ff4b8dc5153e313419ac42964d1fd/contracts/Community.sol#L530)<br>\n[Disputes.sol#L91](https://github.com/code-423n4/2022-08-rigor/blob/f2498c86dbd0e265f82ec76d9ec576442e896a87/contracts/Disputes.sol#L91)<br>\n[Project.sol#L142](https://github.com/code-423n4/2022-08-rigor/blob/f2498c86dbd0e265f82ec76d9ec576442e896a87/contracts/Project.sol#L142)<br>\n[Project.sol#L167](https://github.com/code-423n4/2022-08-rigor/blob/f2498c86dbd0e265f82ec76d9ec576442e896a87/contracts/Project.sol#L167)<br>\n[Project.sol#L235](https://github.com/code-423n4/2022-08-rigor/blob/f2498c86dbd0e265f82ec76d9ec576442e896a87/contracts/Project.sol#L235)<br>\n[Project.sol#L286](https://github.com/code-423n4/2022-08-rigor/blob/f2498c86dbd0e265f82ec76d9ec576442e896a87/contracts/Project.sol#L286)<br>\n[Project.sol#L346](https://github.com/code-423n4/2022-08-rigor/blob/f2498c86dbd0e265f82ec76d9ec576442e896a87/contracts/Project.sol#L346)<br>\n[Project.sol#L402](https://github.com/code-423n4/2022-08-rigor/blob/f2498c86dbd0e265f82ec76d9ec576442e896a87/contracts/Project.sol#L402)<br>\n[Project.sol#L499](https://github.com/code-423n4/2022-08-rigor/blob/f2498c86dbd0e265f82ec76d9ec576442e896a87/contracts/Project.sol#L499)<br>\n\nIn many places of the project (see affected code), untyped application data is directly hashed and signed. This is strongly disencouraged, as it enables different attacks (that each could be considered their own issue / vulnerability, but I submitted it as one, as they have all the same root cause):\n\n1.) Signature reuse across different Rigor projects:<br>\nWhile some signature contain the project address, not all do. For instance, `updateProjectHash` only contains a `_hash` and a `_nonce`. Therefore, we can have the following scenario: Bob is the owner of project A and signs / submit `updateProjectHash` with nonce 0 and some hash. Then, a project B that also has Bob as the owner is created. Attacker Charlie can simply take the `_data` and `_signature` that Bob previously submitted to project A and send it to project B. As this project will have a nonce of 0 (fresh created), it will accept it. `updateTaskHash` is also affected by this.<br>\n2.) Signature reuse across different chains:<br>\nBecause the chain ID is not included in the data, all signatures are also valid when the project is launched on a chain with another chain ID. For instance, let's say it is also launched on Polygon. An attacker can now use all of the Ethereum signatures there. Because the Polygon addresses of user's (and potentially contracts, when the nonces for creating are the same) are often identical, there can be situations where the payload is meaningful on both chains.<br>\n3.) Signature reuse across Rigor functions:<br>\nSome functions accept and decode data / signatures that were intended for other functions. For instance, see this example of providing the data & signature that was intended for `inviteContractor` to `setComplete`:\n\n```diff\ndiff --git a/test/utils/projectTests.ts b/test/utils/projectTests.ts\nindex ae9e202..752e01f 100644\n--- a/test/utils/projectTests.ts\n+++ b/test/utils/projectTests.ts\n@@ -441,7 +441,7 @@ export const projectTests = async ({\n     }\n   });\n\n-  it('should be able to invite contractor', async () => {\n+  it.only('should be able to invite contractor', async () => {\n     expect(await project.contractor()).to.equal(ethers.constants.AddressZero);\n     const data = {\n       types: ['address', 'address'],\n@@ -452,6 +452,7 @@ export const projectTests = async ({\n       signers[1],\n     ]);\n     const tx = await project.inviteContractor(encodedData, signature);\n+    const tx2 = await project.setComplete(encodedData, signature);\n     await expect(tx)\n       .to.emit(project, 'ContractorInvited')\n       .withArgs(signers[1].address);\n```\n\nWhile this reverts because there is no task that corresponds to the address that is signed there, this is not always the case.<br>\n4.) Signature reuse from different Ethereum projects & phishing<br>\nBecause the payload of these signatures is very generic (two addresses, a byte and two uints), there might be situations where a user has already signed data with the same format for a completely different Ethereum application. Furthermore, an attacker could set up a DApp that uses the same format and trick someone into signing the data. Even a very security-conscious owner that has audited the contract of this DApp (that does not have any vulnerabilities and is not malicious, it simply consumes signatures that happen to have the same format) might be willing to sign data for this DApp, as he does not anticipate that this puts his Rigor project in danger.\n\n### Recommended Mitigation Steps\n\nI strongly recommend to follow [EIP-712](https://eips.ethereum.org/EIPS/eip-712) and not implement your own standard / solution. While this also improves the user experience, this topic is very complex and not easy to get right, so it is recommended to use a battle-tested approach that people have thought in detail about. All of the mentioned attacks are not possible with EIP-712:<br>\n1.) There is always a domain separator that includes the contract address.<br>\n2.) The chain ID is included in the domain separator<br>\n3.) There is a type hash (of the function name / parameters)<br>\n4.) The domain separator does not allow reuse across different projects, phishing with an innocent DApp is no longer possible (it would be shown to the user that he is signing data for Rigor, which he would off course not do on a different site)\n\n**[parv3213 (Rigor) confirmed](https://github.com/code-423n4/2022-08-rigor-findings/issues/75)**\n\n\n\n***\n\n",
+    "contest_id": "151",
+    "contest_link": "https://code4rena.com/contests/2022-08-rigor-protocol-contest",
+    "contest_prize_txt": "$50,000 USDC",
+    "finders_count": 6,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 5,
+    "github_link": "https://github.com/code-423n4/2022-08-rigor-findings/issues/75",
+    "id": "3099",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "vlad_bochok"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0x52"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Lambda"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0x1f8b"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "horsefacts"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "wastewa"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "EIP-712"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "176",
+    "protocol_name": "Rigor Protocol",
+    "protocols_protocol": {
+      "name": "Rigor Protocol",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Leveraged Farming"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "h-01-untyped-data-signing-code4rena-rigor-protocol-rigor-protocol-contest-git",
+    "source_link": "https://code4rena.com/reports/2022-08-rigor",
+    "sponsor_link": "https://twitter.com/Rigor_HQ",
+    "sponsor_name": "Rigor Protocol",
+    "summary": "\nThis bug report is about a vulnerability in a project code that could enable different attacks. The code is located in several places, indicated by the provided links. The impacts of these attacks are that signature reuse across different Rigor projects, chains, and functions could be possible. This could lead to malicious users taking advantage of this vulnerability and potentially stealing user data. \n\nTo mitigate these attacks, it is recommended to follow the EIP-712 standard. This is a battle-tested approach that is designed to prevent these types of attacks. It includes a domain separator that includes the contract address, the chain ID, and a type hash. By following this standard, the attacks mentioned in the report would not be possible.",
+    "title": "[H-01] Untyped data signing"
+  }
+}

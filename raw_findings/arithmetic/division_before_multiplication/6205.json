@@ -1,0 +1,99 @@
+{
+  "assignment": {
+    "category": "arithmetic",
+    "modes": [
+      "content"
+    ],
+    "rule_ids": [
+      "arithmetic.division_before_multiplication"
+    ],
+    "subcategory": "division_before_multiplication"
+  },
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\n<https://github.com/with-backed/papr/blob/9528f2711ff0c1522076b9f93fba13f88d5bd5e6/src/PaprController.sol#L471>\n\n<https://github.com/with-backed/papr/blob/9528f2711ff0c1522076b9f93fba13f88d5bd5e6/src/PaprController.sol#L317>\n\n### Impact\n\nSince there's no gap between the maximal LTV and the liquidation LTV, user positions may be liquidated as soon as maximal debt is taken, without leaving room for collateral and Papr token prices fluctuations. Users have no chance to add more collateral or reduce debt before being liquidated. This may eventually create more uncovered and bad debt for the protocol.\n\n### Proof of Concept\n\nThe protocol allows users to take debt up to the maximal debt, including it ([PaprController.sol#L471](https://github.com/with-backed/papr/blob/9528f2711ff0c1522076b9f93fba13f88d5bd5e6/src/PaprController.sol#L471)):\n\n```solidity\nif (newDebt > max) revert IPaprController.ExceedsMaxDebt(newDebt, max);\n```\n\nHowever, a position becomes liquidable as soon as user's debt reaches user's maximal debt ([PaprController.sol#L317](https://github.com/with-backed/papr/blob/9528f2711ff0c1522076b9f93fba13f88d5bd5e6/src/PaprController.sol#L317)):\n\n```solidity\nif (info.debt < _maxDebt(oraclePrice * info.count, cachedTarget)) {\n    revert IPaprController.NotLiquidatable();\n}\n```\n\nMoreover, the same maximal debt calculation is used during borrowing and liquidating, with the same maximal LTV ([PaprController.sol#L556-L559](https://github.com/with-backed/papr/blob/9528f2711ff0c1522076b9f93fba13f88d5bd5e6/src/PaprController.sol#L556-L559)):\n\n```solidity\nfunction _maxDebt(uint256 totalCollateraValue, uint256 cachedTarget) internal view returns (uint256) {\n    uint256 maxLoanUnderlying = totalCollateraValue * maxLTV;\n    return maxLoanUnderlying / cachedTarget;\n}\n```\n\nEven though different price kinds are used during borrowing and liquidations ([LOWER during borrowing](https://github.com/with-backed/papr/blob/9528f2711ff0c1522076b9f93fba13f88d5bd5e6/src/PaprController.sol#L467), [TWAP during liquidations](https://github.com/with-backed/papr/blob/9528f2711ff0c1522076b9f93fba13f88d5bd5e6/src/PaprController.sol#L316)), the price can in fact match ([ReservoirOracleUnderwriter.sol#L11](https://github.com/with-backed/papr/blob/9528f2711ff0c1522076b9f93fba13f88d5bd5e6/src/ReservoirOracleUnderwriter.sol#L11)):\n\n```solidity\n/// @dev LOWER is the minimum of SPOT and TWAP\n```\n\nWhich means that the difference in prices doesn't always create a gap in maximal and liquidation LTVs.\n\nThe combination of these factors allows users to take maximal debts and be liquidated immediately, in the same block. Since liquidations are not beneficial for lending protocols, such heavy penalizing of users may harm the protocol and increase total uncovered debt, and potentially lead to a high bad debt.\n\n```solidity\n// test/paprController/IncreaseDebt.t.sol\n\nevent RemoveCollateral(address indexed account, ERC721 indexed collateralAddress, uint256 indexed tokenId);\n\nfunction testIncreaseDebtAndBeLiquidated_AUDIT() public {\n    vm.startPrank(borrower);\n    nft.approve(address(controller), collateralId);\n    IPaprController.Collateral[] memory c = new IPaprController.Collateral[](1);\n    c[0] = collateral;\n    controller.addCollateral(c);\n\n    // Calculating the max debt for the borrower.\n    uint256 maxDebt = controller.maxDebt(1 * oraclePrice);\n\n    // Taking the maximal debt.\n    vm.expectEmit(true, true, false, true);\n    emit IncreaseDebt(borrower, collateral.addr, maxDebt);\n    controller.increaseDebt(borrower, collateral.addr, maxDebt, oracleInfo);\n    vm.stopPrank();\n\n    // Making a TWAP price that's identical to the LOWER one.\n    priceKind = ReservoirOracleUnderwriter.PriceKind.TWAP;\n    ReservoirOracleUnderwriter.OracleInfo memory twapOracleInfo = _getOracleInfoForCollateral(nft, underlying);\n\n    // The borrower is liquidated in the same block.\n    vm.expectEmit(true, true, false, false);\n    emit RemoveCollateral(borrower, collateral.addr, collateral.id);\n    controller.startLiquidationAuction(borrower, collateral, twapOracleInfo);\n}\n```\n\n### Recommended Mitigation Steps\n\nConsider adding a liquidation LTV that's bigger than the maximal borrow LTV; positions can only be liquidated after reaching the liquidation LTV. This will create a room for price fluctuations and let users increase their collateral or decrease debt before being liquidating.\n\nAlternatively, consider liquidating positions only after their debt has increased the maximal one:\n\n```diff\n--- a/src/PaprController.sol\n+++ b/src/PaprController.sol\n@@ -314,7 +314,7 @@ contract PaprController is\n\n         uint256 oraclePrice =\n             underwritePriceForCollateral(collateral.addr, ReservoirOracleUnderwriter.PriceKind.TWAP, oracleInfo);\n-        if (info.debt < _maxDebt(oraclePrice * info.count, cachedTarget)) {\n+        if (info.debt <= _maxDebt(oraclePrice * info.count, cachedTarget)) {\n             revert IPaprController.NotLiquidatable();\n         }\n\n```\n**[wilsoncusack (Backed) disagreed with severity and commented](https://github.com/code-423n4/2022-12-backed-findings/issues/190#issuecomment-1369912705):**\n > I agree we should change this to a `<` [PaprController.sol#L471](https://github.com/with-backed/papr/blob/9528f2711ff0c1522076b9f93fba13f88d5bd5e6/src/PaprController.sol#L471). But I do not see this as High severity, I don't think.\n> \n> Even with that changed, it is possible to be liquidated in the same block due to Target changing or a new oracle price. I think this is the norm for other lending protocols, e.g. I believe with Compound or Maker you could be liquidated in the same block if you max borrow and the oracle price is updated in the same block?\n\n**[Jeiwan (warden) commented](https://github.com/code-423n4/2022-12-backed-findings/issues/190#issuecomment-1370385098):**\n> Other lending protocols, like Compound, Maker, and Aave, have different LTV thresholds. For example, [AAVE](https://app.aave.com/reserve-overview/?underlyingAsset=0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2&marketName=proto_mainnet)\n> \n> Max LTV is the maximal debt and Liquidation threshold is the liquidation LTV. Users may borrow until max LTV but they're liquidated only after reaching the liquidation LTV. In the case of ETH, max LTV on AAVE is 82.50% and Liquidation threshold is 86.00%. The difference allows price and collateral value fluctuations, and it depends on the risk profile of an asset. For example, it's 13% for [LINK](https://app.aave.com/reserve-overview/?underlyingAsset=0x514910771af9ca656af840dff83e8264ecf986ca&marketName=proto_mainnet)\n>\n> This difference protects users from liquidations caused by high volatility.\n> \n> This is a high finding because users lose funds during liquidations and every liquidation may create bad debt for the protocol. Liquidations are harmful for both protocols and users, so lending protocols shouldn't allow users to borrow themselves right into liquidations.\n\n**[wilsoncusack (Backed) commented](https://github.com/code-423n4/2022-12-backed-findings/issues/190#issuecomment-1370387712):**\n > Thanks! TIL. My main reference was squeeth and there you can borrow right up to max (unless I miss something, again). Will consider making this change! \n\n**[trust1995 (judge) commented](https://github.com/code-423n4/2022-12-backed-findings/issues/190#issuecomment-1370836207):**\n > Because warden has demonstrated there is potentially no gap between liquidation LTV and borrow LTV, will treat this as HIGH impact. If the gap was even 1 wei I believe it would be a MEDIUM find, but the current code incentivizes MEV bots liquidating max debt positions in the same block.\n\n\n***\n\n \n",
+    "contest_id": "196",
+    "contest_link": "https://code4rena.com/contests/2022-12-papr-contest",
+    "contest_prize_txt": "$60,500 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 4,
+    "github_link": "https://github.com/code-423n4/2022-12-backed-findings/issues/190",
+    "id": "6205",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Jeiwan"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Liquidation"
+        }
+      },
+      {
+        "tags_tag": {
+          "title": "Wrong Math"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "253",
+    "protocol_name": "Backed Protocol",
+    "protocols_protocol": {
+      "name": "Backed Protocol",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Bridge"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquidity manager"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 4,
+    "read": false,
+    "report_date": {},
+    "slug": "h-04-users-may-be-liquidated-right-after-taking-maximal-debt-code4rena-backed-protocol-papr-contest-git",
+    "source_link": "https://code4rena.com/reports/2022-12-backed",
+    "sponsor_link": "https://twitter.com/backed_xyz",
+    "sponsor_name": "Backed Protocol",
+    "summary": "\nThis bug report is about a vulnerability in the Papr protocol. This vulnerability can create more uncovered and bad debt for the protocol. The vulnerability is due to the fact that there is no gap between the maximal LTV and the liquidation LTV. This means that user positions may be liquidated as soon as maximal debt is taken, without leaving room for collateral and Papr token prices fluctuations. This makes it impossible for users to add more collateral or reduce debt before being liquidated. \n\nThe recommended mitigation steps for this vulnerability include adding a liquidation LTV that is bigger than the maximal borrow LTV. This will create a room for price fluctuations and let users increase their collateral or decrease debt before being liquidating. Alternatively, liquidating positions only after their debt has increased the maximal one can also be considered. ",
+    "title": "[H-04] Users may be liquidated right after taking maximal debt"
+  }
+}
