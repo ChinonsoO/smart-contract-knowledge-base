@@ -1,0 +1,49 @@
+{
+  "error": "Categorization LLM call failed: litellm.Timeout: Timeout Error: DeepseekException - litellm.Timeout: Connection timed out after 600.0 seconds.",
+  "finding": {
+    "auditfirm_id": "16",
+    "auditfirms_auditfirm": {
+      "logo_square": "Pashov_square.png",
+      "name": "Pashov Audit Group"
+    },
+    "bookmarked": false,
+    "content": "## Severity\n\n**Impact:** Medium\n\n**Likelihood:** Medium\n\n## Description\n\nWhen `sellGnsForCollateral` is executed, the caller can trade their gns for the provided collateral, as long as there is enough `collateralBalances` and the calculated `gnsAmount` is greater than `MIN_GNS_WEI_IN` (100).\n\n```solidity\n function sellGnsForCollateral(uint8 _collateralIndex, uint256 _collateralAmount) internal {\n IOtc.OtcStorage storage s = _getStorage();\n\n uint256 availableCollateral = s.collateralBalances[_collateralIndex];\n uint256 gnsPriceCollateral = getOtcRate(_collateralIndex);\n uint256 gnsAmount = _calculateGnsAmount(_collateralIndex, _collateralAmount, gnsPriceCollateral);\n\n // 1. Validation\n if (_collateralAmount == 0) revert IGeneralErrors.ZeroValue();\n if (_collateralAmount > availableCollateral) revert IGeneralErrors.InsufficientBalance();\n>>>     if (gnsAmount < MIN_GNS_WEI_IN) revert IGeneralErrors.BelowMin();\n\n // 2. Receive GNS from caller\n TradingCommonUtils.transferGnsFrom(msg.sender, gnsAmount);\n\n // 3. Reduce available OTC balance for collateral\n uint256 newBalanceCollateral = availableCollateral - _collateralAmount;\n s.collateralBalances[_collateralIndex] = newBalanceCollateral;\n emit IOtcUtils.OtcBalanceUpdated(_collateralIndex, newBalanceCollateral);\n\n // 4. Distribute GNS\n (uint256 treasuryAmountGns, uint256 stakingAmountGns, uint256 burnAmountGns) = _calculateGnsDistribution(\n gnsAmount\n );\n\n if (treasuryAmountGns > 0) _distributeTreasuryGns(treasuryAmountGns);\n if (stakingAmountGns > 0) _distributeStakingGns(stakingAmountGns);\n if (burnAmountGns > 0) _burnGns(burnAmountGns);\n\n // 5. Transfer collateral to caller\n TradingCommonUtils.transferCollateralTo(_collateralIndex, msg.sender, _collateralAmount);\n\n emit IOtcUtils.OtcExecuted(\n _collateralIndex,\n _collateralAmount,\n gnsPriceCollateral,\n treasuryAmountGns,\n stakingAmountGns,\n burnAmountGns\n );\n }\n```\n\nThe received `gnsAmount` will then be distributed to the treasury, GNS staking, and burn, as calculated by `_calculateGnsDistribution` using the configured percentages. However, when distributing to staking Gns, it is possible that the provided amount results in 0 additional `accRewardPerGns` due to its small value.\n\n```solidity\n function distributeReward(address _token, uint256 _amountToken) external override onlyRewardToken(_token) {\n require(gnsBalance > 0, \"NO_GNS_STAKED\");\n\n IERC20(_token).safeTransferFrom(msg.sender, address(this), _amountToken);\n\n RewardState storage rewardState = rewardTokenState[_token];\n>>>     rewardState.accRewardPerGns += uint128((_amountToken * rewardState.precisionDelta * 1e18) / gnsBalance);\n\n emit RewardDistributed(_token, _amountToken);\n }\n```\n\nThis will cause the transferred GNS tokens to the GNS staking contract to not be recorded as rewards.\n\n## Recommendations\n\nIncrease the value of `MIN_GNS_WEI_IN` to a safer and more reasonable amount.",
+    "contest_id": "",
+    "contest_link": "",
+    "contest_prize_txt": "",
+    "finders_count": 1,
+    "firm_logo_square": "Pashov_square.png",
+    "firm_name": "Pashov Audit Group",
+    "general_score": 0,
+    "github_link": "",
+    "id": "40195",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Pashov Audit Group"
+        }
+      }
+    ],
+    "issues_issuetagscore": [],
+    "kind": "MARKDOWN",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "1837",
+    "protocol_name": "GainsNetwork-July",
+    "protocols_protocol": {
+      "name": "GainsNetwork-July",
+      "protocols_protocolcategoryscore": []
+    },
+    "quality_score": 0,
+    "read": false,
+    "report_date": {},
+    "slug": "m-01-min_gns_wei_in-is-too-small-leading-to-zero-rewards-pashov-audit-group-none-gainsnetwork-july-markdown",
+    "source_link": "https://github.com/pashov/audits/blob/master/team/md/GainsNetwork-security-review-July.md",
+    "sponsor_link": "",
+    "sponsor_name": null,
+    "summary": "\nThis report highlights a bug in a smart contract that allows callers to trade their tokens for collateral. The bug occurs when the caller's token amount is less than the minimum required amount, resulting in the transferred tokens not being recorded as rewards. The severity and likelihood of this bug are considered medium. To fix this bug, the value of `MIN_GNS_WEI_IN` should be increased to a safer and more reasonable amount.",
+    "title": "[M-01] `MIN_GNS_WEI_IN` is too small leading to zero rewards"
+  },
+  "generated_at": "2026-02-27T17:20:40.018342+00:00"
+}

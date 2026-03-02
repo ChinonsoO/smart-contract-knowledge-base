@@ -1,0 +1,59 @@
+{
+  "error": "Categorization LLM call failed: litellm.Timeout: Timeout Error: DeepseekException - litellm.Timeout: Connection timed out after 600.0 seconds.",
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\n<https://github.com/code-423n4/2023-11-zetachain/blob/b237708ed5e86f12c4bddabddfd42f001e81941a/repos/node/x/crosschain/keeper/keeper_cross_chain_tx_vote_outbound_tx.go#L61-L226> \n\n### Vulnerability details\n\nWhen the cross chain transaction is reverted on destination chain, the revert transaction is processed on source chain, and the remaining amount of Zeta tokens, excluding fees is returned to the CCTX sender. According to the code comment in `/x/crosschain/keeper/keeper_cross_chain_tx_vote_outbound_tx.go`:\n\n> If the previous status was `PendingOutbound`, a new revert transaction is\n> created. To cover the revert transaction fee, the required amount of tokens\n> submitted with the CCTX are swapped using a Uniswap V2 contract instance on\n> ZetaChain for the ZRC20 of the gas token of the receiver chain. The ZRC20\n> tokens are then\n> burned. The nonce is updated. If everything is successful, the CCTX status is\n> changed to `PendingRevert`.\n>\n> If the previous status was `PendingRevert`, the CCTX is aborted.\n\nThe flow is:\n\n1.  A cross-chain transaction is generated on the source chain. It's verified and its status is changed to `PendingOutbound`.\n2.  The transaction execution is attempted on the destination chain and fails. It is observed by `zetaclient/evm_signer/TryProcessOutTx`, and broadcased:\n\n```go\n  // [...]\n\t} else if send.CctxStatus.Status == types.CctxStatus_PendingRevert {\n\t\tlogger.Info().Msgf(\"SignRevertTx: %d => %s, nonce %d, gasprice %d\", send.InboundTxParams.SenderChainId, toChain, send.GetCurrentOutTxParam().OutboundTxTssNonce, gasprice)\n\t\ttx, err = signer.SignRevertTx( // @audit executes ZetaConnector.onRevert()\n\t\t\tethcommon.HexToAddress(send.InboundTxParams.Sender),\n\t\t\tbig.NewInt(send.OutboundTxParams[0].ReceiverChainId),\n\t\t\tto.Bytes(),\n\t\t\tbig.NewInt(send.GetCurrentOutTxParam().ReceiverChainId),\n\t\t\tsend.GetCurrentOutTxParam().Amount.BigInt(),\n\t\t\tgasLimit,\n\t\t\tmessage,\n\t\t\tsendhash,\n\t\t\tsend.GetCurrentOutTxParam().OutboundTxTssNonce,\n\t\t\tgasprice,\n\t\t\theight,\n\t\t)\n  // [...]\n\tif tx != nil {\n\t\t\t// [...]\n\t\t\terr := signer.Broadcast(tx)\n```\n\n3.  In case that this is non-eth revert, [ZetaConnector.non-eth](https://github.com/code-423n4/2023-11-zetachain/blob/b237708ed5e86f12c4bddabddfd42f001e81941a/repos/protocol-contracts/contracts/evm/ZetaConnector.non-eth.sol#L87-L122) is called:\n\n```\n\n        function onRevert(\n            address zetaTxSenderAddress,\n            uint256 sourceChainId,\n            bytes calldata destinationAddress,\n            uint256 destinationChainId,\n            uint256 remainingZetaValue,\n            bytes calldata message,\n            bytes32 internalSendHash\n        ) external override whenNotPaused onlyTssAddress {\n            if (remainingZetaValue + ZetaNonEthInterface(zetaToken).totalSupply() > maxSupply)\n                revert ExceedsMaxSupply(maxSupply);\n            ZetaNonEthInterface(zetaToken).mint(zetaTxSenderAddress, remainingZetaValue, internalSendHash);\n\n            if (message.length > 0) {\n                ZetaReceiver(zetaTxSenderAddress).onZetaRevert(\n                    ZetaInterfaces.ZetaRevert(\n                        zetaTxSenderAddress,\n                        sourceChainId,\n                        destinationAddress,\n                        destinationChainId,\n                        remainingZetaValue,\n                        message\n                    )\n                );\n            }\n    \t\t// [...]\n```\n\nThere are 3 possibilities when it may fail:\n1. Amount to be minted together with `totalSupply()` is bigger than `maxSupply`\n2. `ZetaReceiver(zetaTxSenderAddress).onZetaRevert()` call reverts\n3. TSS provides too little gas on purpose, but we assume that it's trused, so it's not really an issue.\n\nIf if fails, the transaction state is set to `Aborted` in  [x/crosschain/keeper/keeper_cross_chain_tx_vote_outbound_tx.go](https://github.com/code-423n4/2023-11-zetachain/blob/b237708ed5e86f12c4bddabddfd42f001e81941a/repos/node/x/crosschain/keeper/keeper_cross_chain_tx_vote_outbound_tx.go#L199-L201), and it won't be processed:\n\n    \t\t\t\tcase types.CctxStatus_PendingRevert:\n    \t\t\t\t\tcctx.CctxStatus.ChangeStatus(types.CctxStatus_Aborted, \"Outbound failed: revert failed; abort TX\")\n    \t\t\t\t}\n\nIn won't be processed again.\n\nAnd because only [Connector](https://github.com/code-423n4/2023-11-zetachain/blob/b237708ed5e86f12c4bddabddfd42f001e81941a/repos/protocol-contracts/contracts/evm/Zeta.non-eth.sol#L62-L71) can mint the tokens, the funds are lost without anyone able to mint them for the user.\n\nConcerning `maxSupply`, it's set to `uint256.max` during contract creation, however it's adjustable by [TSS to any value](https://github.com/code-423n4/2023-11-zetachain/blob/b237708ed5e86f12c4bddabddfd42f001e81941a/repos/protocol-contracts/contracts/evm/ZetaConnector.non-eth.sol#L31-L34):\n\n```javascript\n    function setMaxSupply(uint256 maxSupply_) external onlyTssAddress {\n        maxSupply = maxSupply_;\n        emit MaxSupplyUpdated(msg.sender, maxSupply_);\n    }\n```\n\n### Impact\n\nUser funds lost in case that revert transaction reverts on source chain.\n\n### Proof of Concept\n\nLet's take following example:\n\n1.  User creates a cross chain transaction, to sends 10\\_000&#36; worth of ZRC20 cross chain using ZetaChain. He posts a transaction to `ZetaConnectorNonEth.send()`, which creates cross chain transaction.\n2.  The transaction is reverted on destination chain. Hence new state `PendingRevert` is added to the transaction and awaits to be processed on the source chain.\n3.  `ZetaConnectorNonEth.onRevert()` is called on source chain. It reverts and cross chain transaction state is set to `Aborted`.\n4.  The funds are burned on source chain, and not minted back, meaning that the funds are lost.\n\n### Recommended Mitigation Steps\n\n1.  Make sure that TSS cannot decrease `maxSupply` over constance `MIN_SUPPLY_CAP` or current `totalSupply()`\n\n```diff\n    function setMaxSupply(uint256 maxSupply_) external onlyTssAddress {\n+\t\tif(maxSupply < MIN_SUPPLY_CAP) {revert MaxSupplyTooSmall()};\n        maxSupply = maxSupply_;\n        emit MaxSupplyUpdated(msg.sender, maxSupply_);\n    }\n```\n\n2.  Handle this case gracefully - consider not aborting the transaction in case of revert transaction failure, or add some kind of \"voucher\" that the user can redeem manually.\n\n**[lumtis (Zetachain) confirmed via duplicate Issue #245](https://github.com/code-423n4/2023-11-zetachain-findings/issues/245#event-11388717102)**\n\n***\n\n",
+    "contest_id": "304",
+    "contest_link": "https://code4rena.com/reports/2023-11-zetachain",
+    "contest_prize_txt": "150000",
+    "finders_count": 3,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 0,
+    "github_link": "https://github.com/code-423n4/2023-11-zetachain-findings/issues/498",
+    "id": "36937",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "deliriusz"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "zhaojie"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "p0wd3r"
+        }
+      }
+    ],
+    "issues_issuetagscore": [],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "1147",
+    "protocol_name": "ZetaChain",
+    "protocols_protocol": {
+      "name": "ZetaChain",
+      "protocols_protocolcategoryscore": []
+    },
+    "quality_score": 0,
+    "read": false,
+    "report_date": {},
+    "slug": "m-08-funds-from-reverted-transaction-may-be-lostlocked-code4rena-zetachain-zetachain-git",
+    "source_link": "https://code4rena.com/reports/2023-11-zetachain",
+    "sponsor_link": "",
+    "sponsor_name": "ZetaChain",
+    "summary": "\nThe bug report discusses a vulnerability in the code of the Zetachain platform. When a cross-chain transaction fails on the destination chain, the transaction is reverted and the remaining amount of Zeta tokens (excluding fees) is supposed to be returned to the sender. However, due to an error in the code, this does not happen and the tokens are lost. This can occur if the revert transaction fails on the source chain due to insufficient funds or other issues. The report recommends steps to mitigate this issue, such as ensuring that the maximum supply of tokens cannot be decreased and handling the failure of the revert transaction more gracefully. The Zetachain team has confirmed the issue and is working on resolving it.",
+    "title": "[M-08] Funds from reverted transaction may be lost/locked"
+  },
+  "generated_at": "2026-02-28T16:24:23.898338+00:00"
+}

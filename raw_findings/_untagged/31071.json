@@ -1,0 +1,49 @@
+{
+  "error": "Categorization LLM call failed: litellm.Timeout: Timeout Error: DeepseekException - litellm.Timeout: Connection timed out after 600.0 seconds.",
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2024-02-tapioca-judging/issues/18 \n\n## Found by \nTendency\n## Summary\n[TOFTOptionsReceiverModule::exerciseOptionsReceiver](https://github.com/sherlock-audit/2024-02-tapioca/blob/dc2464f420927409a67763de6ec60fe5c028ab0e/TapiocaZ/contracts/tOFT/modules/TOFTOptionsReceiverModule.sol#L142-L209) module, is responsible for facilitating users' token exercises between `mTOFT` and `tapOFT` tokens across different chains. \nIn a `msg-type` where the user wishes to receive the `tapOFT` tokens on a different chain, the module attempts to ensure the amount sent to the user on the desired chain, aligns with the received tap amount in the current chain. However, a flaw exists where the computed amount to send is not updated in the send parameters, resulting in incorrect token transfer.\n## Vulnerability Detail\n\n[TOFTOptionsReceiverModule::exerciseOptionsReceiver](https://github.com/sherlock-audit/2024-02-tapioca/blob/dc2464f420927409a67763de6ec60fe5c028ab0e/TapiocaZ/contracts/tOFT/modules/TOFTOptionsReceiverModule.sol#L142-L209) module is a module that enables users to exercise their `mTOFT` tokens for a given amount of `tapOFT` option tokens.\n\nWhen the user wishes to withdraw these `tapOft` tokens on a different chain, the [withdrawOnOtherChain](https://github.com/sherlock-audit/2024-02-tapioca/blob/dc2464f420927409a67763de6ec60fe5c028ab0e/TapiocaZ/contracts/tOFT/modules/TOFTOptionsReceiverModule.sol#L189) param will be set to true. For this composed call type, the contract attempts to ensure the amount to send to the user on the other chain isn't more than the received `tap amount`, by doing this:\n```solidity\n           uint256 amountToSend = _send.amountLD > _options.tapAmount ? _options.tapAmount : _send.amountLD;\n                if (_send.minAmountLD > amountToSend) {\n                    _send.minAmountLD = amountToSend;\n                }\n```\nThe issue here is that, the computed amount to send, is never updated in the `lsSendParams.sendParam`, the current code still goes on to send the packet to the destination chain with the default input amount:\n```solidity\n            if (msg_.withdrawOnOtherChain) {\n                /// @dev determine the right amount to send back to source\n                uint256 amountToSend = _send.amountLD > _options.tapAmount ? _options.tapAmount : _send.amountLD;\n                if (_send.minAmountLD > amountToSend) {\n                    _send.minAmountLD = amountToSend;\n                }\n\n\n                // Sends to source and preserve source `msg.sender` (`from` in this case).\n                _sendPacket(msg_.lzSendParams, msg_.composeMsg, _options.from);\n\n\n                // Refund extra amounts\n                if (_options.tapAmount - amountToSend > 0) {\n                    IERC20(tapOft).safeTransfer(_options.from, _options.tapAmount - amountToSend);\n                }\n```\n+ To Illustrate:\n\nassuming send `amountLD` = 100\nand the user is to receive a tap amount of = 80\nsince `amountLD` is greater than tap amount, the amount to send should be 80, i.e. `msg_.lzSendParams.sendParam.amountLD` = 80\nThe current code goes on to send the default 100 to the user, when the user is only entitled to 80\n\n\n## Impact\nThe user will always receive an incorrect amount of `tapOFT` in the desired chain whenever `amountLD` is greater than `tapAmount`\n## Code Snippet\nhttps://github.com/sherlock-audit/2024-02-tapioca/blob/dc2464f420927409a67763de6ec60fe5c028ab0e/TapiocaZ/contracts/tOFT/modules/TOFTOptionsReceiverModule.sol#L142-L209\n## Tool used\n\nManual Review\n\n## Recommendation\nupdate the lz send param `amountLD` to the new computed `amountToSend` before sending the packet\n+ I.e :\n```solidity\nmsg_.lzSendParams.sendParam.amountLD = amountToSend;\n```\nNote that the issue should also be fixed in Tapioca-Bar as well\n\nhttps://github.com/sherlock-audit/2024-02-tapioca/blob/dc2464f420927409a67763de6ec60fe5c028ab0e/Tapioca-bar/contracts/usdo/modules/UsdoOptionReceiverModule.sol#L113-L118\n\n\n\n\n## Discussion\n\n**cryptotechmaker**\n\nFixed by \nhttps://github.com/Tapioca-DAO/TapiocaZ/pull/170\nand \nhttps://github.com/Tapioca-DAO/Tapioca-bar/pull/347\n\n**sherlock-admin4**\n\nThe protocol team fixed this issue in PR/commit https://github.com/Tapioca-DAO/TapiocaZ/pull/170; https://github.com/Tapioca-DAO/Tapioca-bar/pull/347.",
+    "contest_id": "170",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/170",
+    "contest_prize_txt": "88700 USDC",
+    "finders_count": 1,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 0,
+    "github_link": "https://github.com/sherlock-audit/2024-02-tapioca-judging/issues/18",
+    "id": "31071",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Tendency"
+        }
+      }
+    ],
+    "issues_issuetagscore": [],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "1296",
+    "protocol_name": "Tapioca",
+    "protocols_protocol": {
+      "name": "Tapioca",
+      "protocols_protocolcategoryscore": []
+    },
+    "quality_score": 0,
+    "read": false,
+    "report_date": {},
+    "slug": "m-2-incorrect-tapoft-amounts-will-be-sent-to-desired-chains-on-certain-conditions-sherlock-tapioca-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "",
+    "summary": "\nThis bug report discusses an issue found in the `TOFTOptionsReceiverModule` module, which is responsible for facilitating token exercises between `mTOFT` and `tapOFT` tokens on different chains. The bug causes incorrect amounts of `tapOFT` tokens to be sent to users on desired chains when certain conditions are met. The issue is due to a flaw in the code where the computed amount to send is not updated in the send parameters, resulting in incorrect token transfers. The impact of this bug is that users will always receive an incorrect amount of `tapOFT` tokens on the desired chain. The fix for this issue is to update the send parameters with the correct computed amount before sending the packet. The bug has been fixed in both TapiocaZ and Tapioca-bar contracts. ",
+    "title": "M-2: Incorrect `tapOft` Amounts Will Be Sent to Desired Chains on Certain Conditions"
+  },
+  "generated_at": "2026-02-28T09:46:47.197566+00:00"
+}

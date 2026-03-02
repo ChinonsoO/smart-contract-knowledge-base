@@ -1,0 +1,49 @@
+{
+  "error": "Categorization LLM call failed: litellm.Timeout: Timeout Error: DeepseekException - litellm.Timeout: Connection timed out after 600.0 seconds.",
+  "finding": {
+    "auditfirm_id": "16",
+    "auditfirms_auditfirm": {
+      "logo_square": "Pashov_square.png",
+      "name": "Pashov Audit Group"
+    },
+    "bookmarked": false,
+    "content": "## Severity\n\n**Impact:** Medium\n\n**Likelihood:** Medium\n\n## Description\n\nThe new update introduces group liquidation parameters, where liquidation thresholds are now configurable and depend on leverage. Higher leverage results in lower liquidation thresholds, making positions more sensitive to price changes and more prone to liquidation.\n\n```solidity\n    function getLiqPnlThresholdP(\n        IPairsStorage.GroupLiquidationParams memory _params,\n        uint256 _leverage\n    ) public pure returns (uint256) {\n        // For trades opened before v9.2, use legacy liquidation threshold\n        // LEGACY_LIQ_THRESHOLD_P = 90 * P_10; // -90% pnl\n>>>     if (_params.maxLiqSpreadP == 0) return ConstantsUtils.LEGACY_LIQ_THRESHOLD_P;\n        if (_leverage < _params.startLeverage) return _params.startLiqThresholdP;\n        if (_leverage > _params.endLeverage) return _params.endLiqThresholdP;\n\n        return\n            _params.startLiqThresholdP -\n            ((_leverage - _params.startLeverage) * (_params.startLiqThresholdP - _params.endLiqThresholdP)) /\n            (_params.endLeverage - _params.startLeverage);\n    }\n```\n\nWhen users update their position size or leverage, it will always use initial liquidation params, which means if the order is created before the update, it will always use legacy liquidation threshold.\n\n```solidity\n   // update leverage\n    function _prepareCallbackValues(\n        ITradingStorage.Trade memory _existingTrade,\n        ITradingStorage.Trade memory _pendingTrade,\n        bool _isIncrease\n    ) internal view returns (IUpdateLeverageUtils.UpdateLeverageValues memory values) {\n        if (_existingTrade.isOpen == false) return values;\n\n        values.newLeverage = _pendingTrade.leverage;\n        values.govFeeCollateral = TradingCommonUtils.getGovFeeCollateral(\n            _existingTrade.user,\n            _existingTrade.pairIndex,\n            TradingCommonUtils.getMinPositionSizeCollateral(_existingTrade.collateralIndex, _existingTrade.pairIndex) /\n                2 // use min fee / 2\n        );\n        values.newCollateralAmount =\n            (\n                _isIncrease\n                    ? _existingTrade.collateralAmount - _pendingTrade.collateralAmount\n                    : _existingTrade.collateralAmount + _pendingTrade.collateralAmount\n            ) -\n            values.govFeeCollateral;\n>>>     values.liqPrice = _getMultiCollatDiamond().getTradeLiquidationPrice(\n            IBorrowingFees.LiqPriceInput(\n                _existingTrade.collateralIndex,\n                _existingTrade.user,\n                _existingTrade.pairIndex,\n                _existingTrade.index,\n                _existingTrade.openPrice,\n                _existingTrade.long,\n                _isIncrease ? values.newCollateralAmount : _existingTrade.collateralAmount,\n                _isIncrease ? values.newLeverage : _existingTrade.leverage,\n                true\n            )\n        ); // for increase leverage we calculate new trade liquidation price and for decrease leverage we calculate existing trade liquidation price\n    }\n```\n\n```solidity\n// increase position size\n    function prepareCallbackValues(\n        ITradingStorage.Trade memory _existingTrade,\n        ITradingStorage.Trade memory _partialTrade,\n        ITradingCallbacks.AggregatorAnswer memory _answer\n    ) internal view returns (IUpdatePositionSizeUtils.IncreasePositionSizeValues memory values) {\n        // ...\n        values.newOpenPrice =\n            (positionSizePlusPnlCollateral *\n                uint256(_existingTrade.openPrice) +\n                values.positionSizeCollateralDelta *\n                values.priceAfterImpact) /\n            (positionSizePlusPnlCollateral + values.positionSizeCollateralDelta);\n\n        // 8. Calculate existing and new liq price\n        values.existingLiqPrice = TradingCommonUtils.getTradeLiquidationPrice(_existingTrade, true);\n>>>     values.newLiqPrice = _getMultiCollatDiamond().getTradeLiquidationPrice(\n            IBorrowingFees.LiqPriceInput(\n                _existingTrade.collateralIndex,\n                _existingTrade.user,\n                _existingTrade.pairIndex,\n                _existingTrade.index,\n                uint64(values.newOpenPrice),\n                _existingTrade.long,\n                values.newCollateralAmount,\n                values.newLeverage,\n                false\n            )\n        );\n    }\n```\n\nTraders can exploit this by creating small, low-risk trades before the update and then adjusting the position size or leverage afterward. By doing this, they can avoid the new liquidation threshold calculation that depends on leverage and use the previously fixed legacy threshold, which is more desirable for them.\n\n## Recommendations\n\nWhen users update trades and calculate the new liquidation price, update the trades and apply the liquidation configuration if they are from legacy trades.",
+    "contest_id": "",
+    "contest_link": "",
+    "contest_prize_txt": "",
+    "finders_count": 1,
+    "firm_logo_square": "Pashov_square.png",
+    "firm_name": "Pashov Audit Group",
+    "general_score": 0,
+    "github_link": "",
+    "id": "40192",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Pashov Audit Group"
+        }
+      }
+    ],
+    "issues_issuetagscore": [],
+    "kind": "MARKDOWN",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "1836",
+    "protocol_name": "GainsNetwork-security-July2",
+    "protocols_protocol": {
+      "name": "GainsNetwork-security-July2",
+      "protocols_protocolcategoryscore": []
+    },
+    "quality_score": 0,
+    "read": false,
+    "report_date": {},
+    "slug": "m-04-traders-can-avoid-the-new-liquidation-configuration-pashov-audit-group-none-gainsnetwork-security-july2-markdown",
+    "source_link": "https://github.com/pashov/audits/blob/master/team/md/GainsNetwork-security-July2.md",
+    "sponsor_link": "",
+    "sponsor_name": null,
+    "summary": "\nThis bug report discusses a medium severity bug found in the new update of a trading platform. The update introduces group liquidation parameters that make positions more sensitive to price changes and more prone to liquidation. However, when users update their position size or leverage, it will always use the initial liquidation parameters, even if the order was created before the update. This means that traders can exploit this by creating small, low-risk trades before the update and then adjusting the position size or leverage afterward to avoid the new liquidation threshold calculation. The report recommends updating trades and applying the new liquidation configuration when users update their trades.",
+    "title": "[M-04] Traders can avoid the new liquidation configuration"
+  },
+  "generated_at": "2026-02-27T17:20:17.809055+00:00"
+}

@@ -1,0 +1,61 @@
+{
+  "error": "Categorization LLM call failed: litellm.Timeout: Timeout Error: DeepseekException - litellm.Timeout: Connection timed out after 600.0 seconds.",
+  "finding": {
+    "auditfirm_id": "6",
+    "auditfirms_auditfirm": {
+      "logo_square": "spearbit_square.png",
+      "name": "Spearbit"
+    },
+    "bookmarked": false,
+    "content": "## Critical Risk Report\n\n## Severity\n**Critical Risk**\n\n## Context\n- `disperser/apiserver/server.go#L132`\n- `disperser/cmd/apiserver/main.go#L126`\n\n## Description\nThe Disperser Server does not include a timeout in the authentication challenge flow. This makes it possible for a malicious actor to open up multiple streams that will tie up resources. It may be possible to hold the default max file descriptor count of a process (1024 in Linux-based systems) and prevent the disperser from being able to respond to new API requests.\n\nIn `disperser/apiserver/server.go#L132`, a gRPC stream is used to handle DisperseBlobAuthenticated requests. This stream appears to enable bidirectional and stateful communication for a cryptographic challenge and public key verification. The issue is that the `secondRecv()` call on the stream will wait for the response without a timeout.\n\n```go\nchallenge := rand.Uint32()\nerr = stream.Send(&pb.AuthenticatedReply{Payload: &pb.AuthenticatedReply_BlobAuthHeader{\n    BlobAuthHeader: &pb.BlobAuthHeader{\n        ChallengeParameter: challenge,\n    },\n}})\nif err != nil {\n    return err\n}\n// Receive challenge_reply\nin, err = stream.Recv()\nif err != nil {\n    return fmt.Errorf(\"error receiving next message: %v\", err)\n}\n```\n\nSince the `stream.Recv()` method in gRPC Go does not have a built-in timeout, it requires specifically setting one using a context with a deadline. However, the context passed to this gRPC server does not use a context with a timeout:\n\n```go\nfunc RunDisperserServer(ctx *cli.Context) error {\n    // ...\n    // ...\n    // ...\n    return server.Start(context.Background())\n}\n```\n\n## Recommendation\nCreate a timeout for the `gRPC.stream` for all disperser API handlers. This appears to be implemented correctly in the disperser client streams, for example:\n\n```go\ndisperserClient := disperser_rpc.NewDisperserClient(conn)\nctxTimeout, cancel := context.WithTimeout(ctx, c.config.Timeout)\ndefer cancel()\n// ...\n// ...\n// ...\nreply, err := disperserClient.DisperseBlob(ctxTimeout, request)\nif err != nil {\n    return nil, nil, err\n}\n```",
+    "contest_id": "",
+    "contest_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Eigenlayer-Spearbit-vCISO-February-2025.pdf",
+    "contest_prize_txt": "",
+    "finders_count": 2,
+    "firm_logo_square": "spearbit_square.png",
+    "firm_name": "Spearbit",
+    "general_score": 0,
+    "github_link": "",
+    "id": "61697",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "DTheo"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Justin Traglia"
+        }
+      }
+    ],
+    "issues_issuetagscore": [],
+    "kind": "PDF",
+    "pdf_link": "https://solodit-bucket.s3.amazonaws.com/storage/reports/spearbit/Eigenlayer-Spearbit-vCISO-February-2025.pdf",
+    "pdf_page_from": 9,
+    "protocol_id": "3344",
+    "protocol_name": "EigenDA vCISO",
+    "protocols_protocol": {
+      "name": "EigenDA vCISO",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 0,
+    "read": false,
+    "report_date": {},
+    "slug": "s-dispersalserver-disperseblobauthenticated-vulnerable-to-stream-exhaustion-dos-spearbit-none-eigenda-vciso-pdf",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/Eigenlayer-Spearbit-vCISO-February-2025.pdf",
+    "sponsor_link": "",
+    "sponsor_name": null,
+    "summary": "\nThis bug report discusses an issue with the Disperser Server, which does not include a timeout in the authentication challenge flow. This can lead to a malicious actor opening multiple streams and tying up resources, potentially preventing the server from responding to new API requests. The report recommends creating a timeout for the gRPC stream for all disperser API handlers to address this issue.",
+    "title": "(s *DispersalServer) DisperseBlobAuthenticated() vulnerable to stream exhaustion DOS"
+  },
+  "generated_at": "2026-02-27T05:50:14.443669+00:00"
+}

@@ -1,0 +1,49 @@
+{
+  "error": "Categorization LLM call failed: litellm.Timeout: Timeout Error: DeepseekException - litellm.Timeout: Connection timed out after 600.0 seconds.",
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\n\n* `crates/verifier/src/plonk/mod.rs` [# L120-L129](https://github.com/code-423n4/2025-09-succinct/blob/df951c9/crates/verifier/src/plonk/mod.rs# L120-L129)\n* `crates/verifier/src/converter.rs` [# L15-L30](https://github.com/code-423n4/2025-09-succinct/blob/df951c9/crates/verifier/src/converter.rs# L15-L30)\n\nThe `PlonkVerifier::verify_gnark_proof` function unwraps fallible decoding operations for the PLONK verifying key, proof, and public inputs without proper error handling. When malformed inputs are provided, these `.unwrap()` calls cause the program to panic, enabling a denial-of-service (DoS) attack.\n\n**Affected code (lines 120-129 in `crates/verifier/src/plonk/mod.rs`):**\n```\n\npub fn verify_gnark_proof(\n    proof: &[u8],\n    public_inputs: &[[u8; 32]],\n    plonk_vk: &[u8],\n) -> Result<(), PlonkError> {\n    let plonk_vk = load_plonk_verifying_key_from_bytes(plonk_vk).unwrap(); // \u26a0\ufe0f panic on malformed VK\n    let proof = load_plonk_proof_from_bytes(proof, plonk_vk.qcp.len()).unwrap(); // \u26a0\ufe0f panic on malformed proof\n\n    let public_inputs =\n        public_inputs.iter().map(|input| Fr::from_slice(input).unwrap()).collect::<Vec<_>>(); // \u26a0\ufe0f panic on malformed input\n    verify_plonk_algebraic(&plonk_vk, &proof, &public_inputs)\n}\n```\n\nSimilar patterns exist in `crates/verifier/src/converter.rs` when parsing compressed points.\n\n**Impact:**\n\n1. **Denial of Service**: Any service or application that forwards user-supplied proof/VK bytes to `verify_gnark_proof` can be crashed by malformed inputs.\n2. **Repeated attacks**: Malicious actors can repeatedly submit invalid inputs to maintain persistent DoS.\n3. **Process termination**: The panic terminates the entire process, not just the verification operation.\n4. **Public API exposure**: This is a public API function that may be called from web services, APIs, or other untrusted contexts.\n\n**Exploit scenario:**\n\nAn attacker identifies a web service that accepts ZK proofs for verification. The service uses `PlonkVerifier::verify_gnark_proof` to validate submissions. The attacker submits:\n\n* A truncated or malformed verifying key (e.g., only 3 bytes instead of expected size)\n* Invalid proof bytes\n* Malformed public input arrays\n\nThe service panics and crashes. By repeatedly sending malformed inputs, the attacker can keep the service offline, preventing legitimate users from verifying valid proofs.\n\n### Recommended mitigation steps\n\n1. **Replace all `.unwrap()` calls with proper error propagation**:\n\n   \n```\n\n   pub fn verify_gnark_proof(\n      proof: &[u8],\n      public_inputs: &[[u8; 32]],\n      plonk_vk: &[u8],\n   ) -> Result<(), PlonkError> {\n      let plonk_vk = load_plonk_verifying_key_from_bytes(plonk_vk)\n          .map_err(|_| PlonkError::InvalidVerifyingKey)?;\n      let proof = load_plonk_proof_from_bytes(proof, plonk_vk.qcp.len())\n          .map_err(|_| PlonkError::InvalidProof)?;\n\n      let public_inputs: Result<Vec<_>, _> = public_inputs\n          .iter()\n          .map(|input| Fr::from_slice(input))\n          .collect();\n      let public_inputs = public_inputs\n          .map_err(|_| PlonkError::InvalidPublicInput)?;\n\n      verify_plonk_algebraic(&plonk_vk, &proof, &public_inputs)\n   }\n   \n```\n\n2. **Validate input lengths and structure** before attempting to parse.\n3. **Add fuzzing tests** for proof/VK decoders in CI to catch similar issues.\n4. **Document expected input formats** and size constraints in the API documentation.\n5. **Add error variants** to `PlonkError` enum:\n\n   \n```\n\n   pub enum PlonkError {\n      // existing variants...\n      InvalidVerifyingKey,\n      InvalidProof,\n      InvalidPublicInput,\n   }\n   \n```\n\n[View detailed Proof of Concept](https://code4rena.com/audits/2025-09-succinct/submissions/F-310)\n\n---\n\n",
+    "contest_id": "521",
+    "contest_link": "https://code4rena.com/reports/2025-09-succinct",
+    "contest_prize_txt": "112500",
+    "finders_count": 1,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 0,
+    "github_link": "https://code4rena.com/audits/2025-09-succinct/submissions/F-310",
+    "id": "64929",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "valarislife"
+        }
+      }
+    ],
+    "issues_issuetagscore": [],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "3374",
+    "protocol_name": "Succinct",
+    "protocols_protocol": {
+      "name": "Succinct",
+      "protocols_protocolcategoryscore": []
+    },
+    "quality_score": 0,
+    "read": false,
+    "report_date": {},
+    "slug": "m-04-public-verifier-api-panics-on-malformed-inputs-enabling-dos-code4rena-succinct-succinct-git",
+    "source_link": "https://code4rena.com/reports/2025-09-succinct",
+    "sponsor_link": "",
+    "sponsor_name": "Succinct",
+    "summary": "\nThis bug report details an issue in the `PlonkVerifier::verify_gnark_proof` function in the `crates/verifier` directory of the `code-423n4/2025-09-succinct` repository. The function uses `.unwrap()` calls without proper error handling, which can lead to a denial-of-service (DoS) attack. This can be exploited by submitting malformed inputs, causing the program to panic and crash. The impact of this bug includes DoS, repeated attacks, process termination, and exposure of a public API. To mitigate this issue, the report recommends replacing `.unwrap()` calls with proper error propagation, validating input lengths and structure, adding fuzzing tests, documenting expected input formats, and adding error variants to the `PlonkError` enum. ",
+    "title": "[M-04] Public verifier API panics on malformed inputs, enabling DoS"
+  },
+  "generated_at": "2026-02-27T03:50:00.546317+00:00"
+}

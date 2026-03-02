@@ -1,0 +1,59 @@
+{
+  "error": "Categorization LLM call failed: litellm.InternalServerError: InternalServerError: DeepseekException - [SSL: UNEXPECTED_MESSAGE] unexpected message (_ssl.c:1000)",
+  "finding": {
+    "auditfirm_id": "31",
+    "auditfirms_auditfirm": {
+      "logo_square": "ottersec_square.png",
+      "name": "OtterSec"
+    },
+    "bookmarked": false,
+    "content": "## esFLUO Deposit Vulnerability\n\nIn esFLUO, the `deposit` function lacks any validation on the arguments it accepts, such as the user address and value of the amount.\n\n## esFLUO.sol (SOLIDITY)\n\n```solidity\nfunction deposit(address user, uint256 amount) external nonReentrant {\n    _unlock(user);\n    stFLUO.transferFrom(_msgSender(), address(this), amount);\n    _mint(user, amount);\n    unlockedVestingAmounts[user] = 0;\n    startVestTime[user] = block.timestamp;\n    emit VestingDeposit(user, amount);\n}\n```\n\nOn calling `deposit`, the specified amount is added to the balance of the user account. Since anyone may call `deposit` without depositing any money into the user account, a user may invoke it with a different account\u2019s address and the amount argument set to zero. \n\nTherefore, that specified account\u2019s `lastVestUpdateTimes` is updated to the latest `block.timestamp` value. If the owner of this user account calls `unlock` immediately following this call to `deposit`, the difference between the current timestamp and the last updated timestamp will be low. This results in a lower or zero value for `claimableAmount`.\n\n## Proof of Concept\n\nConsider the following scenario:\n- User1 calls `deposit` to deposit some amount for the `vestingDuration`.\n- After waiting for the vesting time to finish, User1 calls `unlock` to claim the amount.\n- User2 frontruns the above transaction call with a call to `deposit`, supplying User1\u2019s address and zero as arguments to `deposit`.\n- This updates `lastVestUpdateTimes` and resets `claimableAmount`.\n- User1 claims a much lower or zero amount and now has to wait again to claim more.\n\n## Remediation\n\nEnsure both `user` and `amount` for `deposit` are properly validated as described below:\n- Check that user\u2019s address equals `msg.sender`.\n- Assert that the amount to deposit is not zero.\n\n## esFLUO.sol (SOLIDITY)\n\n```solidity\nfunction deposit(address user, uint256 amount) external nonReentrant {\n    require(user == msg.sender && amount > 0);\n    _unlock(user);\n    stFLUO.transferFrom(_msgSender(), address(this), amount);\n    _mint(user, amount);\n    unlockedVestingAmounts[user] = 0;\n    startVestTime[user] = block.timestamp;\n    emit VestingDeposit(user, amount);\n}\n```\n\n## Patch\n\nFixed in `fef1670`.",
+    "contest_id": "",
+    "contest_link": "https://docs.fluofinance.com/getting-started/welcome-to-fluo",
+    "contest_prize_txt": "",
+    "finders_count": 3,
+    "firm_logo_square": "ottersec_square.png",
+    "firm_name": "OtterSec",
+    "general_score": 0,
+    "github_link": "https://github.com/Switcheo/carbon-evm-contracts/",
+    "id": "47925",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Nicholas R. Putra"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Robert Chen"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "OtterSec"
+        }
+      }
+    ],
+    "issues_issuetagscore": [],
+    "kind": "PDF",
+    "pdf_link": "https://solodit-bucket.s3.amazonaws.com/storage/reports/ottersec/fluo_audit_final.pdf",
+    "pdf_page_from": 9,
+    "protocol_id": "2354",
+    "protocol_name": "Switcheo (Fluo)",
+    "protocols_protocol": {
+      "name": "Switcheo (Fluo)",
+      "protocols_protocolcategoryscore": []
+    },
+    "quality_score": 0,
+    "read": false,
+    "report_date": {},
+    "slug": "unsolicited-account-data-modification-ottersec-none-switcheo-fluo-pdf",
+    "source_link": "https://docs.fluofinance.com/getting-started/welcome-to-fluo",
+    "sponsor_link": "",
+    "sponsor_name": null,
+    "summary": "\nThe bug report discusses a problem in the esFLUO smart contract, where the deposit function does not properly validate the user address and amount being deposited. This allows anyone to call the deposit function with a different user address and zero as the amount, resulting in a lower or zero claimable amount for the user. A proof of concept is provided to demonstrate how this vulnerability can be exploited. The report suggests a solution to validate both the user and amount before executing the deposit function, and mentions that this issue has been fixed in the latest version of the contract. ",
+    "title": "Unsolicited Account Data Modification"
+  },
+  "generated_at": "2026-02-28T21:10:56.306781+00:00"
+}

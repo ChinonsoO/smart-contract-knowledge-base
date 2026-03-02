@@ -1,0 +1,64 @@
+{
+  "error": "Categorization LLM call failed: litellm.Timeout: Timeout Error: DeepseekException - litellm.Timeout: Connection timed out after 600.0 seconds.",
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2024-02-tapioca-judging/issues/90 \n\n## Found by \nbin2chen, cergyk, ctf\\_sec, hyh\n## Summary\n\nUser-supplied `marketHelper` contract is called for building market's `execute()` call, but in `leverageUpReceiver()` and `marketRemoveCollateralReceiver()` it's not whitelisted.\n\n## Vulnerability Detail\n\nAn attacker can craft any logic and provide it as `marketHelper`, placing arbitrary `modules` and `calls` for `market` `execute()`, not corresponding for `buyCollateral` or `removeCollateral` operations.\n\nFor example, `removeCollateral` operation can have both `msg_.withdrawParams.withdraw == true` and `to = msg_.user` instead of `to = msg_.removeParams.magnetar`, stealing the corresponding assets from `magnetar` balance (i.e. instead of forwarding the user assets received it will use assets from the own balance instead as user both received assets directly and called `withdraw` via `magnetar`).\n\n## Impact\n\nIn the example above `magnetar`, being a helper contract itself, has to have assets on the balance to steal. But there might be different sequences of operations allowing other loss making manipulations. Placing to medium the cumulative probability of reaching the state when crafted `marketHelper` produced call sequence can trick the desired logic to gain a material benefit.\n\nLikelihood: Medium + Impact: High = Severity: High.\n\n## Code Snippet\n\n`marketHelper` isn't checked to be whitelisted in `leverageUpReceiver()`:\n\nhttps://github.com/sherlock-audit/2024-02-tapioca/blob/main/TapiocaZ/contracts/tOFT/modules/TOFTMarketReceiverModule.sol#L74-L79\n\n```solidity\n    function leverageUpReceiver(bytes memory _data) public payable {\n        /// @dev decode received message\n        LeverageUpActionMsg memory msg_ = TOFTMsgCodec.decodeLeverageUpMsg(_data);\n\n        /// @dev 'market'\n        _checkWhitelistStatus(msg_.market);\n```\n\nIt is used to craft call sequence for `market`, that can be arbitrary this way (which, even having `modules` fixed and sound, still can have a variety of unintended impacts similar to misplacing `to` as mentioned above):\n\nhttps://github.com/sherlock-audit/2024-02-tapioca/blob/main/TapiocaZ/contracts/tOFT/modules/TOFTMarketReceiverModule.sol#L88-L93\n\n```solidity\n        {\n>>          (Module[] memory modules, bytes[] memory calls) = IMarketHelper(msg_.marketHelper).buyCollateral(\n                msg_.user, msg_.borrowAmount, msg_.supplyAmount, msg_.executorData\n            );\n            IMarket(msg_.market).execute(modules, calls, true);\n        }\n```\n\nAnd in `marketRemoveCollateralReceiver()`:\n\nhttps://github.com/sherlock-audit/2024-02-tapioca/blob/main/TapiocaZ/contracts/tOFT/modules/TOFTMarketReceiverModule.sol#L161-L165\n\n```solidity\n    function marketRemoveCollateralReceiver(bytes memory _data) public payable {\n        /// @dev decode received message\n        MarketRemoveCollateralMsg memory msg_ = TOFTMsgCodec.decodeMarketRemoveCollateralMsg(_data);\n\n        _checkWhitelistStatus(msg_.removeParams.market);\n```\n\nWhere it can, as an example, place `msg_.user` as `to`, still calling `withdraw` from `magnetar`:\n\nhttps://github.com/sherlock-audit/2024-02-tapioca/blob/main/TapiocaZ/contracts/tOFT/modules/TOFTMarketReceiverModule.sol#L172-L197\n\n```solidity\n        {\n            uint256 share = IYieldBox(ybAddress).toShare(assetId, msg_.removeParams.amount, false);\n            approve(msg_.removeParams.market, share);\n\n>>          (Module[] memory modules, bytes[] memory calls) = IMarketHelper(msg_.removeParams.marketHelper)\n                .removeCollateral(msg_.user, msg_.withdrawParams.withdraw ? msg_.removeParams.magnetar : msg_.user, share);\n            IMarket(msg_.removeParams.market).execute(modules, calls, true);\n        }\n\n        {\n>>          if (msg_.withdrawParams.withdraw) {\n                _checkWhitelistStatus(msg_.removeParams.magnetar);\n\n                bytes memory call =\n                    abi.encodeWithSelector(MagnetarYieldBoxModule.withdrawToChain.selector, msg_.withdrawParams);\n                MagnetarCall[] memory magnetarCall = new MagnetarCall[](1);\n                magnetarCall[0] = MagnetarCall({\n                    id: MagnetarAction.YieldBoxModule,\n                    target: address(this),\n                    value: msg.value,\n                    allowFailure: false,\n                    call: call\n                });\n                IMagnetar(payable(msg_.removeParams.magnetar)).burst{value: msg.value}(magnetarCall);\n            }\n        }\n```\n\nI.e. the assumption that the calls is constructed by regular white-listed `MarketHelper` to follow the operation logic is broken:\n\nhttps://github.com/sherlock-audit/2024-02-tapioca/blob/main/Tapioca-bar/contracts/markets/MarketHelper.sol#L119-L128\n\n```solidity\n>>  function removeCollateral(address from, address to, uint256 share)\n        external\n        pure\n        returns (Module[] memory modules, bytes[] memory calls)\n    {\n        modules = new Module[](1);\n        calls = new bytes[](1);\n        modules[0] = Module.Collateral;\n>>      calls[0] = abi.encodeWithSelector(SGLCollateral.removeCollateral.selector, from, to, share);\n    }\n```\n\n## Tool used\n\nManual Review\n\n## Recommendation\n\nSince the contract is known and already included to white lists in the system, consider checking it in `leverageUpReceiver()` and `marketRemoveCollateralReceiver()`:\n\nhttps://github.com/sherlock-audit/2024-02-tapioca/blob/main/TapiocaZ/contracts/tOFT/modules/TOFTMarketReceiverModule.sol#L74-L79\n\n```diff\n    function leverageUpReceiver(bytes memory _data) public payable {\n        /// @dev decode received message\n        LeverageUpActionMsg memory msg_ = TOFTMsgCodec.decodeLeverageUpMsg(_data);\n\n        /// @dev 'market'\n        _checkWhitelistStatus(msg_.market);\n+       _checkWhitelistStatus(msg_.marketHelper);\n```\n\nhttps://github.com/sherlock-audit/2024-02-tapioca/blob/main/TapiocaZ/contracts/tOFT/modules/TOFTMarketReceiverModule.sol#L161-L165\n\n```diff\n    function marketRemoveCollateralReceiver(bytes memory _data) public payable {\n        /// @dev decode received message\n        MarketRemoveCollateralMsg memory msg_ = TOFTMsgCodec.decodeMarketRemoveCollateralMsg(_data);\n\n        _checkWhitelistStatus(msg_.removeParams.market);\n+       _checkWhitelistStatus(msg_.removeParams.marketHelper);\n```\n\n\n\n## Discussion\n\n**cryptotechmaker**\n\nMedium\n\n**nevillehuang**\n\n@cryptotechmaker This could be high severity given the impact highlighted\n\n> For example, removeCollateral operation can have both msg_.withdrawParams.withdraw == true and to = msg_.user instead of to = msg_.removeParams.magnetar, stealing the corresponding assets from magnetar balance (i.e. instead of forwarding the user assets received it will use assets from the own balance instead as user both received assets directly and called withdraw via magnetar).\n\n**sherlock-admin4**\n\nThe protocol team fixed this issue in PR/commit https://github.com/Tapioca-DAO/TapiocaZ/pull/180.",
+    "contest_id": "170",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/170",
+    "contest_prize_txt": "88700 USDC",
+    "finders_count": 4,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 0,
+    "github_link": "https://github.com/sherlock-audit/2024-02-tapioca-judging/issues/90",
+    "id": "31062",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "cergyk"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "hyh"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "bin2chen"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ctf\\_sec"
+        }
+      }
+    ],
+    "issues_issuetagscore": [],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "1296",
+    "protocol_name": "Tapioca",
+    "protocols_protocol": {
+      "name": "Tapioca",
+      "protocols_protocolcategoryscore": []
+    },
+    "quality_score": 0,
+    "read": false,
+    "report_date": {},
+    "slug": "h-8-malicious-markethelper-contract-can-be-used-in-toftmarketreceivermodules-leverageupreceiver-and-marketremovecollateralreceiver-functions-sherlock-tapioca-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "",
+    "summary": "\nThe report discusses a bug found in the TapiocaZ contract, specifically in the TOFTMarketReceiverModule's leverageUpReceiver and marketRemoveCollateralReceiver functions. This bug allows a user-supplied contract, called marketHelper, to be used in the building of the market's execute() call without being whitelisted. This allows an attacker to manipulate the logic and potentially gain a material benefit. The severity of this bug is considered high. The code snippet shows where the marketHelper contract is not checked to be whitelisted and can be used to craft arbitrary call sequences. The recommendation is to check for marketHelper in these functions to prevent this vulnerability. The discussion also notes that the protocol team has already fixed this issue.",
+    "title": "H-8: Malicious MarketHelper contract can be used in TOFTMarketReceiverModule's leverageUpReceiver and marketRemoveCollateralReceiver functions"
+  },
+  "generated_at": "2026-02-28T09:47:10.067232+00:00"
+}

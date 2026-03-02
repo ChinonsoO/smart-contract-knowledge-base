@@ -1,0 +1,49 @@
+{
+  "error": "Categorization LLM call failed: litellm.Timeout: Timeout Error: DeepseekException - litellm.Timeout: Connection timed out after 600.0 seconds.",
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\n\n`clob/CLOB.sol` [# L592](https://github.com/code-423n4/2025-07-gte-clob/blob/main/contracts/clob/CLOB.sol# L592)\n\nWhen creating an order, there are no restrictions on a minimum time the order can be valid, meaning a user can create an order with a cancelTimestamp that is the very next second.\n\nAlso, there is an upper bound on how many limits each side of a book can have - maxNumLimitsPerSide. This is enforced during limit creation - if the book is full, the worst limit will be removed:\n\n<https://github.com/code-423n4/2025-07-gte-clob/blob/main/contracts/clob/CLOB.sol# L592>\n```\n\n    /// @dev Performs the core matching and placement of a bid limit order into the book\n    function _executeBidLimitOrder(Book storage ds, Order memory newOrder, LimitOrderType limitOrderType)\n        internal\n        returns (uint256 postAmount, uint256 quoteTokenAmountSent, uint256 baseTokenAmountReceived)\n    {\n        if (limitOrderType == LimitOrderType.POST_ONLY && ds.getBestAskPrice() <= newOrder.price) {\n            revert PostOnlyOrderWouldFill();\n        }\n\n        // Attempt to fill any of the incoming limit order that's overlapping into asks\n        (uint256 totalQuoteSent, uint256 totalBaseReceived) = _matchIncomingBid(ds, newOrder, true);\n\n        // NOOP, there is no more size left after filling to create a limit order\n        if (newOrder.amount < ds.settings().minLimitOrderAmountInBase) {\n            newOrder.amount = 0;\n            return (postAmount, totalQuoteSent, totalBaseReceived);\n        }\n\n        // The book is full, pop the least competitive order (or revert if incoming is the least competitive)\n>       if (ds.bidTree.size() == maxNumLimitsPerSide) {\n            uint256 minBidPrice = ds.getWorstBidPrice();\n            if (newOrder.price <= minBidPrice) revert MaxOrdersInBookPostNotCompetitive();\n\n            _removeNonCompetitiveOrder(ds, ds.orders[ds.bidLimits[minBidPrice].tailOrder]);\n        }\n\n        // After filling, the order still has sufficient size and can be placed as a limit\n        ds.addOrderToBook(newOrder);\n        postAmount = ds.getQuoteTokenAmount(newOrder.price, newOrder.amount);\n\n        return (postAmount, totalQuoteSent, totalBaseReceived);\n    }\n```\n\nAs a result, this opens an attack vector where a malicious user can wipe out all legit orders from a book by submitting many orders of higher prices that expire immediately. The attacker can get around the maximum number of limits per transaction by using separate accounts. There is little risk to the attacker, because unless the orders are fulfilled immediately - within the very next second, they will expire and can just be refunded.\n\nAn alternative attack to this one would be one where the attacker immediately cancels the orders via `cancel()` in the very next transaction.\n\nNote that this attack is only feasible on order books that have active orders only on one side of the book. As orders of higher prices on the other side would naturally be filled by the attacker\u2019s orders.\n\n### Recommended Mitigation Steps\n\nEnforce a minimum order liveness time - e.g. 10 minutes. This will significantly increase the risk of the attacker having their orders fulfilled and essentially selling a lot of tokens at a higher than market price. Also, make sure the orders cannot be canceled via `cancel()` during this minimum liveness period.\n\n[View detailed Proof of Concept](https://code4rena.com/audits/2025-07-gte-spot-clob-and-router/submissions/F-200)\n\n---\n\n",
+    "contest_id": "514",
+    "contest_link": "https://code4rena.com/reports/2025-07-gte-spot-clob-and-router",
+    "contest_prize_txt": "63250",
+    "finders_count": 1,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 5,
+    "github_link": "https://code4rena.com/audits/2025-07-gte-spot-clob-and-router/submissions/F-200",
+    "id": "64875",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "gesha17"
+        }
+      }
+    ],
+    "issues_issuetagscore": [],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "3313",
+    "protocol_name": "GTE",
+    "protocols_protocol": {
+      "name": "GTE",
+      "protocols_protocolcategoryscore": []
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-04-malicious-user-can-spam-orders-that-expire-immediately-or-cancel-them-immediately-to-wipe-out-legit-orders-from-a-book-with-orders-only-on-one-side-code4rena-gte-gte-git",
+    "source_link": "https://code4rena.com/reports/2025-07-gte-spot-clob-and-router",
+    "sponsor_link": "",
+    "sponsor_name": "GTE",
+    "summary": "\nThe bug report discusses a vulnerability in the `CLOB.sol` contract, specifically in the function that executes bid limit orders. The bug allows a malicious user to create many orders with higher prices that expire immediately, wiping out all legitimate orders from the book. This can be done by using separate accounts to bypass the maximum number of limits per transaction. The report recommends enforcing a minimum order liveness time of 10 minutes and preventing orders from being canceled during this period to mitigate the attack. A detailed proof of concept is also provided for further understanding.",
+    "title": "[M-04] Malicious user can spam orders that expire immediately or cancel them immediately to wipe out legit orders from a book with orders only on one side"
+  },
+  "generated_at": "2026-02-27T03:50:16.571030+00:00"
+}

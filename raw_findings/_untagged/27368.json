@@ -1,0 +1,80 @@
+{
+  "error": "Categorization LLM call failed: litellm.InternalServerError: InternalServerError: DeepseekException - [SSL: UNEXPECTED_MESSAGE] unexpected message (_ssl.c:1000)",
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\nAfter shutdown, checkpoints are stopped, leading to possible theft of rewards.\n\n### Proof of Concept\n\n`ConvexStakingWrapper` No more `checkpoints` after `shutdown`, i.e. no updates `reward.reward_integral_for[user]`\n\n```solidity\n    function _beforeTokenTransfer(\n        address _from,\n        address _to,\n        uint256\n    ) internal override {\n@>      _checkpoint([_from, _to]);\n    }\n\n    function _checkpoint(address[2] memory _accounts) internal nonReentrant {\n        //if shutdown, no longer checkpoint in case there are problems\n@>      if (isShutdown()) return;\n\n        uint256 supply = _getTotalSupply();\n        uint256[2] memory depositedBalance;\n        depositedBalance[0] = _getDepositedBalance(_accounts[0]);\n        depositedBalance[1] = _getDepositedBalance(_accounts[1]);\n\n        IRewardStaking(convexPool).getReward(address(this), true);\n\n        _claimExtras();\n\n        uint256 rewardCount = rewards.length;\n        for (uint256 i = 0; i < rewardCount; i++) {\n            _calcRewardIntegral(i, _accounts, depositedBalance, supply, false);\n        }\n    }    \n```\n\nThis would result in, after `shutdown`, being able to steal `rewards` by transferring `tokens` to new users.\n\nExample:<br>\nSuppose the current<br>\n`reward.reward_integral = 1000`\n\nWhen a `shutdown` occurs:\n\n1.  Alice transfers 100 to the new user, Bob.\n\nSince Bob is the new user and `_beforeTokenTransfer()->_checkpoint()` is not actually executed.<br>\nResult:<br>\nbalanceOf\\[bob] = 100<br>\nreward.reward\\_integral\\_for\\[bob] = 0\n\n2.  Bob executes `claimRewards()` to steal the reward.\n\nreward amount = balanceOf\\[bob] &ast; (reward.reward\\_integral \\- reward.reward\\_integral\\_for\\[bob])<br>\n\\= 100 &ast; (1000-0)\n\n3. Bob transfers the balance to other new users, looping steps 1-2 and stealing all rewards.\n\n### Recommended Mitigation Steps\n\nStill execute `\\_checkpoint`\n\n```solidity\n\n    function _checkpoint(address[2] memory _accounts) internal nonReentrant {\n        //if shutdown, no longer checkpoint in case there are problems\n -      if (isShutdown()) return;\n\n        uint256 supply = _getTotalSupply();\n        uint256[2] memory depositedBalance;\n        depositedBalance[0] = _getDepositedBalance(_accounts[0]);\n        depositedBalance[1] = _getDepositedBalance(_accounts[1]);\n\n        IRewardStaking(convexPool).getReward(address(this), true);\n\n        _claimExtras();\n\n        uint256 rewardCount = rewards.length;\n        for (uint256 i = 0; i < rewardCount; i++) {\n            _calcRewardIntegral(i, _accounts, depositedBalance, supply, false);\n        }\n    }    \n```\n\n### Assessed type\n\nContext\n\n**[pmckelvy1 (Reserve) acknowledged](https://github.com/code-423n4/2023-07-reserve-findings/issues/11#issuecomment-1699523437)**\n\n**[Reserve Mitigated](https://github.com/code-423n4/2023-09-reserve-mitigation#individual-prs):**\n> Skip reward claim in `_checkpoint` if shutdown. <br>\n> PR: https://github.com/reserve-protocol/protocol/pull/930\n\n**Status:** Mitigation confirmed. Full details in reports from  [ronnyx2017](https://github.com/code-423n4/2023-09-reserve-mitigation-findings/issues/22), [bin2chen](https://github.com/code-423n4/2023-09-reserve-mitigation-findings/issues/5) and [RaymondFam](https://github.com/code-423n4/2023-09-reserve-mitigation-findings/issues/29).\n\n\n***\n\n \n",
+    "contest_id": "268",
+    "contest_link": "https://code4rena.com/reports/2023-07-reserve",
+    "contest_prize_txt": "80100",
+    "finders_count": 1,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 0,
+    "github_link": "https://github.com/code-423n4/2023-07-reserve-findings/issues/11",
+    "id": "27368",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "bin2chen"
+        }
+      }
+    ],
+    "issues_issuetagscore": [],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "1057",
+    "protocol_name": "Reserve",
+    "protocols_protocol": {
+      "name": "Reserve",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Launchpad"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Privacy"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 0,
+    "read": false,
+    "report_date": {},
+    "slug": "h-03-convexstakingwrappersol-after-shutdownrewards-can-be-stolen-code4rena-reserve-reserve-git",
+    "source_link": "https://code4rena.com/reports/2023-07-reserve",
+    "sponsor_link": "",
+    "sponsor_name": "Reserve",
+    "summary": "\nThis bug report is about a vulnerability in the `ConvexStakingWrapper` code that could lead to theft of rewards. After a shutdown, the code does not execute the `_checkpoint` function which is responsible for updating the rewards integral for users. This means that if a user transfers tokens to a new user, the new user can use the `claimRewards` function to steal the rewards by taking advantage of the fact that the rewards integral has not been updated.\n\nThe recommended mitigation steps are to still execute the `_checkpoint` function even during shutdowns. The bug has been acknowledged by pmckelvy1 (Reserve) and the mitigation has been confirmed. Full details can be found in the reports from ronnyx2017, bin2chen and RaymondFam.",
+    "title": "[H-03] ConvexStakingWrapper.sol after shutdown\uff0crewards can be stolen"
+  },
+  "generated_at": "2026-02-28T21:10:55.622137+00:00"
+}

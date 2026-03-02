@@ -1,0 +1,84 @@
+{
+  "error": "Categorization LLM call failed: litellm.Timeout: Timeout Error: DeepseekException - litellm.Timeout: Connection timed out after 600.0 seconds.",
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2023-06-symmetrical-judging/issues/71 \n\n## Found by \nAkshaySrivastav, Ruhum, mstpr-brainbot, nobody2018, panprog, rvierdiiev, simon135, sinarette\n## Summary\nWhen a user is liquidated, the trading fees of the pending quotes aren't returned.\n\n## Vulnerability Detail\nWhen a pending/locked quote is canceled, the trading fee is sent back to party A, e.g.\n- https://github.com/sherlock-audit/2023-06-symmetrical/blob/main/symmio-core/contracts/facets/PartyA/PartyAFacetImpl.sol#L136\n- https://github.com/sherlock-audit/2023-06-symmetrical/blob/main/symmio-core/contracts/facets/PartyA/PartyAFacetImpl.sol#L227\n\nBut, when a pending quote is liquidated, the trading fee is not used for the liquidation. Instead, the fee collector keeps the funds:\n\n```sol\n    function liquidatePendingPositionsPartyA(address partyA) internal {\n        QuoteStorage.Layout storage quoteLayout = QuoteStorage.layout();\n        require(\n            MAStorage.layout().liquidationStatus[partyA],\n            \"LiquidationFacet: PartyA is solvent\"\n        );\n        for (uint256 index = 0; index < quoteLayout.partyAPendingQuotes[partyA].length; index++) {\n            Quote storage quote = quoteLayout.quotes[\n                quoteLayout.partyAPendingQuotes[partyA][index]\n            ];\n            if (\n                (quote.quoteStatus == QuoteStatus.LOCKED ||\n                    quote.quoteStatus == QuoteStatus.CANCEL_PENDING) &&\n                quoteLayout.partyBPendingQuotes[quote.partyB][partyA].length > 0\n            ) {\n                delete quoteLayout.partyBPendingQuotes[quote.partyB][partyA];\n                AccountStorage\n                .layout()\n                .partyBPendingLockedBalances[quote.partyB][partyA].makeZero();\n            }\n            quote.quoteStatus = QuoteStatus.LIQUIDATED;\n            quote.modifyTimestamp = block.timestamp;\n        }\n        AccountStorage.layout().pendingLockedBalances[partyA].makeZero();\n        delete quoteLayout.partyAPendingQuotes[partyA];\n    }\n```\n\n```sol\n    function liquidatePartyB(\n        address partyB,\n        address partyA,\n        SingleUpnlSig memory upnlSig\n    ) internal {\n        // ...\n        uint256[] storage pendingQuotes = quoteLayout.partyAPendingQuotes[partyA];\n\n        for (uint256 index = 0; index < pendingQuotes.length; ) {\n            Quote storage quote = quoteLayout.quotes[pendingQuotes[index]];\n            if (\n                quote.partyB == partyB &&\n                (quote.quoteStatus == QuoteStatus.LOCKED ||\n                    quote.quoteStatus == QuoteStatus.CANCEL_PENDING)\n            ) {\n                accountLayout.pendingLockedBalances[partyA].subQuote(quote);\n\n                pendingQuotes[index] = pendingQuotes[pendingQuotes.length - 1];\n                pendingQuotes.pop();\n                quote.quoteStatus = QuoteStatus.LIQUIDATED;\n                quote.modifyTimestamp = block.timestamp;\n            } else {\n                index++;\n            }\n        }\n```\n\nThese funds should be used to cover the liquidation. Since no trade has been executed, the fee collector shouldn't earn anything.\n\n## Impact\nLiquidation doesn't use paid trading fees to cover outstanding balances. Instead, the funds are kept by the fee collector.\n\n## Code Snippet\nhttps://github.com/sherlock-audit/2023-06-symmetrical/blob/main/symmio-core/contracts/facets/liquidation/LiquidationFacetImpl.sol#L105-L120\nhttps://github.com/sherlock-audit/2023-06-symmetrical/blob/main/symmio-core/contracts/facets/liquidation/LiquidationFacetImpl.sol#L277-L293\n## Tool used\n\nManual Review\n\n## Recommendation\nreturn the funds to party A. If party A is being liquidated, use the funds to cover the liquidation. Otherwise, party A keeps the funds.\n\n\n\n\n## Discussion\n\n**MoonKnightDev**\n\nFixed code PR link:  \nhttps://github.com/SYMM-IO/symmio-core/pull/8",
+    "contest_id": "85",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/85",
+    "contest_prize_txt": "61000 USDC",
+    "finders_count": 8,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 0,
+    "github_link": "https://github.com/sherlock-audit/2023-06-symmetrical-judging/issues/71",
+    "id": "21202",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "panprog"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "sinarette"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "simon135"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Ruhum"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "nobody2018"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "mstpr-brainbot"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "rvierdiiev"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "AkshaySrivastav"
+        }
+      }
+    ],
+    "issues_issuetagscore": [],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "995",
+    "protocol_name": "Symmetrical",
+    "protocols_protocol": {
+      "name": "Symmetrical",
+      "protocols_protocolcategoryscore": []
+    },
+    "quality_score": 0,
+    "read": false,
+    "report_date": {},
+    "slug": "m-1-liquidating-pending-quotes-doesnt-return-trading-fee-to-party-a-sherlock-none-symmetrical-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": null,
+    "summary": "\nThis bug report is about an issue in the code of a software system called \"Symmio-core\". The issue is that when a user is liquidated, the trading fees of the pending quotes aren't returned. This is because when a pending/locked quote is canceled, the trading fee is sent back to party A, but when a pending quote is liquidated, the trading fee is not used for the liquidation. Instead, the fee collector keeps the funds. This means that the liquidation doesn't use the paid trading fees to cover outstanding balances and the funds are kept by the fee collector. The bug was found by AkshaySrivastav, Ruhum, mstpr-brainbot, nobody2018, panprog, rvierdiiev, simon135, sinarette and was fixed by MoonKnightDev in the PR link provided. The recommendation is that the funds should be returned to party A. If party A is being liquidated, the funds should be used to cover the liquidation, otherwise, party A keeps the funds.",
+    "title": "M-1: Liquidating pending quotes doesn't return trading fee to party A"
+  },
+  "generated_at": "2026-02-28T22:04:32.756354+00:00"
+}

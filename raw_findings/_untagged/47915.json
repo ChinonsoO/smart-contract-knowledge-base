@@ -1,0 +1,90 @@
+{
+  "error": "Categorization LLM call failed: litellm.Timeout: Timeout Error: DeepseekException - litellm.Timeout: Connection timed out after 600.0 seconds.",
+  "finding": {
+    "auditfirm_id": "31",
+    "auditfirms_auditfirm": {
+      "logo_square": "ottersec_square.png",
+      "name": "OtterSec"
+    },
+    "bookmarked": false,
+    "content": "## Milestone Withdrawal Issues and Remediation\n\nIn `VestingMilestone` and `SimpleMilestone`, the `withdraw` function enables the recipient to withdraw all remaining claimable amounts from their active milestone. The issue arises due to how the function reflects this change in token balance. The withdrawn amount is updated in `milestone.withdrawnAmount` by setting its value to that of the total allowance in `VestingMilestone`, and in `SimpleMilestone`, `milestone.isWithdrawn` is set to true. However, in both modules, the change is not reflected in `numTokensReservedForVesting`, which represents the current total amount of tokens reserved for vesting and not yet withdrawn. Thus, the amount of `numTokensReservedForVesting` remains static even after the withdrawal.\n\n## Milestone Withdrawal Solidity Code\n\n```solidity\n// in SimpleMilestone.sol\nfunction withdraw(\n    uint256 _milestoneIndex\n) public\n    hasMilestone(_msgSender(), _milestoneIndex)\n    onlyCompleted(_msgSender(), _milestoneIndex)\n{\n    [...]\n    milestone.isWithdrawn = true;\n    tokenAddress.safeTransfer(_msgSender(), milestone.allocation);\n}\n\n// in VestingMilestone.sol\nfunction withdraw(\n    uint256 _milestoneIndex\n) external\n    hasMilestone(_msgSender(), _milestoneIndex)\n    onlyCompleted(_msgSender(), _milestoneIndex)\n{\n    [...]\n    milestone.withdrawnAmount = allowance;\n    tokenAddress.safeTransfer(_msgSender(), amountRemaining);\n}\n```\n\nThis results in inconsistent data, where the withdrawn amount is not properly accounted for, which may result in potential double counting or improper allocation of tokens.\n\n## Vulnerabilities\n\n### Remediation\n\nEnsure in both modules, the amount transferred to the user in `withdraw` is reduced from the tokens reserved for vesting (i.e., `numTokensReservedForVesting`), properly reflecting the withdrawn amount in contract storage.\n\n### Updated Milestone Withdrawal Solidity Code\n\n```solidity\n// in SimpleMilestone.sol\nfunction withdraw(\n    uint256 _milestoneIndex\n) public\n    hasMilestone(_msgSender(), _milestoneIndex)\n    onlyCompleted(_msgSender(), _milestoneIndex)\n{\n    [...]\n    milestone.isWithdrawn = true;\n    numTokensReservedForVesting -= milestone.allocation;\n    tokenAddress.safeTransfer(_msgSender(), milestone.allocation);\n}\n\n// in VestingMilestone.sol\nfunction withdraw(\n    uint256 _milestoneIndex\n) external\n    hasMilestone(_msgSender(), _milestoneIndex)\n    onlyCompleted(_msgSender(), _milestoneIndex)\n{\n    [...]\n    milestone.withdrawnAmount = allowance;\n    numTokensReservedForVesting -= amountRemaining;\n    tokenAddress.safeTransfer(_msgSender(), amountRemaining);\n}\n```\n\n## Patch\n\nFixed in commit `cdfa29d` by introducing the `totalWithdrawnAmount` variable to track the withdrawn tokens.",
+    "contest_id": "",
+    "contest_link": "https://vtvl.io/",
+    "contest_prize_txt": "",
+    "finders_count": 3,
+    "firm_logo_square": "ottersec_square.png",
+    "firm_name": "OtterSec",
+    "general_score": 0,
+    "github_link": "https://github.com/VTVL-co/vtvl-smart-contracts/tree/audit-ready-jul-23",
+    "id": "47915",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Robert Chen"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Ajay Kunapareddy"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "OtterSec"
+        }
+      }
+    ],
+    "issues_issuetagscore": [],
+    "kind": "PDF",
+    "pdf_link": "https://solodit-bucket.s3.amazonaws.com/storage/reports/ottersec/vtvl_audit_final.pdf",
+    "pdf_page_from": 25,
+    "protocol_id": "148",
+    "protocol_name": "VTVL",
+    "protocols_protocol": {
+      "name": "VTVL",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Dexes"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Services"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Synthetics"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 0,
+    "read": false,
+    "report_date": {},
+    "slug": "insufficient-logging-of-withdrawn-amount-ottersec-none-vtvl-pdf",
+    "source_link": "https://vtvl.io/",
+    "sponsor_link": "",
+    "sponsor_name": null,
+    "summary": "\nThe report discusses a bug in the VestingMilestone and SimpleMilestone modules that allows recipients to withdraw all remaining claimable amounts from their active milestone. The issue is that after the withdrawal, the amount is not properly accounted for in the contract storage, leading to inconsistent data and potential double counting or improper allocation of tokens. The suggested solution is to reduce the amount transferred to the user from the tokens reserved for vesting in both modules. The bug has been fixed in a recent commit by introducing a new variable to track the withdrawn tokens.",
+    "title": "Insufficient Logging Of Withdrawn Amount"
+  },
+  "generated_at": "2026-02-28T21:10:45.471627+00:00"
+}

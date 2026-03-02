@@ -1,0 +1,72 @@
+{
+  "error": "Categorization LLM call failed: litellm.Timeout: Timeout Error: DeepseekException - litellm.Timeout: Connection timed out after 600.0 seconds.",
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2024-06-new-scope-judging/issues/488 \n\n## Found by \nObsidian, dany.armstrong90, ether\\_sky\n## Summary\nUsers can `supply` `assets` to the `pools` through the `NFTPositionManager` to earn `rewards` in  `zero` tokens. \nFunctions like `deposit`, `withdraw`, `repay`, and `borrow` should operate normally. \nHowever, due to an additional check, `repayments` might be reverted.\n## Vulnerability Detail\nHere's the relationship between `shares` (`s`) and `assets` (`a`) in the `Pool`:\n-  **Share to Asset Conversion:**\n   `a = [(s * I + 10^27 / 2) / 10^27] (rayMul)`\n```solidity\nfunction rayMul(uint256 a, uint256 b) internal pure returns (uint256 c) {\n\u00a0 assembly {\n\u00a0 \u00a0 if iszero(or(iszero(b), iszero(gt(a, div(sub(not(0), HALF_RAY), b))))) { revert(0, 0) }\n\u00a0 \u00a0 c := div(add(mul(a, b), HALF_RAY), RAY)\n\u00a0 }\n}\n```\n- **Asset to Share Conversion:**\n    `s = [(a * 10^27 + I / 2) / I] (rayDiv)`\n```solidity\nfunction rayDiv(uint256 a, uint256 b) internal pure returns (uint256 c) {\n\u00a0 assembly {\n\u00a0 \u00a0 if or(iszero(b), iszero(iszero(gt(a, div(sub(not(0), div(b, 2)), RAY))))) { revert(0, 0) }\n\u00a0 \u00a0 c := div(add(mul(a, RAY), div(b, 2)), b)\n\u00a0 }\n}\n```\n\n**Numerical Example:**\nSuppose there is a `pool` `P` where users `borrow` `assets` `A` using the `NFTPositionManager`.\n- The current `borrow index` of `P` is `2 * 10^27`, and the `share` is `5`.\n- The `previous debt balance` is as below (`Line 119`):\n    `previousDebtBalance = [(s * I + 10^27 / 2) / 10 ^27] = [(5 * 2 * 10^27 + 10^27 / 2) / 10^27] = 10`\n- If we are going to `repay` `3` `assets`:\n    - The removed `shares` is:\n        `[(a * 10^27 + I / 2) / I] = [(3 * 10^27 + 2 * 10^27 / 2) / (2 * 10^27)] = 2`\n    - Therefore, the remaining `share` is:\n        `5 - 2 = 3`\n- The `current debt balance` is as below  (`Line 121`):\n    `currentDebtBalance = [(s * I + 10^27 / 2) / 10 ^27] = [(3 * 2 * 10^27 + 10^27 / 2) / 10^27 = 6`\nThen in `line 123`, `previousDebtBalance - currentDebtBalance` would be `4` and `repaid.assets` is `3`.\nAs a result, the `repayment` would be reverted.\n```solidity\nfunction _repay(AssetOperationParams memory params) internal nonReentrant {\n119:\u00a0 uint256 previousDebtBalance = pool.getDebt(params.asset, address(this), params.tokenId);\n\n\u00a0 DataTypes.SharesType memory repaid = pool.repay(params.asset, params.amount, params.tokenId, params.data);\n\n121:\u00a0 uint256 currentDebtBalance = pool.getDebt(params.asset, address(this), params.tokenId);\n  \n123:\u00a0 if (previousDebtBalance - currentDebtBalance != repaid.assets) {\n\u00a0 \u00a0 revert NFTErrorsLib.BalanceMisMatch();\n\u00a0 }\n}\n```\nThis example demonstrates a `potential 1 wei mismatch` between `previousDebtBalance` and `currentDebtBalance` due to rounding in the calculations.\n## Impact\nThis check seems to cause a `denial-of-service (DoS)` situation where `repayments` can fail due to small rounding errors. \nThis issue can occur with various combinations of `borrow index`, `share amounts`, and `repaid assets`.\n## Code Snippet\nhttps://github.com/sherlock-audit/2024-06-new-scope/blob/c8300e73f4d751796daad3dadbae4d11072b3d79/zerolend-one/contracts/core/pool/utils/WadRayMath.sol#L77\nhttps://github.com/sherlock-audit/2024-06-new-scope/blob/c8300e73f4d751796daad3dadbae4d11072b3d79/zerolend-one/contracts/core/pool/utils/WadRayMath.sol#L93\nhttps://github.com/sherlock-audit/2024-06-new-scope/blob/c8300e73f4d751796daad3dadbae4d11072b3d79/zerolend-one/contracts/core/positions/NFTPositionManagerSetters.sol#L119-L125\n## Tool used\n\nManual Review\n\n## Recommendation\nEither remove this check or adjust it to allow a `1 wei mismatch` to prevent unnecessary reversion of `repayments`.",
+    "contest_id": "466",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/466",
+    "contest_prize_txt": "86000 USDC",
+    "finders_count": 3,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 0,
+    "github_link": "https://github.com/sherlock-audit/2024-06-new-scope-judging/issues/488",
+    "id": "41836",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Obsidian"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ether\\_sky"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "dany.armstrong90"
+        }
+      }
+    ],
+    "issues_issuetagscore": [],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "1602",
+    "protocol_name": "ZeroLend One",
+    "protocols_protocol": {
+      "name": "ZeroLend One",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Lending"
+          },
+          "score": 93227.69400016124
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Oracle"
+          },
+          "score": 92.1
+        }
+      ]
+    },
+    "quality_score": 0,
+    "read": false,
+    "report_date": {},
+    "slug": "m-15-the-repayment-process-in-the-nftpositionmanager-can-sometimes-be-reverted-sherlock-zerolend-one-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "",
+    "summary": "\nThe NFTPositionManager has a bug where the repayment process can sometimes be reversed. This means that users who supply assets to the pools to earn rewards in zero tokens may have their repayments fail due to a small rounding error. This can cause a denial-of-service situation where repayments fail. The bug was found by Obsidian, dany.armstrong90, and ether_sky. The code for the conversion between shares and assets is causing the issue and needs to be adjusted to allow for a small mismatch to prevent unnecessary reversions. The recommendation is to either remove the check or adjust it to allow for a 1 wei mismatch. The bug was found through manual review and can occur with various combinations of borrow index, share amounts, and repaid assets.",
+    "title": "M-15: The repayment process in the NFTPositionManager can sometimes be reverted"
+  },
+  "generated_at": "2026-02-27T18:10:08.885781+00:00"
+}

@@ -1,0 +1,64 @@
+{
+  "error": "Categorization LLM call failed: litellm.InternalServerError: InternalServerError: DeepseekException - [SSL: UNEXPECTED_MESSAGE] unexpected message (_ssl.c:1000)",
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\nThe message functions for certain types of voting allow only successful observation votes. This creates a problem if a compromised or faulty observer creates spam ballots with false observations. In this situation, honest observers have to spend resources processing the ballot but cannot cast an opposite vote to slash the spammer when the ballot reaches maturity.\n\nTheoritically, a similar situation could happen with all ballots that do not reach the threshold. But in non-vulnerable cases, honest observer **can** cast an opposite vote to make the ballot reach threshold and be accounted for slashing. The real issue comes when honest observers **cannot** cast the honest opposite vote.\n\n### Proof of Concept\n\nFor certain types of votes, the only vote that is possible to be cast is an `VoteType_SuccessObservation`.\n\n*   <https://github.com/code-423n4/2023-11-zetachain/blob/main/repos/node/x/crosschain/keeper/keeper_cross_chain_tx_vote_inbound_tx.go#L95>\n\n```go\nballot, err = k.zetaObserverKeeper.AddVoteToBallot(ctx, ballot, msg.Creator, observerTypes.VoteType_SuccessObservation)\n```\n\n*   <https://github.com/code-423n4/2023-11-zetachain/blob/main/repos/node/x/observer/keeper/msg_server_add_blame_vote.go#L39>\n\n```go\nballot, err = k.AddVoteToBallot(ctx, ballot, vote.Creator, types.VoteType_SuccessObservation)\n```\n\n*   <https://github.com/code-423n4/2023-11-zetachain/blob/main/repos/node/x/observer/keeper/msg_server_add_block_header.go#L79>\n\n```go\nballot, err = k.AddVoteToBallot(ctx, ballot, msg.Creator, types.VoteType_SuccessObservation)\n```\n\nA compromised or faulty observer can then create ballots for spam observations that do not exist, and honest observers can never vote for the opposite option. Since the ballot's threshold will never be reached, the ballot will remain with the status `BallotStatus_BallotInProgress`.\n\nEventually, the ballot will be processed when the `DistributeObserverRewards` function gathers the list of matured ballots.\n\n*   <https://github.com/code-423n4/2023-11-zetachain/blob/main/repos/node/x/emissions/abci.go#L63>\n\n```go\nballotIdentifiers := keeper.GetObserverKeeper().GetMaturedBallotList(ctx)\n```\n\nBut, since `BuildRewardsDistribution` does not account for ballots with status `BallotStatus_BallotInProgress`, the ballot spammer will have a `totalRewardUnits == 0` instead of a negative value. This way, no slashing will be executed as a punishment for the false observation, but observers will have to process the spam observation ballot anyway.\n\n*   <https://github.com/code-423n4/2023-11-zetachain/blob/main/repos/node/x/observer/types/ballot.go#L77-L102>\n\n```go\nfunc (m Ballot) BuildRewardsDistribution(rewardsMap map[string]int64) int64 {\n\ttotalRewardUnits := int64(0)\n\tswitch m.BallotStatus {\n\tcase BallotStatus_BallotFinalized_SuccessObservation:\n// ... SNIP ...\n\tcase BallotStatus_BallotFinalized_FailureObservation:\n// ... SNIP ...\nreturn totalRewardUnits\n```\n\nThe compromised observer is then free to create as many false observation ballots as he wishes, effectively spamming the network and draining honest observer's resources without a punishment.\n\n### Additional Note\n\nBesides wasting network participant's execution resources, the ballots are never deleted from storage after the distribution. But there is a comment evidencing this is an obviously known issue and, thus, included as merely a reminder in this report.\n\n*   <https://github.com/code-423n4/2023-11-zetachain/blob/main/repos/node/x/emissions/abci.go#L127C1-L128C50>\n\n```go\n\t// TODO : Delete Ballots after distribution\n\t// https://github.com/zeta-chain/node/issues/942\n```\n\n### Recommended Mitigation Steps\n\nSimilarly to what happens in other types of votes, allow honest observers to cast a negative observation vote if they wish. Thus, when the ballot reaches maturity and is processed for reward distribution, the dishonest or faulty observer is slashed to pay for any resources spent with the false observation.\n\nThis is how `msg_tss_voter.go` and `keeper_cross_chain_tx_vote_outbound_tx.go` work:\n\n*   <https://github.com/code-423n4/2023-11-zetachain/blob/main/repos/node/x/crosschain/keeper/msg_tss_voter.go#L68C1-L78C3>\n\n```go\n\tif msg.Status == common.ReceiveStatus_Success {\n\t\tballot, err = k.zetaObserverKeeper.AddVoteToBallot(ctx, ballot, msg.Creator, observerTypes.VoteType_SuccessObservation)\n\t\tif err != nil {\n\t\t\treturn &types.MsgCreateTSSVoterResponse{}, err\n\t\t}\n\t} else if msg.Status == common.ReceiveStatus_Failed {\n\t\tballot, err = k.zetaObserverKeeper.AddVoteToBallot(ctx, ballot, msg.Creator, observerTypes.VoteType_FailureObservation)\n\t\tif err != nil {\n\t\t\treturn &types.MsgCreateTSSVoterResponse{}, err\n\t\t}\n\t}\n```\n\n*   <https://github.com/code-423n4/2023-11-zetachain/blob/main/repos/node/x/crosschain/keeper/keeper_cross_chain_tx_vote_outbound_tx.go#L105C1-L108C3>\n\n```go\n\tballot, err = k.zetaObserverKeeper.AddVoteToBallot(ctx, ballot, msg.Creator, observerTypes.ConvertReceiveStatusToVoteType(msg.Status))\n\tif err != nil {\n\t\treturn nil, err\n\t}\n```\n\nSpecial attention must be give to ensure the corrected voting type's Digest function output is generalised for all types of votes. Similarly to what is done with `MsgVoteOnObservedOutboundTx`.\n\n*   <https://github.com/code-423n4/2023-11-zetachain/blob/main/repos/node/x/crosschain/types/message_vote_on_observed_outbound_tx.go#L76C1-L86C2>\n\n```go\nfunc (msg *MsgVoteOnObservedOutboundTx) Digest() string {\n\t// ... SNIP ...\n\t// Set status to ReceiveStatus_Created to make sure both successful and failed votes are added to the same ballot\n\tm.Status = common.ReceiveStatus_Created\n\t// ... SNIP ...\n```\n\n**[lumtis (ZetaChain) acknowledged](https://github.com/code-423n4/2023-11-zetachain-findings/issues/536#issuecomment-1896280554)**\n\n***\n\n",
+    "contest_id": "304",
+    "contest_link": "https://code4rena.com/reports/2023-11-zetachain",
+    "contest_prize_txt": "150000",
+    "finders_count": 4,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 0,
+    "github_link": "https://github.com/code-423n4/2023-11-zetachain-findings/issues/536",
+    "id": "36934",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "deliriusz"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "zhaojie"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "1"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "2"
+        }
+      }
+    ],
+    "issues_issuetagscore": [],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "1147",
+    "protocol_name": "ZetaChain",
+    "protocols_protocol": {
+      "name": "ZetaChain",
+      "protocols_protocolcategoryscore": []
+    },
+    "quality_score": 0,
+    "read": false,
+    "report_date": {},
+    "slug": "m-05-limited-voting-options-allow-ballot-creation-spam-code4rena-zetachain-zetachain-git",
+    "source_link": "https://code4rena.com/reports/2023-11-zetachain",
+    "sponsor_link": "",
+    "sponsor_name": "ZetaChain",
+    "summary": "\nThe bug report discusses a problem with the voting system for certain types of votes. It allows compromised or faulty observers to create spam ballots with false observations, and honest observers are unable to vote against them. This results in wasted resources for honest observers without any punishment for the spammer. The report suggests allowing honest observers to cast negative votes in these situations, similar to how it is done for other types of votes. It also recommends generalizing the Digest function to account for all types of votes.",
+    "title": "[M-05] Limited Voting Options Allow Ballot Creation Spam"
+  },
+  "generated_at": "2026-02-28T16:19:13.119185+00:00"
+}

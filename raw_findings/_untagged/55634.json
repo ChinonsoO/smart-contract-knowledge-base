@@ -1,0 +1,49 @@
+{
+  "error": "Categorization LLM call failed: litellm.Timeout: Timeout Error: DeepseekException - litellm.Timeout: Connection timed out after 600.0 seconds.",
+  "finding": {
+    "auditfirm_id": "36",
+    "auditfirms_auditfirm": {
+      "logo_square": "0x52_square.png",
+      "name": "0x52"
+    },
+    "bookmarked": false,
+    "content": "**Details**\n\n[BufferBinaryOptions.sol#L380-L395](https://github.com/Buffer-Finance/Buffer-Protocol-v2_5/blob/84b6060b4447b2550de595202e8820c7f515988b/contracts/core/BufferBinaryOptions.sol#L380-L395)\n\n        if (option.expiration > closingTime) {\n            profit =\n                (option.lockedAmount *\n                    OptionMath.blackScholesPriceBinary(\n                        config.iv(),\n                        option.strike,\n                        closingPrice,\n                        option.expiration - closingTime,\n                        true,\n                        isAbove\n                    )) /\n                1e8;\n        } else {\n            profit = option.lockedAmount;\n        }\n        pool.send(optionID, user, profit);\n\nWhen exercising an option early, it is possible to receive a partial payout depending on the factors such as when the contract is unlocked and the current asset price. This will cause the contract to send only a portion of the locked amount.\n\n[BufferBinaryPool.sol#L200-L207](https://github.com/Buffer-Finance/Buffer-Protocol-v2_5/blob/84b6060b4447b2550de595202e8820c7f515988b/contracts/core/BufferBinaryPool.sol#L200-L207)\n\n        uint256 transferTokenXAmount = tokenXAmount > ll.amount\n            ? ll.amount\n            : tokenXAmount;\n\n\n        ll.locked = false;\n        lockedPremium = lockedPremium - ll.premium;\n        lockedAmount = lockedAmount - transferTokenXAmount;\n        tokenX.safeTransfer(to, transferTokenXAmount);\n\nThis is problematic since the amount of tokens sent is also the amount unlocked. This will leave the remainder of the fees perpetually locked in the BufferBinaryPool contract.\n\nExample:\nA user opens an option that locks 100 USDC. After some time they decide to exercise early. Due to current pricing factors their option is exercised for only 50 USDC. This unlocks 50 USDC leaving the other 50 USDC permanently locked, which means they can never be withdrawn by LPs\n\n**Lines of Code**\n\n[BufferBinaryPool.sol#L191-L212](https://github.com/Buffer-Finance/Buffer-Protocol-v2_5/blob/84b6060b4447b2550de595202e8820c7f515988b/contracts/core/BufferBinaryPool.sol#L191-L212)\n\n**Recommendation**\n\nBufferBinaryPool#send should always unlock the entire option amount not just the amount sent.\n\n**Remediation**\n\nMitigated [here](https://github.com/Buffer-Finance/Buffer-Protocol-v2_5/pull/7). Upon exercise `option.lockedAmount` is redeemed to the option contract. `profit` is sent to the user and the remainder (if any) is sent back to the pool.",
+    "contest_id": "",
+    "contest_link": "",
+    "contest_prize_txt": "",
+    "finders_count": 1,
+    "firm_logo_square": "0x52_square.png",
+    "firm_name": "0x52",
+    "general_score": 0,
+    "github_link": "",
+    "id": "55634",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "@IAm0x52"
+        }
+      }
+    ],
+    "issues_issuetagscore": [],
+    "kind": "MARKDOWN",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "2895",
+    "protocol_name": "Buffer",
+    "protocols_protocol": {
+      "name": "Buffer",
+      "protocols_protocolcategoryscore": []
+    },
+    "quality_score": 0,
+    "read": false,
+    "report_date": {},
+    "slug": "h-02-bufferbinarypool-can-permanently-lock-funds-on-early-exercise-0x52-none-buffer-markdown",
+    "source_link": "https://github.com/solodit/solodit_content/blob/main/reports/0x52/2023-07-26-Buffer-v2.5.md",
+    "sponsor_link": "",
+    "sponsor_name": null,
+    "summary": "\nThe bug report discusses an issue with the Buffer Protocol v2.5, specifically in the BufferBinaryOptions and BufferBinaryPool contracts. When exercising an option early, it is possible to receive a partial payout instead of the full locked amount, which can result in the remaining fees being permanently locked in the BufferBinaryPool contract. The report recommends that the BufferBinaryPool#send function should always unlock the entire option amount, not just the amount sent. The bug has been mitigated in a recent pull request, which ensures that upon exercise, the locked amount is redeemed to the option contract and any remaining profit is sent to the user.",
+    "title": "[H-02] BufferBinaryPool can permanently lock funds on early exercise"
+  },
+  "generated_at": "2026-02-28T21:10:23.043075+00:00"
+}

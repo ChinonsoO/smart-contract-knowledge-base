@@ -1,0 +1,54 @@
+{
+  "error": "Categorization LLM call failed: litellm.Timeout: Timeout Error: DeepseekException - litellm.Timeout: Connection timed out after 600.0 seconds.",
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\nGas fees are underpaid for Zeta token cctx's.\n\n### Proof of Concept\n\nOutbound cctx's are processed, collectively signed, and ultimately sent to the receiver chain by the observers via the [`TryProcessOutTx`](https://github.com/code-423n4/2023-11-zetachain/blob/b237708ed5e86f12c4bddabddfd42f001e81941a/repos/node/zetaclient/evm_signer.go#L309-L594) function.\n\nThe gas limit used for the transaction is specified in the cctx's `OutboundTxParams.OutboundTxGasLimit` and [validated in lines `375-382` to ensure the limit is in reasonable bounds](https://github.com/code-423n4/2023-11-zetachain/blob/b237708ed5e86f12c4bddabddfd42f001e81941a/repos/node/zetaclient/evm_signer.go#L375-L382) and to prevent the transaction from failing due to insufficient gas.\n\nSpecifically, a lower limit of 100k is enforced in lines [`375-378`](https://github.com/code-423n4/2023-11-zetachain/blob/b237708ed5e86f12c4bddabddfd42f001e81941a/repos/node/zetaclient/evm_signer.go#L375-L378):\n\n```go\n374: gasLimit := send.GetCurrentOutTxParam().OutboundTxGasLimit\n375: if gasLimit < 100_000 {\n376: \tgasLimit = 100_000\n377: \tlogger.Warn().Msgf(\"gasLimit %d is too low; set to %d\", send.GetCurrentOutTxParam().OutboundTxGasLimit, gasLimit)\n378: }\n```\n\nThe fees for such outbound cctxs are paid and deducted from the transfer amount (`InboundTxParams.Amount`) by calling the `PayGasAndUpdateCctx` function in the following instances:\n\n*   Inbound cross-chain cctx: [node/x/crosschain/keeper/keeper_cross_chain_tx_vote_inbound_tx.go#L218-L224](https://github.com/code-423n4/2023-11-zetachain/blob/b237708ed5e86f12c4bddabddfd42f001e81941a/repos/node/x/crosschain/keeper/keeper_cross_chain_tx_vote_inbound_tx.go#L218-L224)\n*   Outbound cctxs that originate from zEVM transactions: [node/x/crosschain/keeper/evm_hooks.go#L234-L240](https://github.com/code-423n4/2023-11-zetachain/blob/b237708ed5e86f12c4bddabddfd42f001e81941a/repos/node/x/crosschain/keeper/evm_hooks.go#L234-L240)\n*   Refunding failed cctxs in [node/x/crosschain/keeper/keeper_cross_chain_tx_vote_outbound_tx.go#L184-L190](https://github.com/code-423n4/2023-11-zetachain/blob/b237708ed5e86f12c4bddabddfd42f001e81941a/repos/node/x/crosschain/keeper/keeper_cross_chain_tx_vote_outbound_tx.go#L184-L190) and [node/x/crosschain/keeper/keeper_cross_chain_tx_vote_inbound_tx.go#L170-L176](https://github.com/code-423n4/2023-11-zetachain/blob/b237708ed5e86f12c4bddabddfd42f001e81941a/repos/node/x/crosschain/keeper/keeper_cross_chain_tx_vote_inbound_tx.go#L170-L176)\n\nCctx's with the coin type `CoinType_Gas` or `CoinType_ERC20` have the `OutboundTxGasLimit` gas limit overwritten by a hardcoded value, see lines [`121`](https://github.com/code-423n4/2023-11-zetachain/blob/b237708ed5e86f12c4bddabddfd42f001e81941a/repos/node/x/crosschain/keeper/gas_payment.go#L121) and [`246`](https://github.com/code-423n4/2023-11-zetachain/blob/b237708ed5e86f12c4bddabddfd42f001e81941a/repos/node/x/crosschain/keeper/gas_payment.go#L246).\n\nHowever, cctx's that transfer Zeta tokens, i.e., with the coin type `CoinType_Zeta`, do not have the gas limit overwritten, instead it is set to the value that was specified by the sender of the cctx. For example, by calling the [`ZetaConnectorEth.send`](https://github.com/code-423n4/2023-11-zetachain/blob/b237708ed5e86f12c4bddabddfd42f001e81941a/repos/protocol-contracts/contracts/evm/ZetaConnector.eth.sol#L41) function. This gas limit can be arbitrarily set and will be picked up by the observers and [included in the `MsgVoteOnObservedInboundTx` message](https://github.com/code-423n4/2023-11-zetachain/blob/b237708ed5e86f12c4bddabddfd42f001e81941a/repos/node/zetaclient/utils.go#L168).\n\nAs a result, user's can set the gas limit to the lowest possible value, 1 (*0 is not possible* due to Uniswap's [`getAmountIn` preventing zero amounts](https://github.com/Uniswap/v2-periphery/blob/0335e8f7e1bd1e8d8329fd300aea2ef2f36dd19f/contracts/libraries/UniswapV2Library.sol#L54)) so that the[ calculated gas fee for the outbound transaction is almost zero](https://github.com/code-423n4/2023-11-zetachain/blob/b237708ed5e86f12c4bddabddfd42f001e81941a/repos/node/x/crosschain/keeper/gas_payment.go#L288-L289).\n\nOnce observers process the outbound transaction, the gas limit (set by the user to 1) is [overwritten with the lower bound of 100k](https://github.com/code-423n4/2023-11-zetachain/blob/b237708ed5e86f12c4bddabddfd42f001e81941a/repos/node/zetaclient/evm_signer.go#L375-L378) and broadcasted to the receiver chain.\n\nConsequently, user's can avoid paying the adequate gas fees for outbound Zeta token transactions and the TSS address will have to pay the gas fees instead.\n\nFor completeness it should be mentioned that a protocol fee of currently [`2e18` Zeta tokens](https://github.com/code-423n4/2023-11-zetachain/blob/b237708ed5e86f12c4bddabddfd42f001e81941a/repos/node/x/crosschain/types/keys.go#L27) is [charged](https://github.com/code-423n4/2023-11-zetachain/blob/b237708ed5e86f12c4bddabddfd42f001e81941a/repos/node/x/crosschain/keeper/gas_payment.go#L296). This offsets the insufficient gas fees paid by the user to some extent, however, it defeats the purpose of the gas fees and misuses the protocol fee.\n\n### Recommended mitigation steps\n\nConsider enforcing the minimum gas limit of 100k already in the `PayGasInZetaAndUpdateCctx` function in [line 288](https://github.com/code-423n4/2023-11-zetachain/blob/b237708ed5e86f12c4bddabddfd42f001e81941a/repos/node/x/crosschain/keeper/gas_payment.go#L288).\n\n\n**[lumtis (Zetachain) confirmed via duplicate Issue #240](https://github.com/code-423n4/2023-11-zetachain-findings/issues/240#event-11388708550)**\n\n***\n\n",
+    "contest_id": "304",
+    "contest_link": "https://code4rena.com/reports/2023-11-zetachain",
+    "contest_prize_txt": "150000",
+    "finders_count": 2,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 0,
+    "github_link": "https://github.com/code-423n4/2023-11-zetachain-findings/issues/401",
+    "id": "36945",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "berndartmueller"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "zhaojie"
+        }
+      }
+    ],
+    "issues_issuetagscore": [],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "1147",
+    "protocol_name": "ZetaChain",
+    "protocols_protocol": {
+      "name": "ZetaChain",
+      "protocols_protocolcategoryscore": []
+    },
+    "quality_score": 0,
+    "read": false,
+    "report_date": {},
+    "slug": "m-16-arbitrary-destination-gas-limit-for-cointype_zeta-cctxs-results-in-paying-lower-gas-fees-code4rena-zetachain-zetachain-git",
+    "source_link": "https://code4rena.com/reports/2023-11-zetachain",
+    "sponsor_link": "",
+    "sponsor_name": "ZetaChain",
+    "summary": "\nThe report states that there is a bug in the Zetachain system where gas fees for Zeta token transactions are being underpaid. This is due to a flaw in the code that allows users to set a very low gas limit, resulting in almost zero gas fees being paid for outbound transactions. This means that the TSS address will have to pay the gas fees instead. The report recommends enforcing a minimum gas limit of 100k to mitigate this issue. The issue has been confirmed by the Zetachain team.",
+    "title": "[M-16] Arbitrary destination gas limit for `CoinType_Zeta` cctxs results in paying lower gas fees"
+  },
+  "generated_at": "2026-02-28T16:24:21.876934+00:00"
+}

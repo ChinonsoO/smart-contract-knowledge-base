@@ -1,0 +1,49 @@
+{
+  "error": "Categorization LLM call failed: litellm.Timeout: Timeout Error: DeepseekException - litellm.Timeout: Connection timed out after 600.0 seconds.",
+  "finding": {
+    "auditfirm_id": "16",
+    "auditfirms_auditfirm": {
+      "logo_square": "Pashov_square.png",
+      "name": "Pashov Audit Group"
+    },
+    "bookmarked": false,
+    "content": "## Severity\n\n**Impact:** Medium\n\n**Likelihood:** High\n\n## Description\n\nThe protocol implements different spread and price impact charging mechanisms for trades opened before and after v9.2. However, inconsistency in these mechanisms allows users to exploit pre-v9.2 trades to avoid full spread and price impact charges when modifying their positions.\n\nWhen increasing position sizes, the spread and price impact percentage are charged 50% regardless of trade opened before or after v9.2.\n\n```solidity\n    function prepareCallbackValues(\n        ITradingStorage.Trade memory _existingTrade,\n        ITradingStorage.Trade memory _partialTrade,\n        ITradingCallbacks.AggregatorAnswer memory _answer\n    ) internal view returns (IUpdatePositionSizeUtils.IncreasePositionSizeValues memory values) {\n        ...\n        // 3. Calculate price impact values\n        (, values.priceAfterImpact) = _getMultiCollatDiamond().getTradePriceImpact(\n            TradingCommonUtils.getMarketExecutionPrice(_answer.price, _answer.spreadP, _existingTrade.long, true), // @audit charge half of spread and price impact regardless of trade opened before or after v9.2\n            _existingTrade.pairIndex,\n            _existingTrade.long,\n            _getMultiCollatDiamond().getUsdNormalizedValue(\n                _existingTrade.collateralIndex,\n                values.positionSizeCollateralDelta\n            ),\n            false,\n            true,\n            0\n        );\n        ...\n    }\n```\n\nHowever, when reducing position size or close trade, if the trade opened before v9.2, no spread or price impact is charged.\n\n```solidity\nfunction getTradeClosingPriceImpact(\n        ITradingCommonUtils.TradePriceImpactInput memory _input\n    ) external view returns (uint256 priceImpactP, uint256 priceAfterImpact, uint256 tradeValueCollateralNoFactor) {\n        ITradingStorage.Trade memory trade = _input.trade;\n\n        // 0. If trade opened before v9.2, return market price (no closing spread or price impact)\n        if (_getMultiCollatDiamond().getTradeLiquidationParams(trade.user, trade.index).maxLiqSpreadP == 0) {\n            return (0, _input.marketPrice, 0);\n        }\n        ...\n    }\n```\n\nThis inconsistency creates an exploit:\n\n- Users with open trades from before v9.2 can increase their position size, paying only 50% of spread and price impact.\n- They can then decrease their position size or close the trade without any spread or price impact charges.\n\n## Recommendations\n\nWhen increasing position sizes, charge the 100% spread and price impact percentage if the trade was opened before v9.2.",
+    "contest_id": "",
+    "contest_link": "",
+    "contest_prize_txt": "",
+    "finders_count": 1,
+    "firm_logo_square": "Pashov_square.png",
+    "firm_name": "Pashov Audit Group",
+    "general_score": 0,
+    "github_link": "",
+    "id": "40188",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Pashov Audit Group"
+        }
+      }
+    ],
+    "issues_issuetagscore": [],
+    "kind": "MARKDOWN",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "1836",
+    "protocol_name": "GainsNetwork-security-July2",
+    "protocols_protocol": {
+      "name": "GainsNetwork-security-July2",
+      "protocols_protocolcategoryscore": []
+    },
+    "quality_score": 0,
+    "read": false,
+    "report_date": {},
+    "slug": "h-01-inconsistent-spread-and-price-impact-charges-pashov-audit-group-none-gainsnetwork-security-july2-markdown",
+    "source_link": "https://github.com/pashov/audits/blob/master/team/md/GainsNetwork-security-July2.md",
+    "sponsor_link": "",
+    "sponsor_name": null,
+    "summary": "\nThis bug report discusses an inconsistency in the charging mechanisms for trades in a protocol. The bug allows users to exploit trades opened before a certain version to avoid full spread and price impact charges when modifying their positions. This can be done by increasing the position size, paying only 50% of the charges, and then decreasing the position size or closing the trade without any charges. To fix this, it is recommended to charge the full 100% spread and price impact percentage for trades opened before the specified version when increasing position sizes.",
+    "title": "[H-01] Inconsistent spread and price impact charges"
+  },
+  "generated_at": "2026-02-27T17:21:03.111836+00:00"
+}

@@ -1,0 +1,86 @@
+{
+  "error": "Categorization LLM call failed: litellm.InternalServerError: InternalServerError: DeepseekException - [SSL: UNEXPECTED_MESSAGE] unexpected message (_ssl.c:1000)",
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\nAttacker can make the CurveVolatileCollateral enter the status of IFFY/DISABLED. It will cause the basket to rebalance and sell off all the CurveVolatileCollateral.\n\n### Proof of Concept\n\nThe `CurveVolatileCollateral` overrides the `_anyDepeggedInPool` function to check if the distribution of capital is balanced. If the any part of underlying token exceeds the expected more than `_defaultThreshold`, return true, which means the volatile pool has been depeg:\n\n```solidity\nuint192 expected = FIX_ONE.divu(nTokens); // {1}\nfor (uint8 i = 0; i < nTokens; i++) {\n    uint192 observed = divuu(vals[i], valSum); // {1}\n    if (observed > expected) {\n        if (observed - expected > _defaultThreshold) return true;\n    }\n}\n```\n\nAnd the coll status will be updated in the super class `CurveStableCollateral.refresh()`:\n\n    if (low == 0 || _anyDepeggedInPool() || _anyDepeggedOutsidePool()) {\n        markStatus(CollateralStatus.IFFY);\n    }\n\nThe attack process is as follows:\n\n1.  Assumption: There is a CurveVolatileCollateral bases on a TriCrypto ETH/WBTC/USDT, and the value of them should be 1:1:1, and the `_defaultThreshold` of the CurveVolatileCollateral is 5%. And at first, there are 1000 USDT in the pool and the pool is balanced.\n\n2.  The attacker uses flash loan to deposit 500 USDT to the pool. Now, the USDT distribution is `1500/(1500+1000+1000) = 42.86%`.\n\n3.  Attacker refresh the CurveVolatileCollateral. Because the USDT distribution \\- expected = 42.86% \\- 33.33% = 9.53% > 5% \\_defaultThreshold. So CurveVolatileCollateral will be marked as IFFY.\n\n4.  The attacker withdraw from the pool and repay the USDT.\n\n5.  Just wait `delayUntilDefault`, the collateral will be marked as defaulted by the `alreadyDefaulted` function.\n\n        function alreadyDefaulted() internal view returns (bool) {\n            return _whenDefault <= block.timestamp;\n        }\n\n### Recommended Mitigation Steps\n\nI think the de-pegged status in the volatile pool may be unimportant. It will be temporary and have little impact on the price of outside lp tokens. After all, override the `_anyDepeggedOutsidePool` to check the lp price might be a good idea.\n\n### Assessed type\n\nContext\n\n**[tbrent (Reserve) confirmed](https://github.com/code-423n4/2023-07-reserve-findings/issues/22#issuecomment-1670210544)**\n\n**[Reserve Mitigated](https://github.com/code-423n4/2023-09-reserve-mitigation#individual-prs):**\n> Removes `CurveVolatileCollateral`.<br>\n> PR: https://github.com/reserve-protocol/protocol/pull/896\n\n**Status:** Mitigation confirmed. Full details in reports from  [ronnyx2017](https://github.com/code-423n4/2023-09-reserve-mitigation-findings/issues/21), [RaymondFam](https://github.com/code-423n4/2023-09-reserve-mitigation-findings/issues/27) and [bin2chen](https://github.com/code-423n4/2023-09-reserve-mitigation-findings/issues/4).\n\n***\n\n",
+    "contest_id": "268",
+    "contest_link": "https://code4rena.com/reports/2023-07-reserve",
+    "contest_prize_txt": "80100",
+    "finders_count": 1,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 0,
+    "github_link": "https://github.com/code-423n4/2023-07-reserve-findings/issues/22",
+    "id": "27367",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "ronnyx2017"
+        }
+      }
+    ],
+    "issues_issuetagscore": [
+      {
+        "tags_tag": {
+          "title": "Flash Loan"
+        }
+      }
+    ],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "1057",
+    "protocol_name": "Reserve",
+    "protocols_protocol": {
+      "name": "Reserve",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Liquid Staking"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Yield"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Launchpad"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Privacy"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 0,
+    "read": false,
+    "report_date": {},
+    "slug": "h-02-curvevolatilecollateral-collateral-status-can-be-manipulated-by-flashloan-attack-code4rena-reserve-reserve-git",
+    "source_link": "https://code4rena.com/reports/2023-07-reserve",
+    "sponsor_link": "",
+    "sponsor_name": "Reserve",
+    "summary": "\nA bug was discovered in the CurveVolatileCollateral smart contract which allowed an attacker to make it enter the status of IFFY/DISABLED. This would cause the basket to rebalance and sell off all the CurveVolatileCollateral. \n\nThe bug was caused by the `_anyDepeggedInPool` function, which is used to check if the distribution of capital is balanced. If the any part of underlying token exceeds the expected more than `_defaultThreshold`, it would return true, which would then update the coll status in the super class `CurveStableCollateral.refresh()`.\n\nThe attack process was as follows: An assumption was made that there was a CurveVolatileCollateral bases on a TriCrypto ETH/WBTC/USDT, and the value of them should be 1:1:1, and the `_defaultThreshold` of the CurveVolatileCollateral was 5%. Then, an attacker used flash loan to deposit 500 USDT to the pool. This caused the USDT distribution to exceed the expected value, and when the CurveVolatileCollateral was refreshed, it was marked as IFFY. The attacker then withdrew from the pool and repaid the USDT. Finally, after a certain delay, the collateral would be marked as defaulted.\n\nTo mitigate this bug, the developers suggested that the de-pegged status in the volatile pool may be unimportant and that overriding the `_anyDepeggedOutsidePool` to check the lp price might be a good idea. The bug was confirmed and mitigated by tbrent (Reserve) and full details can be found in reports from  [ronnyx2017](https://github.com/code-423n4/2023-09-reserve-mitigation-findings/issues/21), [RaymondFam](https://github.com/code-423n4/2023-09-reserve-mitigation-findings/issues/27) and [bin2chen](https://github.com/code-423n4/2023-09-reserve-mitigation-findings/issues/4).",
+    "title": "[H-02] CurveVolatileCollateral Collateral status can be manipulated by flashloan attack"
+  },
+  "generated_at": "2026-02-28T21:10:55.869941+00:00"
+}

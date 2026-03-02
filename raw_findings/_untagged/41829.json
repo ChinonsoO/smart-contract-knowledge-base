@@ -1,0 +1,92 @@
+{
+  "error": "Categorization LLM call failed: litellm.Timeout: Timeout Error: DeepseekException - litellm.Timeout: Connection timed out after 600.0 seconds.",
+  "finding": {
+    "auditfirm_id": "3",
+    "auditfirms_auditfirm": {
+      "logo_square": "sherlock_square.png",
+      "name": "Sherlock"
+    },
+    "bookmarked": false,
+    "content": "Source: https://github.com/sherlock-audit/2024-06-new-scope-judging/issues/401 \n\n## Found by \nA2-security, Bigsam, almurhasan, dany.armstrong90, ether\\_sky, nfmelendez, trachev\n### Summary\n\nA bug exists in the Zerolend liquidation process where the interest rate is not updated before transferring liquidation funds to the treasury. This omission leads to an inflated index being used by the next user when performing subsequent actions such as deposits, withdrawals, or borrowing, similar to the previously reported bug in the withdrawal function. As a result, the next user may receive fewer shares or incur an incorrect debt due to the artificially high liquidity rate.\n\n---\n\n\n### Root Cause\n\n\nExamples of update rate before transferring everywhere in the protocol to maintain Rate \n\nhttps://github.com/sherlock-audit/2024-06-new-scope/blob/main/zerolend-one/contracts/core/pool/logic/SupplyLogic.sol#L69-L81\n\nhttps://github.com/sherlock-audit/2024-06-new-scope/blob/main/zerolend-one/contracts/core/pool/logic/SupplyLogic.sol#L125-L146\n\nhttps://github.com/sherlock-audit/2024-06-new-scope/blob/main/zerolend-one/contracts/core/pool/logic/BorrowLogic.sol#L88-L99\n\nhttps://github.com/sherlock-audit/2024-06-new-scope/blob/main/zerolend-one/contracts/core/pool/logic/BorrowLogic.sol#L139-L158\n\nThe same process can be observed in Aave v 3.\n\n1. https://github.com/aave/aave-v3-core/blob/782f51917056a53a2c228701058a6c3fb233684a/contracts/protocol/libraries/logic/SupplyLogic.sol#L130\n2. https://github.com/aave/aave-v3-core/blob/782f51917056a53a2c228701058a6c3fb233684a/contracts/protocol/libraries/logic/SupplyLogic.sol#L65\n3. https://github.com/aave/aave-v3-core/blob/782f51917056a53a2c228701058a6c3fb233684a/contracts/protocol/libraries/logic/BorrowLogic.sol#L145-L150\n4.  https://github.com/aave/aave-v3-core/blob/782f51917056a53a2c228701058a6c3fb233684a/contracts/protocol/libraries/logic/BorrowLogic.sol#L227-L232\n\nLooking at the effect of updating rate \n\nhttps://github.com/sherlock-audit/2024-06-new-scope/blob/main/zerolend-one/contracts/core/pool/logic/ReserveLogic.sol#L134-L182\n\nhttps://github.com/sherlock-audit/2024-06-new-scope/blob/main/zerolend-one/contracts/periphery/ir/DefaultReserveInterestRateStrategy.sol#L98-L131\n\nThis rates are used to get the new index\n\nhttps://github.com/sherlock-audit/2024-06-new-scope/blob/main/zerolend-one/contracts/core/pool/logic/ReserveLogic.sol#L225-L227\n\nhttps://github.com/sherlock-audit/2024-06-new-scope/blob/main/zerolend-one/contracts/core/pool/logic/ReserveLogic.sol#L235-L237\n\n-\n\n\n### Internal pre-conditions\n\n_No response_\n\n### External pre-conditions\n\n_No response_\n\n### Attack Path\n\nDuring the liquidation process in Zerolend, when funds are transferred to the **treasury** as a liquidation protocol fee, the interest rate in the pool is **not updated** before the transfer. This failure results in the next user's interaction with the protocol (such as a deposit, withdrawal, or loan) being calculated based on an **inflated liquidity rate**. The inflated rate causes the user to receive fewer shares than they should or be charged an incorrect interest rate.\n\nIn contrast, **Aave\u2019s approach** ensures that the interest rate is always updated when necessary and adjusted when funds are moved outside the system. Aave achieves this by transferring the funds inside the contract in the form of **aTokens**, which track liquidity changes, and since atokens are not burnt there is no need to update the interest rate accordingly in this case. \n\nZerolend, however, directly transfers funds out of the pool without recalculating the interest rate, which leads to inconsistencies in the index used by the next user.\n\n#### Code Context:\n\nIn Zerolend's liquidation process, when a user is liquidated and the liquidation fee is sent to the treasury, the protocol transfers the funds directly without updating the interest rate.\n\n```solidity\n// Transfer fee to treasury if it is non-zero\nif (vars.liquidationProtocolFeeAmount != 0) {\n    uint256 liquidityIndex = collateralReserve.getNormalizedIncome();\n    uint256 scaledDownLiquidationProtocolFee = vars.liquidationProtocolFeeAmount.rayDiv(liquidityIndex);\n    uint256 scaledDownUserBalance = balances[params.collateralAsset][params.position].supplyShares;\n\n    if (scaledDownLiquidationProtocolFee > scaledDownUserBalance) {\n        vars.liquidationProtocolFeeAmount = scaledDownUserBalance.rayMul(liquidityIndex);\n    }\n@audit >> transferring underlying asset out without updating interest rate first>>>>\n\n    IERC20(params.collateralAsset).safeTransfer(IPool(params.pool).factory().treasury(), vars.liquidationProtocolFeeAmount);\n}\n```\n\nAs can be seen in the code, the liquidation protocol fee is transferred to the treasury, but no interest rate update takes place **before** the transfer. This results in an incorrect liquidity rate for the next user interaction.\n\n#### Comparison with Aave:\n\nAave uses **aTokens** for transfers within the protocol, and the interest rate is updated accordingly when funds are moved, ensuring that the liquidity rate and index are always accurate. In Aave\u2019s liquidation process, the aTokens are transferred to the treasury rather than removing liquidity directly from the pool.\n\n```solidity\nvars.collateralAToken.transferOnLiquidation(\n    params.user,\n    vars.collateralAToken.RESERVE_TREASURY_ADDRESS(),\n    vars.liquidationProtocolFeeAmount\n);\n```\n\nIn Aave\u2019s implementation, the **aToken** system ensures that the liquidity and interest rates are intact based on the movement of funds and not transferring underlying assets.\n\n---\n\n### Impact\n\n- **Incorrect Share Calculation**: Deposits, withdrawals, and loans after a liquidation may use an inflated liquidity rate, resulting in **fewer shares** minted for depositors or incorrect debt calculations for borrowers.\n- **Protocol Inconsistency**: The protocol operates with an inaccurate interest rate after each liquidation, leading to potential financial discrepancies across user interactions.\n\n### PoC\n\n_No response_\n\n### Mitigation\n\nTo address this issue, the **interest rate must be updated** before transferring any liquidation protocol fees to the treasury. This ensures that the system correctly accounts for the reduction in liquidity due to the transfer. This will be my last report here before transferring funds to the treasury also a bug was discovered before transferring. kind fix also. thank you for the great opportunity to audit your code i wish zerolend the very best in the future.\n\n#### Suggested Fix:\n\nIn the liquidation logic, invoke the **`updateInterestRates`** function on the **collateral reserve** before transferring the funds to the treasury. This will ensure that the correct liquidity rate is applied to the pool before the funds are removed.\n\n##### Modified Code Example:\n\n```solidity\n\nif (vars.liquidationProtocolFeeAmount != 0) {\n    uint256 liquidityIndex = collateralReserve.getNormalizedIncome();\n    uint256 scaledDownLiquidationProtocolFee = vars.liquidationProtocolFeeAmount.rayDiv(liquidityIndex);\n    uint256 scaledDownUserBalance = balances[params.collateralAsset][params.position].supplyShares;\n\n    if (scaledDownLiquidationProtocolFee > scaledDownUserBalance) {\n        vars.liquidationProtocolFeeAmount = scaledDownUserBalance.rayMul(liquidityIndex);\n    }\n\n++   // Before transferring liquidation protocol fee to treasury, update the interest rates\n++   collateralReserve.updateInterestRates(\n++  totalSupplies,\n++  collateralReserveCache,\n++  params.collateralAsset,\n++  IPool(params.pool).getReserveFactor(),\n++  0, // No liquidity added\n++   vars.liquidationProtocolFeeAmount, // Liquidity taken during liquidation\n++  params.position,\n++ params.data.interestRateData\n++ );\n\n++ // Now, transfer fee to treasury if it is non-zero\n\n    IERC20(params.collateralAsset).safeTransfer(IPool(params.pool).factory().treasury(), vars.liquidationProtocolFeeAmount);\n}\n```\n\nIn this updated version, the interest rates are recalculated **before** the liquidation protocol fee is transferred to the treasury. This ensures that subsequent deposits, withdrawals, and loans use the correct liquidity rate and avoid discrepancies caused by an inflated index.\n\n\n\n## Discussion\n\n**nevillehuang**\n\nrequest poc\n\nSeems related to #387 in terms of root cause\n\n**sherlock-admin4**\n\nPoC requested from @Tomiwasa0\n\nRequests remaining: **14**\n\n**Tomiwasa0**\n\n1. After setting liquidationProtocolFeePercentage to 20%, 20-10% using aave's examples\n\n2.  add to addresses\n\n```solidity\n  ++   address sam = address(3);\n  ++   address dav = address(4);\n```\n\n4. PASTE AND RUN THE POC\n\n```solidity\n  function _generateLiquidationCondition() internal {\n   _mintAndApprove(alice, tokenA, mintAmountA, address(pool)); // alice 1000 tokenA\n   _mintAndApprove(sam, tokenA, mintAmountA, address(pool)); // alice 1000 tokenA\n    _mintAndApprove(bob, tokenB, mintAmountB, address(pool)); // bob 2000 tokenB\n     _mintAndApprove(dav, tokenA, mintAmountA, address(pool)); // bob 2000 tokenB\n\n    vm.startPrank(alice);\n    pool.supplySimple(address(tokenA), alice, supplyAmountA, 0); // 550 tokenA alice supply\n    vm.stopPrank();\n\n    \n    vm.startPrank(sam);\n    pool.supplySimple(address(tokenA), sam, supplyAmountA, 0); // 550 tokenA alice supply\n    vm.stopPrank();\n\n    vm.startPrank(bob);\n    pool.supplySimple(address(tokenB), bob, supplyAmountB, 0); // 750 tokenB bob supply\n    vm.stopPrank();\n\n    vm.startPrank(alice);\n    pool.borrowSimple(address(tokenB), alice, borrowAmountB, 0); // 100 tokenB alice borrow\n    vm.stopPrank();\n\n     vm.startPrank(sam);\n    pool.borrowSimple(address(tokenB), sam, borrowAmountB, 0); // 100 tokenB alice borrow\n    vm.stopPrank();\n    \n    vm.startPrank(bob);\n    pool.borrowSimple(address(tokenA), bob , 500e18, 0); // 100 tokenB alice borrow\n    vm.stopPrank();\n     // Get the current block timestamp\n        uint256 currentTime = block.timestamp;\n\n    // Set the block.timestamp to current time plus 100 seconds\n        vm.warp(currentTime + 1000);\n\n\n    assertEq(tokenB.balanceOf(alice), borrowAmountB);\n\n    oracleA.updateAnswer(0.45e8);\n  }\n\n``` \n\n**Updated Liquidation  Function:**\n\n```solidity\nfunction testLiquidationSimple2() external {\n    _generateLiquidationCondition();\n    (, uint256 totalDebtBase,,,,) = pool.getUserAccountData(alice, 0);\n\n    vm.startPrank(bob);\n    // vm.expectEmit(true, true, true, false);\n    // emit PoolEventsLib.LiquidationCall(address(tokenA), address(tokenB), pos, 0, 0, bob);\n    pool.liquidateSimple(address(tokenA), address(tokenB), pos, 100 ether);\n\n    vm.stopPrank();\n\n    (, uint256 totalDebtBaseNew,,,,) = pool.getUserAccountData(alice, 0);\n\n    assertTrue(totalDebtBase > totalDebtBaseNew);\n    \n    // Get the current block timestamp\n    uint256 currentTime3 = block.timestamp;\n\n    // Set the block.timestamp to current time plus 100 seconds\n    vm.warp(currentTime3 + 500);\n\n    vm.startPrank(dav);\n    pool.supplySimple(address(tokenA), dav, 100e18, 0); // 550 tokenA alice supply\n    vm.stopPrank();\n   \n    assertEq(pool.getBalanceRaw(address(tokenA), dav, 0).supplyShares, 99999784100498438999);\n}\n```\n\n\nBefore Updating the index with Amount minted to tresury\ndav got - 99999784100498438999;\nAfter update - 99999783033155331339,\n\n\n```solidity\nSuite result: FAILED. 0 passed; 1 failed; 0 skipped; finished in 67.39ms (15.32ms CPU time)\n\nRan 1 test suite in 2.36s (67.39ms CPU time): 0 tests passed, 1 failed, 0 skipped (1 total tests)\n\nFailing tests:\nEncountered 1 failing test in test/forge/core/pool/PoolLiquidationTests.t.sol:PoolLiquidationTest\n[FAIL. Reason: assertion failed: 99999783033155331339 != 99999784100498438999] testLiquidationSimple1() (gas: 1610672)\n```\n\n5. Other points are stated in issue 387\n\n\n**0xSpearmint**\n\nThis issue is low severity. It does not satisfy the criteria for medium.\n\nAs shown by the POC, the difference in shares is 0.00000106% which is not large enough (0.01%) to be medium severity.\n\n\n\n**cvetanovv**\n\nI agree with @0xSpearmint. This issue does not meet the criteria for Medium severity:\n\n> Causes a loss of funds but requires certain external conditions or specific states, or a loss is highly constrained. The loss of the affected party must exceed 0.01% and 10 USD.\n\nI'm planning to invalidate the issue.\n\n**Tomiwasa0**\n\n@cvetanovv  , \n\n---\nTo get the full impact of this kindly apply the appropriate fix to the bugs discovered in the liquidation function issue 473 and others, this creates a scenario also almost similar to issue 199 attacker get free  funds, \n\n\nIn evaluating the current system's functionality, issue 91 identified seven significant impacts resulting from improper handling, specifically regarding the liquidity and collateral management mechanisms:\n\n1. **Incorrect Withdrawals**: The amount withdrawn is consistently 1% of the liquidated amount, which deviates from expected behavior.\n  \n2. **Test Validity**: The test scenario I provided demonstrates the validity of the concern, although I was unable to use an appropriate timeframe due to the Chainlink timestamp check. To ensure accuracy, I strongly recommend both parties rerun the scenario with the following conditions:\n   - Funds are borrowed and remain unpaid after 3 to 6 months.\n   - The collateral value drops, and the user is subsequently liquidated.\n\n3. **Systematic Impact**: As stated in issue 91, testing across all relevant functions reveals that this has a distinct impact on subsequent function calls, altering the expected outputs.\n\n4. **Minting of Free Shares**: By not considering other influencing factors, the current setup inadvertently allows users to mint free shares. These shares can then be converted back to the original amount, creating an imbalance. \n\n5. **Collateral Decline Over Time**: The decline in collateral value over time affects the Liquidity in the pool, further complicating the issue. The test case clearly illustrates how the system's behavior changes in these scenarios. creates DOS vulnerability like issue 488 and 375.\n\n6. **Use of New Inputs**: By running the system using the new inputs provided, you will see the exact impact referenced by spearmint. This highlights the need for a comprehensive review of the mechanics involved.\n\n---\n\n\n\n**cvetanovv**\n\n@Tomiwasa0 I will agree with your comment and leave this issue as is.",
+    "contest_id": "466",
+    "contest_link": "https://app.sherlock.xyz/audits/contests/466",
+    "contest_prize_txt": "86000 USDC",
+    "finders_count": 7,
+    "firm_logo_square": "sherlock_square.png",
+    "firm_name": "Sherlock",
+    "general_score": 0,
+    "github_link": "https://github.com/sherlock-audit/2024-06-new-scope-judging/issues/401",
+    "id": "41829",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "dany.armstrong90"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "trachev"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "almurhasan"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ether\\_sky"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "A2-security"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "nfmelendez"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Bigsam"
+        }
+      }
+    ],
+    "issues_issuetagscore": [],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "1602",
+    "protocol_name": "ZeroLend One",
+    "protocols_protocol": {
+      "name": "ZeroLend One",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Lending"
+          },
+          "score": 93227.69400016124
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Oracle"
+          },
+          "score": 92.1
+        }
+      ]
+    },
+    "quality_score": 0,
+    "read": false,
+    "report_date": {},
+    "slug": "m-8-liquidation-fails-to-update-the-interest-rate-when-liquidation-funds-are-sent-to-the-treasury-thus-the-next-user-uses-an-inflated-index-sherlock-zerolend-one-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "",
+    "summary": "\nThe Zerolend liquidation process has a bug where the interest rate is not updated before transferring liquidation funds to the treasury. This leads to an inflated index being used by the next user, resulting in incorrect share calculations and potential financial discrepancies. The root cause of the bug is the failure to update the interest rate before transferring funds, which is necessary to maintain the correct liquidity rate. A similar issue has been found in the withdrawal function as well. A suggested fix is to update the interest rate before transferring the funds, similar to how Aave handles it. This issue has a low severity as the difference in shares is only 0.00000106%, which does not meet the criteria for a medium severity issue. However, it is recommended to apply the appropriate fix to other bugs discovered in the liquidation function to prevent further issues and potential vulnerabilities. ",
+    "title": "M-8: Liquidation fails to update the interest Rate when liquidation funds are sent to the treasury thus the next user uses an inflated index"
+  },
+  "generated_at": "2026-02-27T18:10:28.500619+00:00"
+}

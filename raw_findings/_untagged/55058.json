@@ -1,0 +1,64 @@
+{
+  "error": "Categorization LLM call failed: litellm.Timeout: Timeout Error: DeepseekException - litellm.Timeout: Connection timed out after 600.0 seconds.",
+  "finding": {
+    "auditfirm_id": "6",
+    "auditfirms_auditfirm": {
+      "logo_square": "spearbit_square.png",
+      "name": "Spearbit"
+    },
+    "bookmarked": false,
+    "content": "## Vulnerability Report\n\n## Severity\n**Medium Risk**\n\n## Context\n**File:** RedemptionPool.sol  \n**Lines:** L71-L72\n\n## Description\nIn the `RedemptionPool` contract, the following code determines how many receipt tokens should be burned when a redemption request is partially fulfilled using the available assets (`remainingAssets`):\n\n```solidity\nreceiptToBurn = remainingAssets.divWadDown(_convertReceiptToAssetRatio);\nuint96 newReceiptAmount = request.amount - uint96(receiptToBurn);\n```\n\nThe variable `_convertReceiptToAssetRatio` is a fixed-point number that defines the conversion rate between receipt tokens and underlying assets, typically with 6 decimal places of precision if the underlying asset is USDC, which has just 6 decimals instead of 18. The function `divWadDown` performs fixed-point division and rounds the result downward, which introduces a subtle but significant issue: the calculated `receiptToBurn` is slightly less than the exact amount that should correspond to the assets being used. As a result, `newReceiptAmount`, which represents the remaining unfunded portion of the redemption request, becomes slightly higher than it should be.\n\nTo illustrate, imagine the contract has 10,000 units of remaining assets available to fund a redemption request. If `_convertReceiptToAssetRatio` is 1 (for simplicity), the precise calculation of `receiptToBurn` should be 10,000 receipt tokens. However, because `divWadDown` rounds down, any fractional component in the real division is discarded, potentially resulting in `receiptToBurn` being 9,999 instead. This means the protocol burns 9,999 receipt tokens for 10,000 assets, leaving the remaining request amount overstated by 1 unit. \n\nThis small discrepancy accumulates each time the queue partially funds a redemption, inflating the user's pending claims by more than they truly deserve. Under extreme conditions (e.g., a large deposit ratio and repeated partial fills), an attacker could exploit this rounding gap to gain free receipt tokens or drain additional assets from the protocol. Although this is less severe for 6-decimal assets like USDC (as `_convertReceiptToAssetRatio` will return a 6 decimal precision integer), 18-decimal assets such as WETH or DAI make the attack more feasible due to larger precision.\n\n## Recommendation\nTo address this vulnerability, the calculation of `receiptToBurn` should be modified to round up instead of down, ensuring that the protocol burns at least the exact number of receipt tokens corresponding to the assets used, or slightly more. This change prevents the under-burning of receipt tokens and eliminates the accumulation of precision loss that an attacker could exploit. The recommended adjustment is to simply replace `divWadDown` with `divWadUp`.\n\n## Additional Information\n**infiniFi:** Fixed in 2d84c51.  \n**Spearbit:** Fix verified.",
+    "contest_id": "",
+    "contest_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/InfiniFi-Spearbit-Security-Review-March-2025.pdf",
+    "contest_prize_txt": "",
+    "finders_count": 4,
+    "firm_logo_square": "spearbit_square.png",
+    "firm_name": "Spearbit",
+    "general_score": 0,
+    "github_link": "",
+    "id": "55058",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "R0bert"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Slowfi"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Jonatas Martins"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Noah Marconi"
+        }
+      }
+    ],
+    "issues_issuetagscore": [],
+    "kind": "PDF",
+    "pdf_link": "https://solodit-bucket.s3.amazonaws.com/storage/reports/spearbit/InfiniFi-Spearbit-Security-Review-March-2025.pdf",
+    "pdf_page_from": 15,
+    "protocol_id": "2853",
+    "protocol_name": "infiniFi contracts",
+    "protocols_protocol": {
+      "name": "infiniFi contracts",
+      "protocols_protocolcategoryscore": []
+    },
+    "quality_score": 0,
+    "read": false,
+    "report_date": {},
+    "slug": "rounding-error-in-partial-funding-burns-fewer-receipt-tokens-than-consumed-assets-spearbit-none-infinifi-contracts-pdf",
+    "source_link": "https://github.com/spearbit/portfolio/blob/master/pdfs/InfiniFi-Spearbit-Security-Review-March-2025.pdf",
+    "sponsor_link": "",
+    "sponsor_name": null,
+    "summary": "\nThis bug report highlights a vulnerability in the `RedemptionPool` contract which can lead to an attacker gaining additional assets or tokens. The issue lies in the calculation of `receiptToBurn` which is rounded down instead of up, resulting in a small discrepancy each time a redemption request is partially fulfilled. This can accumulate and allow an attacker to exploit the system. The recommended solution is to modify the calculation to round up instead. This has been fixed in the latest version of the contract.",
+    "title": "Rounding error in partial funding burns fewer receipt tokens than consumed assets"
+  },
+  "generated_at": "2026-02-27T09:09:15.530246+00:00"
+}

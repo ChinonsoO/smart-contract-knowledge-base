@@ -1,0 +1,101 @@
+{
+  "error": "Categorization LLM call failed: litellm.APIConnectionError: APIConnectionError: DeepseekException - Invalid response object Traceback (most recent call last):\n  File \"/home/chino/SmartContractAgentsProjects/HEIMDALLR/venv/lib/python3.12/site-packages/litellm/litellm_core_utils/llm_response_utils/convert_dict_to_response.py\", line 510, in convert_to_model_response_object\n    raise Exception(\"Error in response object format\")\nException: Error in response object format\n\n\nreceived_args={'response_object': None, 'model_response_object': ModelResponse(id='chatcmpl-7482c10a-48dd-41e2-a6a1-a9d918b01ebb', created=1772217547, model=None, object='chat.completion', system_fingerprint=None, choices=[Choices(finish_reason='stop', index=0, message=Message(content=None, role='assistant', tool_calls=None, function_call=None, provider_specific_fields=None))], usage=Usage(completion_tokens=0, prompt_tokens=0, total_tokens=0, completion_tokens_details=None, prompt_tokens_details=None)), 'response_type': 'completion', 'stream': False, 'start_time': None, 'end_time': None, 'hidden_params': {'headers': {'content-type': 'application/json', 'transfer-encoding': 'chunked', 'connection': 'keep-alive', 'date': 'Fri, 27 Feb 2026 18:39:08 GMT', 'server': 'elb', 'content-encoding': 'gzip', 'vary': 'origin, access-control-request-method, access-control-request-headers', 'access-control-allow-credentials': 'true', 'x-ds-trace-id': '75da8e0ef77fc021778d48848a616959', 'strict-transport-security': 'max-age=31536000; includeSubDomains; preload', 'x-content-type-options': 'nosniff', 'x-cache': 'Miss from cloudfront', 'via': '1.1 2ced8aa6f1e86ef142188592abc2b142.cloudfront.net (CloudFront)', 'x-amz-cf-pop': 'YVR52-P1', 'x-amz-cf-id': 'mOd6RE5nkd1sHz4xwXjkwBMneTpC2n-MZYgZyMbLC62YuwBhFlmDzg=='}, 'additional_headers': {'llm_provider-content-type': 'application/json', 'llm_provider-transfer-encoding': 'chunked', 'llm_provider-connection': 'keep-alive', 'llm_provider-date': 'Fri, 27 Feb 2026 18:39:08 GMT', 'llm_provider-server': 'elb', 'llm_provider-content-encoding': 'gzip', 'llm_provider-vary': 'origin, access-control-request-method, access-control-request-headers', 'llm_provider-access-control-allow-credentials': 'true', 'llm_provider-x-ds-trace-id': '75da8e0ef77fc021778d48848a616959', 'llm_provider-strict-transport-security': 'max-age=31536000; includeSubDomains; preload', 'llm_provider-x-content-type-options': 'nosniff', 'llm_provider-x-cache': 'Miss from cloudfront', 'llm_provider-via': '1.1 2ced8aa6f1e86ef142188592abc2b142.cloudfront.net (CloudFront)', 'llm_provider-x-amz-cf-pop': 'YVR52-P1', 'llm_provider-x-amz-cf-id': 'mOd6RE5nkd1sHz4xwXjkwBMneTpC2n-MZYgZyMbLC62YuwBhFlmDzg=='}}, '_response_headers': {'content-type': 'application/json', 'transfer-encoding': 'chunked', 'connection': 'keep-alive', 'date': 'Fri, 27 Feb 2026 18:39:08 GMT', 'server': 'elb', 'content-encoding': 'gzip', 'vary': 'origin, access-control-request-method, access-control-request-headers', 'access-control-allow-credentials': 'true', 'x-ds-trace-id': '75da8e0ef77fc021778d48848a616959', 'strict-transport-security': 'max-age=31536000; includeSubDomains; preload', 'x-content-type-options': 'nosniff', 'x-cache': 'Miss from cloudfront', 'via': '1.1 2ced8aa6f1e86ef142188592abc2b142.cloudfront.net (CloudFront)', 'x-amz-cf-pop': 'YVR52-P1', 'x-amz-cf-id': 'mOd6RE5nkd1sHz4xwXjkwBMneTpC2n-MZYgZyMbLC62YuwBhFlmDzg=='}, 'convert_tool_call_to_json_mode': None}",
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\n### Impact\n\nThe `required_validators` in `SettlementSignatureVerifier` is not updated when updating `BaseSettlement`'s. This results in either fewer or more signatures being required when verified.\n\n### Proof of Concept\n\nThe functions `BaseSettlement.add_validator` and `BaseSettlement.remove_validator` in the BaseSettlement contract also update the validators of the SignatureVerifier contract. However, the function `BaseSettlement.set_required_validators_num` does not call `SettlementSignatureVerifier.set_required_validators_num`. Therefore, the number of required validator signatures will not be set.\n\n```solidity\nfunction set_required_validators_num(\n    uint256 _required_validators\n) external onlyRole(MANAGER_ROLE) {\n    uint256 old = required_validators;\n    required_validators = _required_validators;\n    emit RequiredValidatorsChanged(msg.sender, old, required_validators);\n}\n```\n\nThis is the PoC. You can add it to `solidity/settlement/test/ChakraSettlement.ts` and run it.\n\n```jsx\nit('PoC set_required_validators_num', async () => {\n    const { settlmentInstance, verifierInstance, manager } = await loadFixture(deploySettlementFixture)\n    await settlmentInstance.connect(manager).set_required_validators_num(3);\n\n    expect(await settlmentInstance.required_validators()).to.equal(3);\n    expect(await verifierInstance.required_validators()).to.equal(2); // does not changed\n});\n```\n\n### Recommended Mitigation Steps\n\nCall `SettlementSignatureVerifier.set_required_validators_num` at `BaseSettlement.set_required_validators_num` .\n\n```diff\nfunction set_required_validators_num(\n    uint256 _required_validators\n) external onlyRole(MANAGER_ROLE) {\n+   signature_verifier.set_required_validators_num(_required_validators);\n    uint256 old = required_validators;\n    required_validators = _required_validators;\n    emit RequiredValidatorsChanged(msg.sender, old, required_validators);\n}\n```\n\n**[pidb (Chakra) disputed](https://github.com/code-423n4/2024-08-chakra-findings/issues/8#event-14333111521)**\n\n**[0xsomeone (judge) commented](https://github.com/code-423n4/2024-08-chakra-findings/issues/8#issuecomment-2435312947):**\n > The Warden and its duplicates have outlined how the `BaseSettlement::set_required_validators_num` function fails to take effect as expected, causing it to be ineffectual in relation to the actual signature validation performed within the `SettlementSignatureVerifier` contract.\n> \n> I believe a medium-risk rating is appropriate given that functionality of the system is missing but no exploitable attack path has been defined.\n\n\n***\n\n",
+    "contest_id": "432",
+    "contest_link": "https://code4rena.com/reports/2024-08-chakra",
+    "contest_prize_txt": "60000",
+    "finders_count": 10,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 0,
+    "github_link": "https://github.com/code-423n4/2024-08-chakra-findings/issues/8",
+    "id": "49159",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "klau5"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "rbserver"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "gesha17"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Draiakoo"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "jesjupyter"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "SBSecurity"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xNirix"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Breeje"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0x37"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Topmark"
+        }
+      }
+    ],
+    "issues_issuetagscore": [],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "1722",
+    "protocol_name": "Chakra",
+    "protocols_protocol": {
+      "name": "Chakra",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Cross Chain"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 0,
+    "read": false,
+    "report_date": {},
+    "slug": "m-12-settlementsignatureverifiers-required_validators-is-not-updated-resulting-in-a-low-or-high-number-of-signatures-being-required-code4rena-chakra-chakra-git",
+    "source_link": "https://code4rena.com/reports/2024-08-chakra",
+    "sponsor_link": "",
+    "sponsor_name": "Chakra",
+    "summary": "\nThe bug report discusses an issue with the `required_validators` in the `SettlementSignatureVerifier` contract. This issue occurs when the `BaseSettlement` contract is updated, resulting in either too few or too many required signatures when verified. The report provides a proof of concept and recommended mitigation steps, which involve calling the `SettlementSignatureVerifier.set_required_validators_num` function at the `BaseSettlement.set_required_validators_num` function. The bug has been disputed and a medium-risk rating has been suggested, as the functionality of the system is affected but there is no known way to exploit the issue.",
+    "title": "[M-12] SettlementSignatureVerifier's `required_validators` is not updated, resulting in a low or high number of signatures being required"
+  },
+  "generated_at": "2026-02-27T18:40:04.784731+00:00"
+}

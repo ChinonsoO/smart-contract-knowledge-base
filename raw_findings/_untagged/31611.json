@@ -1,0 +1,49 @@
+{
+  "error": "Categorization LLM call failed: litellm.InternalServerError: InternalServerError: DeepseekException - Server disconnected without sending a response.",
+  "finding": {
+    "auditfirm_id": "16",
+    "auditfirms_auditfirm": {
+      "logo_square": "Pashov_square.png",
+      "name": "Pashov Audit Group"
+    },
+    "bookmarked": false,
+    "content": "**Severity**\n\n**Impact:** High, multiplier of a certain user can be permanently kept at 1 at the will of an attacker, which lowers the user's reward multiple times\n\n**Likelihood:** Medium, there is no direct benefit for the attacker to perform it, however, there are no preconditions\n\n**Description**\n\nMultiplier must be reset in several situations in `SMRewardDistributor.sol`:\n\n```solidity\n        if (prevPosition == 0 || newPosition <= prevPosition) {\n            // Removed stake, started cooldown or staked for the first time - need to reset reward multiplier\n            if (newPosition != 0) {\n                /**\n                 * Partial removal, cooldown or first stake - reset multiplier to 1\n                 * Rationale:\n                 * - If prevPosition == 0, it's the first time the user has staked, naturally they start at 1\n                 * - If newPosition < prevPosition, the user has removed some or all of their stake, and the multiplier\n                 *   is meant to encourage stakers to keep their tokens staked, so we reset the multiplier to 1\n@>               * - If newPosition == prevPosition, the user has started their cooldown period, and to avoid gaming\n                 *   the system by always remaining in either the cooldown or unstake period, we reset the multiplier\n                 */\n                _multiplierStartTimeByUser[user][market] = block.timestamp;\n            } else {\n                // Full removal - set multiplier to 0 until the user stakes again\n                delete _multiplierStartTimeByUser[user][market];\n            }\n```\n\nHowever condition `newPosition == prevPosition` can be triggered not only on cooldown, but in 2 additional situations:\n\n1. Zero transfer to `destination` address resets multiplier to 1 of `destination` user. Which introduces griefing.\n2. User transferring tokens to himself will reset the multiplier, however, naturally, he didn't adjust the position and the multiplier should remain the same.\n\n**Recommendations**\n\nRemove `=` from condition, instead use flag `isStartCooldown()` and set it to true in function `cooldown()`\n\n```diff\n-   function updatePosition(address market, address user) external virtual override {\n+   function updatePosition(address market, address user, bytes calldata data) external virtual override {\n+   bool isStartCooldown = abi.decode(data, (bool));\n        ...\n-       if (prevPosition == 0 || newPosition <= prevPosition) {\n+       if (prevPosition == 0 || newPosition < prevPosition) {\n            // Removed stake, started cooldown or staked for the first time - need to reset reward multiplier\n            if (newPosition != 0) {\n                /**\n                 * Partial removal, cooldown or first stake - reset multiplier to 1\n                 * Rationale:\n                 * - If prevPosition == 0, it's the first time the user has staked, naturally they start at 1\n                 * - If newPosition < prevPosition, the user has removed some or all of their stake, and the multiplier\n                 *   is meant to encourage stakers to keep their tokens staked, so we reset the multiplier to 1\n                 * - If newPosition == prevPosition, the user has started their cooldown period, and to avoid gaming\n                 *   the system by always remaining in either the cooldown or unstake period, we reset the multiplier\n                 */\n                _multiplierStartTimeByUser[user][market] = block.timestamp;\n            } else {\n                // Full removal - set multiplier to 0 until the user stakes again\n                delete _multiplierStartTimeByUser[user][market];\n            }\n+       } else if (isStartCooldown) {\n+           _multiplierStartTimeByUser[user][market] = block.timestamp;\n        } else {\n            /**\n             * User added to their existing stake - need to update multiplier start time\n             * Rationale:\n             * - To prevent users from gaming the system by staked a small amount early to start the multiplier and\n             *   then staked a large amount once their multiplier is very high in order to claim a large reward.\n             * - We shift the start time of the multiplier forward by an amount proportional to the ratio of the\n             *   increase in stake, i.e., `newPosition - prevPosition`, to the new position. By shifting the start\n             *   time forward we reduce the multiplier proportionally in a way that strongly disincentivizes this\n             *   bad behavior while limiting the impact on users who are genuinely increasing their stake.\n             */\n            _multiplierStartTimeByUser[user][market] += (block.timestamp - _multiplierStartTimeByUser[user][market]).mul(\n                (newPosition - prevPosition).div(newPosition)\n            );\n        }\n...\n    }\n```",
+    "contest_id": "",
+    "contest_link": "",
+    "contest_prize_txt": "",
+    "finders_count": 1,
+    "firm_logo_square": "Pashov_square.png",
+    "firm_name": "Pashov Audit Group",
+    "general_score": 0,
+    "github_link": "",
+    "id": "31611",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Pashov Audit Group"
+        }
+      }
+    ],
+    "issues_issuetagscore": [],
+    "kind": "MARKDOWN",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "1395",
+    "protocol_name": "Increment",
+    "protocols_protocol": {
+      "name": "Increment",
+      "protocols_protocolcategoryscore": []
+    },
+    "quality_score": 0,
+    "read": false,
+    "report_date": {},
+    "slug": "h-04-griefer-can-reset-users-multiplier-to-1-pashov-none-increment-markdown",
+    "source_link": "https://github.com/pashov/audits/blob/master/team/md/Increment-security-review.md",
+    "sponsor_link": "",
+    "sponsor_name": null,
+    "summary": "\nThis bug report discusses a vulnerability in the `SMRewardDistributor.sol` code, which can result in a user's reward multiplier being permanently set to 1. This can be exploited by an attacker, causing the user to receive lower rewards multiple times. The likelihood of this happening is medium, as there are no preconditions for the attack, but there is no direct benefit for the attacker. The report suggests removing the `=` from a certain condition and using a flag instead to prevent this vulnerability. ",
+    "title": "[H-04] Griefer can reset users' multiplier to 1"
+  },
+  "generated_at": "2026-02-28T10:35:13.801539+00:00"
+}

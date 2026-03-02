@@ -1,0 +1,49 @@
+{
+  "error": "Categorization LLM call failed: litellm.Timeout: Timeout Error: DeepseekException - litellm.Timeout: Connection timed out after 600.0 seconds.",
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\n<https://github.com/code-423n4/2023-11-zetachain/blob/b237708ed5e86f12c4bddabddfd42f001e81941a/repos/protocol-contracts/contracts/evm/tools/ZetaTokenConsumerUniV3.strategy.sol#L98-L122> \n\n<https://github.com/code-423n4/2023-11-zetachain/blob/b237708ed5e86f12c4bddabddfd42f001e81941a/repos/protocol-contracts/contracts/evm/tools/ZetaTokenConsumerUniV3.strategy.sol#L158-L182>\n\nUser use the `ZetaTokenConsumerUniV3.sol` to get the zeta tokens. Either through ETH or through other ERC20 tokens.\nOne of the most important tokens in Defi today is the WETH token, all swaps in the codebase to/from ZETA are routed through the ZETA/WETH pool. However this contact, as well as the `ZetaTokenConsumerPancakeV3` and the `ZetaTokenConsumerTrident` do not permit users to swap WETH directly to ZETA.\nThis is because of an oversight in the swap function that require the existence of a WETH/WETH pool.\nAs seen below, when the input/output token is WETH, the function will revert:\n\n```solidity\n function getZetaFromToken(\n        address destinationAddress,\n        uint256 minAmountOut,\n        address inputToken,\n        uint256 inputTokenAmount\n    ) external override returns (uint256) {\n        if (destinationAddress == address(0) || inputToken == address(0)) revert ZetaCommonErrors.InvalidAddress();\n        if (inputTokenAmount == 0) revert InputCantBeZero();\n\n        IERC20(inputToken).safeTransferFrom(msg.sender, address(this), inputTokenAmount);\n        IERC20(inputToken).safeApprove(address(uniswapV3Router), inputTokenAmount);\n\n        ISwapRouter.ExactInputParams memory params = ISwapRouter.ExactInputParams({\n            deadline: block.timestamp + MAX_DEADLINE,\n            path: abi.encodePacked(inputToken, tokenPoolFee, WETH9Address, zetaPoolFee, zetaToken),\n            recipient: destinationAddress,\n            amountIn: inputTokenAmount,\n            amountOutMinimum: minAmountOut\n        });\n```\n\n### Proof of Concept\n\nFrom the [Pancake V3 factory](https://github.com/pancakeswap/pancake-smart-contracts/blob/d8f55093a43a7e8913f7730cfff3589a46f5c014/projects/exchange-protocol/contracts/PancakeFactory.sol#L27) and [Uni V3 factory](https://github.com/Uniswap/v3-core/blob/d8b1c635c275d2a9450bd6a78f3fa2484fef73eb/contracts/UniswapV3Factory.sol#L34-L40) contracts, it is evident that pools cannot be created for a token with itself. Therefore users cannot swap WETH to WETH thereby breaking the path needed to swap WETH to Zeta or vice versa.\nIn the code base, the issue is present:\n\n*   <https://github.com/code-423n4/2023-11-zetachain/blob/b237708ed5e86f12c4bddabddfd42f001e81941a/repos/protocol-contracts/contracts/evm/tools/ZetaTokenConsumerPancakeV3.strategy.sol#L138-L145>\n*   <https://github.com/code-423n4/2023-11-zetachain/blob/b237708ed5e86f12c4bddabddfd42f001e81941a/repos/protocol-contracts/contracts/evm/tools/ZetaTokenConsumerPancakeV3.strategy.sol#L195-L203>\n*   <https://github.com/code-423n4/2023-11-zetachain/blob/b237708ed5e86f12c4bddabddfd42f001e81941a/repos/protocol-contracts/contracts/evm/tools/ZetaTokenConsumerTrident.strategy.sol#L111-L128>\n*   <https://github.com/code-423n4/2023-11-zetachain/blob/b237708ed5e86f12c4bddabddfd42f001e81941a/repos/protocol-contracts/contracts/evm/tools/ZetaTokenConsumerTrident.strategy.sol#L178-L197>\n*   <https://github.com/code-423n4/2023-11-zetachain/blob/b237708ed5e86f12c4bddabddfd42f001e81941a/repos/protocol-contracts/contracts/evm/tools/ZetaTokenConsumerUniV3.strategy.sol#L110-L118>\n*   <https://github.com/code-423n4/2023-11-zetachain/blob/b237708ed5e86f12c4bddabddfd42f001e81941a/repos/protocol-contracts/contracts/evm/tools/ZetaTokenConsumerUniV3.strategy.sol#L170-L178>\n\n### Recommended Mitigation Steps\n\nImplement a check to see if the input/output token is WETH, if so, perform the swap directly between WETH and ZETA without a second swap.\n\n**[josephdara (Warden) commented](https://github.com/code-423n4/2023-11-zetachain-findings/issues/422#issuecomment-1889615122):**\n > All references stated in the POC section are lines of code in the codebase within scope that require a WETH/WETH pool. \n> \n> When the Input token is WETH, it attempts to first swap to WETH, then to ZETA. \n> When the output token is WETH, it first swaps ZETA to WETH, then attempts swapping WETH to WETH. \n> \n> This was explained above with all the points that this happened listed in the POC section.\n\n**[0xean (Judge) commented](https://github.com/code-423n4/2023-11-zetachain-findings/issues/422#issuecomment-1892340182):**\n > More evidence would certainly have been welcomed, but I follow the wardens belief that this would cause an issue when attempting to call `getZetaFromToken()` and the input is WETH.\n\n**[lumtis (ZetaChain) confirmed](https://github.com/code-423n4/2023-11-zetachain-findings/issues/422#issuecomment-1896284626)**\n\n***\n\n",
+    "contest_id": "304",
+    "contest_link": "https://code4rena.com/reports/2023-11-zetachain",
+    "contest_prize_txt": "150000",
+    "finders_count": 1,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 0,
+    "github_link": "https://github.com/code-423n4/2023-11-zetachain-findings/issues/422",
+    "id": "36938",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Josephdara\\_0xTiwa"
+        }
+      }
+    ],
+    "issues_issuetagscore": [],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "1147",
+    "protocol_name": "ZetaChain",
+    "protocols_protocol": {
+      "name": "ZetaChain",
+      "protocols_protocolcategoryscore": []
+    },
+    "quality_score": 0,
+    "read": false,
+    "report_date": {},
+    "slug": "m-09-direct-weth-swap-fails-due-to-incompatibility-with-zetatokenconsumeruniv3-zetatokenconsumerpancakev3-code4rena-zetachain-zetachain-git",
+    "source_link": "https://code4rena.com/reports/2023-11-zetachain",
+    "sponsor_link": "",
+    "sponsor_name": "ZetaChain",
+    "summary": "\nThe bug report discusses an issue with the `ZetaTokenConsumerUniV3.sol` contract that prevents users from swapping WETH directly to ZETA tokens. This is because the contract requires the existence of a WETH/WETH pool, but such pools cannot be created for a token with itself. This means that users cannot swap WETH to WETH, which is necessary for swapping to ZETA. The report recommends implementing a check to directly swap between WETH and ZETA without a second swap. The evidence for this issue can be seen in various lines of code within the codebase. The team behind ZetaChain has confirmed this issue and it has been acknowledged by the judges. ",
+    "title": "[M-09] Direct WETH swap fails due to incompatibility with ``ZetaTokenConsumerUniV3`` & ``ZetaTokenConsumerPancakeV3``"
+  },
+  "generated_at": "2026-02-28T16:24:03.576134+00:00"
+}

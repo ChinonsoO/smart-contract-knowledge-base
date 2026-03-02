@@ -1,0 +1,94 @@
+{
+  "error": "Categorization LLM call failed: litellm.Timeout: Timeout Error: DeepseekException - litellm.Timeout: Connection timed out after 600.0 seconds.",
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\n\n`swap/UDA.sol` [# L38](https://github.com/eubarah/gardenkey/blob/main/evm/src/swap/UDA.sol/# L38)\n\n### Finding description\n\nThe `UniqueDepositAddress.initialize()` function at line 38 ignores the return value of `ERC20.approve()`:\n```\n\nfunction initialize() public initializer {\n    // ... parameter extraction ...\n\n    HTLC(_addressHTLC).token().approve(_addressHTLC, amount);  // \u274c Return value ignored\n\n    HTLC(_addressHTLC).initiateOnBehalf(\n        refundAddress, redeemer, timelock, amount, secretHash, destinationData\n    );\n}\n```\n\n### Root Cause\n\nNon-standard ERC20 tokens (USDT, BNB, etc.) return false instead of reverting when `approve()` fails. The current implementation does not verify this return value, allowing execution to continue even when approval fails.\n\n### Impact\n\nWhen a user deposits tokens into the UDA and `approve()` silently fails:\n\n1. The contract marks itself as initialized.\n2. The allowance remains at `0`.\n3. `initiateOnBehalf()` executes but HTLC cannot transfer tokens.\n4. User funds become permanently locked with no recovery mechanism.\n\n### Recommended mitigation steps\n\nThe contract already imports SafeERC20 but doesn\u2019t use it for the critical `approve()` call. Apply one of these fixes:\n```\n\nfunction initialize() public initializer {\n    // ... parameter extraction ...\n\n    //  Use SafeERC20 that's already imported\n    IERC20(HTLC(_addressHTLC).token()).safeApprove(_addressHTLC, amount);\n\n    HTLC(_addressHTLC).initiateOnBehalf(\n        refundAddress, redeemer, timelock, amount, secretHash, destinationData\n    );\n}\n```\n\nThis fix is recommended as it provides comprehensive protection against all ERC20 edge cases and maintains consistency with the contract\u2019s existing use of SafeERC20 in the `recover()` functions (lines 59, 106).\n\n### Proof of Concept\n\nThis PoC demonstrates how the unchecked `approve()` return value leads to permanent fund loss with non-standard ERC20 tokens like USDT.\n\n[View detailed Proof of Concept](https://code4rena.com/audits/2025-11-garden/submissions/S-9)\n\n**Running the PoC:**\n\n1. Navigate to project root: `cd evm/`\n2. Install dependencies (if needed): `forge install foundry-rs/forge-std --no-commit`\n3. Run the complete exploit: `forge test --match-contract ApproveVulnerabilityPOC -vvv`\n4. Run with detailed traces: `forge test --match-test testPOC_ApproveFailsSilently -vvvv`\n\n### Expected Output\n\n**EXPLOIT: Complete Fund Loss**\n\n1. User deposited: 10000 USDT\n\n   * UDA Balance: 10000000000\n   * Allowance: 0\n2. USDT `approve()` will return false (real USDT behavior)\n3. Calling `initialize()...`\n\n   * `initialize()` completed: SUCCESS\n   * Contract initialized: true\n   * Allowance after init: 0\n4. VULNERABILITY CONFIRMED:\n\n   * `initialize()` succeeded\n   * But allowance = 0 (approve failed silently)\n   * Contract marked as initialized\n5. Attempting to withdraw funds\u2026\n\n   * Withdrawal FAILED: Insufficient allowance\n\n**RESULT: 10,000 USDT PERMANENTLY LOCKED**\n\n* Final UDA Balance: 10000 USDT\n* User Loss: `$10,000` USD\n\n**Trace Analysis (with `-vvvv`):**\n```\n\n[37060] VulnerableUDA::initialize()\n  \u251c\u2500 [549] MockUSDT::balanceOf(VulnerableUDA)\n  \u2502   \u2514\u2500 \u2190 10000000000\n  \u251c\u2500 [573] MockUSDT::approve(MockHTLC, 10000000000)\n  \u2502   \u2514\u2500 \u2190 false  \u26a0\ufe0f RETURNS FALSE - NOT DETECTED!\n  \u2514\u2500 \u2190 [Stop]  \u274c Continues execution despite failure\n\n[31720] MockHTLC::withdrawFromUDA(VulnerableUDA, 10000000000)\n  \u251c\u2500 [2805] MockUSDT::transferFrom(VulnerableUDA, user, 10000000000)\n  \u2502   \u2514\u2500 \u2190 revert: Insufficient allowance  \u274c FUNDS LOCKED\n  \u2514\u2500 \u2190 revert: Insufficient allowance\n```\n\n**Key Evidence:**\n\n* `approve()` returns false but no revert occurs.\n* Allowance remains 0: Despite \u201csuccessful\u201d initialization.\n* Withdrawal fails: HTLC cannot access funds.\n* No recovery: Contract marked as initialized, blocking re-initialization.\n\nThis PoC conclusively demonstrates that 10,000 USDT (`$10,000` USD) becomes permanently locked due to the unchecked return value at line 38 of UDA.sol.\n\n---\n\n",
+    "contest_id": "522",
+    "contest_link": "https://code4rena.com/reports/2025-11-garden",
+    "contest_prize_txt": "37500",
+    "finders_count": 10,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 5,
+    "github_link": "https://code4rena.com/audits/2025-11-garden/submissions/F-14",
+    "id": "64933",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "rox\\_k"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xFBI"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "topenga"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "barah"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xDemon"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xGutzzz"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "makarov"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "holtzzx"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "fullstop"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "NexusAudits"
+        }
+      }
+    ],
+    "issues_issuetagscore": [],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "3465",
+    "protocol_name": "Garden",
+    "protocols_protocol": {
+      "name": "Garden",
+      "protocols_protocolcategoryscore": []
+    },
+    "quality_score": 5,
+    "read": false,
+    "report_date": {},
+    "slug": "m-01-unchecked-approve-return-causes-permanent-fund-loss-in-udasol-code4rena-garden-garden-git",
+    "source_link": "https://code4rena.com/reports/2025-11-garden",
+    "sponsor_link": "",
+    "sponsor_name": "Garden",
+    "summary": "\nThis bug report addresses an issue with the `UniqueDepositAddress.initialize()` function in the `swap/UDA.sol` file. The function ignores the return value of `ERC20.approve()`, which can lead to permanent fund loss for users. This is because some non-standard ERC20 tokens, such as USDT and BNB, return false instead of reverting when `approve()` fails. The contract does not verify this return value, allowing execution to continue even when approval fails. This can result in user funds becoming permanently locked with no way to recover them. To fix this issue, the contract should use the `SafeERC20` library for the critical `approve()` call. A proof of concept is provided to demonstrate how this vulnerability can lead to permanent fund loss.",
+    "title": "[M-01] Unchecked `approve( )` return causes permanent fund loss in UDA.sol"
+  },
+  "generated_at": "2026-02-27T03:50:16.152003+00:00"
+}

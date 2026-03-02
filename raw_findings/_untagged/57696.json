@@ -1,0 +1,94 @@
+{
+  "error": "Categorization LLM call failed: litellm.Timeout: Timeout Error: DeepseekException - litellm.Timeout: Connection timed out after 600.0 seconds.",
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\n\n<https://github.com/starkware-libs/starknet-perpetual/blob/main/workspace/apps/perpetuals/contracts/src/core/value_risk_calculator.cairo# L92>\n\n### Finding description\n\nAccording to spec, a position is liquidatable when Total Value (TV) is less than Total Risk (TR) (`TV < TR`) and deleveragable when `TV < 0`.\n\nLiquidation is the preferred mechanism (over Deleverage) to wind down a deleveragable position because it is matched with a limit order. This is unlike the Deleverage mechanism which matches the unhealthy position with another healthy position, which reduces the health of deleverager\u2019s position.\n\nHowever, full liquidation of a deleveragable position **will always fail** the `assert_healthy_or_healthier` check. This is because when a position is fully liquidated, it no longer has exposure to the synthetic asset and `TR == 0`. But yet the check panics when `TR` is zero.\n```\n\npub fn assert_healthy_or_healthier(position_id: PositionId, tvtr: TVTRChange) {\n    let position_state_after_change = get_position_state(position_tvtr: tvtr.after);\n\n    //@audit a deleveragable position has TV < 0 (not healthy) and will skip the return here unlike liquidatable (but not deleveragable) positions\n    if position_state_after_change == PositionState::Healthy {\n        return;\n    }\n\n\t//@audit total_risk is zero after liquidating a deleveragable postion -- causing panic here\n    if tvtr.before.total_risk.is_zero() || tvtr.after.total_risk.is_zero() {\n        panic_with_byte_array(@position_not_healthy_nor_healthier(:position_id));\n    }\n```\n\nThis issue could also occur with liquidatable-only positions. For example, Position A is liquidatable with `TV = 5`. During liquidation, a liquidation fee of 10 is charged. Position A after-TV is now `-5`. Position is now not healthy, and if fully liquidated (`TR == 0`) will also revert.\n\n### Impact\n\nThis bug breaks a core piece of the protocol\u2019s risk engine: fully liquidating a deleveragable position. As a result:\n\n* Toxic positions remain open, even when insolvent.\n* Liquidators are blocked, reducing incentives and weakening protocol safety.\n* The protocol is forced to fall back on deleverage, a less fair and more disruptive mechanism.\n* In volatile conditions, this can lead to bad debt accumulation and threaten system stability.\n\n### Proof of Concept\n\nAdd this test to test*core.cairo, run `snforge test test*unsuccessful\\_liquidate`\n```\n\n#[test]\n#[should_panic(expected: \"POSITION_NOT_HEALTHY_NOR_HEALTHIER\")]\nfn test_unsuccessful_liquidate() {\n    // Setup state, token and user:\n    let cfg: PerpetualsInitConfig = Default::default();\n    let token_state = cfg.collateral_cfg.token_cfg.deploy();\n    let mut state = setup_state_with_active_asset(cfg: @cfg, token_state: @token_state);\n\n    let liquidator = Default::default();\n    init_position(cfg: @cfg, ref :state, user: liquidator);\n    let liquidated = UserTrait::new(position_id: POSITION_ID_2, key_pair: KEY_PAIR_2());\n    init_position(cfg: @cfg, ref :state, user: liquidated);\n    add_synthetic_to_position(\n        ref :state,\n        synthetic_id: cfg.synthetic_cfg.synthetic_id,\n        position_id: liquidated.position_id,\n        balance: -SYNTHETIC_BALANCE_AMOUNT,\n    );\n\n    // Test params:\n    let BASE = 20;\n    let QUOTE = -2000; // oracle price is $100\n    let INSURANCE_FEE = 1;\n    let FEE = 2;\n\n    // Setup parameters:\n    let expiration = Time::now().add(delta: Time::days(1));\n    let operator_nonce = state.get_operator_nonce();\n\n    let collateral_id = cfg.collateral_cfg.collateral_id;\n    let synthetic_id = cfg.synthetic_cfg.synthetic_id;\n\n    let order_liquidator = Order {\n        position_id: liquidator.position_id,\n        salt: liquidator.salt_counter,\n        base_asset_id: synthetic_id,\n        base_amount: -BASE,\n        quote_asset_id: collateral_id,\n        quote_amount: -QUOTE,\n        fee_asset_id: collateral_id,\n        fee_amount: FEE,\n        expiration,\n    };\n\n    let liquidator_hash = order_liquidator.get_message_hash(liquidator.get_public_key());\n    let liquidator_signature = liquidator.sign_message(liquidator_hash);\n\n    // Panics with \"POSITION_NOT_HEALTHY_NOR_HEALTHIER\" as total_risk after is 0\n    cheat_caller_address_once(contract_address: test_address(), caller_address: cfg.operator);\n    state\n        .liquidate(\n            :operator_nonce,\n            :liquidator_signature,\n            liquidated_position_id: liquidated.position_id,\n            liquidator_order: order_liquidator,\n            actual_amount_base_liquidated: BASE,\n            actual_amount_quote_liquidated: QUOTE,\n            actual_liquidator_fee: FEE,\n            liquidated_fee_amount: INSURANCE_FEE,\n        );\n}\n```\n\n\n```\n\nLogs:\nasset price: Price { value: 26843545600 }\nasset balance before: Balance { value: -20 }\nasset balance after: Balance { value: 0 }\nasset value before: -2000\nasset value after: 0\nrisk factor before: RiskFactor { value: 50 }\nrisk factor after: RiskFactor { value: 50 }\ncollateral balance before: Balance { value: 2000 }\ncollateral balance after: Balance { value: -1 }\ncollateral value before: 2000\ncollateral value after: -1\ntotal value before: 0\ntotal value after: -1\nposition is liquidatable\nposition is deleveragable\ntvtr.before.total_risk: 1000\ntvtr.after.total_risk: 0\n[PASS] perpetuals::tests::test_core::test_unsuccessful_liquidate (gas: ~8069)\n```\n\n### Recommended mitigation steps\n\nIf a deleveragable position is fully liquidated (i.e. zero synthetic balance after), the `assert_healthy_or_healthier` check could be skipped.\n\n**[oded (Starknet Perpetual) confirmed](https://code4rena.com/audits/2025-03-starknet-perpetual/submissions/F-2?commentParent=b4gY9x8WqsE)**\n\n---\n\n",
+    "contest_id": "497",
+    "contest_link": "https://code4rena.com/reports/2025-03-starknet-perpetual",
+    "contest_prize_txt": "150000",
+    "finders_count": 10,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 0,
+    "github_link": "https://code4rena.com/audits/2025-03-starknet-perpetual/submissions/F-2",
+    "id": "57696",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "eta"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "handsomegiraffe"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "CODESPECT"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "crunter"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "montecristo"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "m4k2"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "hakunamatata"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Hueber"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Bauchibred"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "zzykxx"
+        }
+      }
+    ],
+    "issues_issuetagscore": [],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "2537",
+    "protocol_name": "Starknet Perpetual",
+    "protocols_protocol": {
+      "name": "Starknet Perpetual",
+      "protocols_protocolcategoryscore": []
+    },
+    "quality_score": 0,
+    "read": false,
+    "report_date": {},
+    "slug": "m-01-deleveragable-positions-cannot-be-fully-liquidated-code4rena-starknet-perpetual-starknet-perpetual-git",
+    "source_link": "https://code4rena.com/reports/2025-03-starknet-perpetual",
+    "sponsor_link": "",
+    "sponsor_name": "Starknet Perpetual",
+    "summary": "\nThis bug report discusses an issue with the code for a perpetual contract on the Starknet blockchain. The code in question is responsible for determining when a position is liquidatable or deleveragable. According to the specifications, a position is liquidatable when its total value is less than its total risk, and deleveragable when its total value is less than zero. However, there is a bug in the code that causes a position to fail the check for being healthy or healthier when it is fully liquidated. This can result in toxic positions remaining open, liquidators being blocked, and the protocol falling back on a less fair and more disruptive mechanism. The bug can also lead to bad debt accumulation and threaten the stability of the system. The report includes a proof of concept test that demonstrates the bug and recommends a mitigation step to skip the check when a position is fully liquidated. The developer responsible for the code has confirmed the issue and the recommended mitigation step.",
+    "title": "[M-01] Deleveragable Positions Cannot Be Fully Liquidated"
+  },
+  "generated_at": "2026-02-27T07:03:50.164075+00:00"
+}

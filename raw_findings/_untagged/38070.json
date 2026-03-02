@@ -1,0 +1,266 @@
+{
+  "error": "Missing final languages after categorization",
+  "finding": {
+    "auditfirm_id": "20",
+    "auditfirms_auditfirm": {
+      "logo_square": "codehawks_square.png",
+      "name": "Codehawks"
+    },
+    "bookmarked": false,
+    "content": "## Summary\n\nThe `DeliveryPlace::settleAskTaker()` function mistakenly uses `makerInfo.tokenAddress` to update the `TokenBalanceType.PointToken` in the `userTokenBalanceMap` mapping, leading to a critical error.\n\n## Vulnerability Details\n\nWhen UserA creates a `Bid.offer`, the transaction process unfolds as follows:\n\n1. UserA creates a `Bid.offer` by calling `PreMarkets::createOffer()`.\n2. UserB calls `PreMarkets::createTaker()` using the `Bid.offer.offerAddr` and a specified amount.\n3. The administrator updates the market by calling `SystemConfig::updateMarket`.\n4. UserB then calls `DeliveryPlace::settleAskTaker()` to settle the transaction. During this step, UserB transfers `mockPointToken` to the contract, fulfilling the amount promised in step 2, and updates the balance information in `userTokenBalanceMap`.\n\nBelow is the relevant code from `DeliveryPlace::settleAskTaker()`:\n\n```js\n    function settleAskTaker(address _stock, uint256 _settledPoints) external {\n        IPerMarkets perMarkets = tadleFactory.getPerMarkets();\n        StockInfo memory stockInfo = perMarkets.getStockInfo(_stock);\n\n\n        (\n            OfferInfo memory offerInfo,\n            MakerInfo memory makerInfo,\n            MarketPlaceInfo memory marketPlaceInfo,\n            MarketPlaceStatus status\n        ) = getOfferInfo(stockInfo.preOffer);\n\n        // SNIP...\n\n\n        uint256 settledPointTokenAmount = marketPlaceInfo.tokenPerPoint *\n            _settledPoints;\n        ITokenManager tokenManager = tadleFactory.getTokenManager();\n        if (settledPointTokenAmount > 0) {\n            tokenManager.tillIn(\n                _msgSender(),\n                marketPlaceInfo.tokenAddress,\n                settledPointTokenAmount,\n                true\n            );\n\n\n            tokenManager.addTokenBalance(\n                TokenBalanceType.PointToken,\n@>                offerInfo.authority,\n@>                makerInfo.tokenAddress,\n                settledPointTokenAmount\n            );\n        }\n        // SNIP...\n    }\n```\n\nIn the above code, `tokenManager.addTokenBalance()` incorrectly uses `makerInfo.tokenAddress` when updating the `TokenBalanceType.PointToken` balance for the user. Instead, the `marketPlaceInfo.tokenAddress` should be used. This misstep leads to an incorrect balance being recorded in the `userTokenBalanceMap`, which could result in serious errors during settlement.\n\n### Poc\n\nTo demonstrate the issue, add the following test code to `test/PreMarkets.t.sol` and run it:\n\nNote: Before running the PoC, address the issue related to the incorrect permission check in the `DeliveryPlace::settleAskTaker()` function, where the caller's address is mistakenly validated against the wrong authority.\n\n```js\n    function test_DeliveryPlace_settleAskTaker_addTokenBalance_error() public {\n\n        ///////////////////////////\n        // user create Bid.Offer //\n        ///////////////////////////\n        vm.prank(user);\n        // transfer mockUSDCToken 1e16 to capitalPool\n        preMarktes.createOffer(\n            CreateOfferParams(\n                marketPlace,\n                address(mockUSDCToken),\n                1000, \n                0.01 * 1e18, \n                12000, \n                300, \n                OfferType.Bid,\n                OfferSettleType.Turbo\n            )\n        );\n\n        // Cache user's offer address\n        address offerAddr = GenerateAddress.generateOfferAddress(0);\n        ////////////////////////\n        // user2 create Taker //\n        ////////////////////////\n        vm.prank(user2);\n        // transfer mockUSDCToken 1.235e16 to capitalPool\n        preMarktes.createTaker(offerAddr, 1000);\n\n        // Cache user2's stock address\n        address user2StockAddr = GenerateAddress.generateStockAddress(1);\n        \n\n        ////////////////////////\n        // admin updateMarket //\n        ////////////////////////\n        vm.prank(user1);\n        systemConfig.updateMarket(\n            \"Backpack\",\n            address(mockPointToken),\n            0.01 * 1e18,\n            block.timestamp - 1,\n            3600\n        );\n\n        //////////////////////////\n        // user2 settleAskTaker //\n        //////////////////////////       \n        vm.startPrank(user2);\n        mockPointToken.approve(address(tokenManager), 10000 * 10 ** 18);\n\n        // transfer mockPointToken 1e19 to capitalPool\n        deliveryPlace.settleAskTaker(user2StockAddr, 1000);\n        vm.stopPrank();\n\n        //////////////////////////\n        //  check user balance  //\n        //////////////////////////\n        // user\n        uint256 usermockPointTokenAmount_PointToken = tokenManager.userTokenBalanceMap(\n            address(user),\n            address(mockPointToken),\n            TokenBalanceType.PointToken\n        );\n        console2.log(\"usermockPointTokenAmount_PointToken:\",usermockPointTokenAmount_PointToken);\n\n        uint256 usermockUSDCTokenAmount_PointToken = tokenManager.userTokenBalanceMap(\n            address(user),\n            address(mockUSDCToken),\n            TokenBalanceType.PointToken\n        );\n        console2.log(\"usermockUSDCTokenAmount_PointToke:\",usermockUSDCTokenAmount_PointToken);\n    }\n    // [PASS] test_DeliveryPlace_settleAskTaker_addTokenBalance_error() (gas: 1116914)\n    //     Logs:\n    //     usermockPointTokenAmount_PointToken: 0\n    //     usermockUSDCTokenAmount_PointToke: 10000000000000000000\n```\n\nThe test logs will show that the `userTokenBalanceMap` was updated incorrectly.\n\n### Code Snippet\n\n<https://github.com/Cyfrin/2024-08-tadle/blob/04fd8634701697184a3f3a5558b41c109866e5f8/src/core/DeliveryPlace.sol#L335-L433>\n\n## Impact\n\nThe incorrect use of `makerInfo.tokenAddress` when updating the `TokenBalanceType.PointToken` balance in `userTokenBalanceMap` leads to a serious error\n\n## Tools Used\n\nManual Review\n\n## Recommendations\n\nPlease use `marketPlaceInfo.tokenAddress` when updating the balance for `TokenBalanceType.PointToken`:\n\n```diff\n    function settleAskTaker(address _stock, uint256 _settledPoints) external {\n        IPerMarkets perMarkets = tadleFactory.getPerMarkets();\n        StockInfo memory stockInfo = perMarkets.getStockInfo(_stock);\n\n\n        (\n            OfferInfo memory offerInfo,\n            MakerInfo memory makerInfo,\n            MarketPlaceInfo memory marketPlaceInfo,\n            MarketPlaceStatus status\n        ) = getOfferInfo(stockInfo.preOffer);\n\n        // SNIP...\n\n\n        uint256 settledPointTokenAmount = marketPlaceInfo.tokenPerPoint *\n            _settledPoints;\n        ITokenManager tokenManager = tadleFactory.getTokenManager();\n        if (settledPointTokenAmount > 0) {\n            tokenManager.tillIn(\n                _msgSender(),\n                marketPlaceInfo.tokenAddress,\n                settledPointTokenAmount,\n                true\n            );\n\n\n            tokenManager.addTokenBalance(\n                TokenBalanceType.PointToken,\n                offerInfo.authority,\n-                makerInfo.tokenAddress,\n+                marketPlaceInfo.tokenAddress,\n                settledPointTokenAmount\n            );\n        }\n        // SNIP...\n    }\n```",
+    "contest_id": "clzcnh4o1000p11vucwtzgoro",
+    "contest_link": "https://codehawks.cyfrin.io/c/clzcnh4o1000p11vucwtzgoro",
+    "contest_prize_txt": "30000 USDC",
+    "finders_count": 58,
+    "firm_logo_square": "codehawks_square.png",
+    "firm_name": "Codehawks",
+    "general_score": 0,
+    "github_link": "https://github.com/Cyfrin/2024-08-tadle",
+    "id": "38070",
+    "impact": "HIGH",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "pontifex"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "fyamf"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xRstStn"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "touthang"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "danielwang8824"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "charlesCheerful"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xPhantom"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Avci"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xb0k0"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "simon0417"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "robertodf99"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "rbserver"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "JoyBoy03"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "itsabinashb"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "KupiaSec"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0x1912"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "shikhar229169"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Tomas0707"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "tchkvsky"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "blutorque"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xAraj"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "zer0"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ald"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "heeze"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0x46"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "anonymousjoe"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "h2134"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Schereo"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Bigsam"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "heaven1024"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "eeyore"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "vinicaboy"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "bladesec"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "joicygiore"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "stanchev"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "KrisRenZo"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "jenniferSun"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "DadeKuma"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Honour"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xbrivan2"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Josh4324"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "cryptomoon"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xlrivo"
+        }
+      }
+    ],
+    "issues_issuetagscore": [],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "1615",
+    "protocol_name": "Tadle",
+    "protocols_protocol": {
+      "name": "Tadle",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Staking Pool"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 0,
+    "read": false,
+    "report_date": {},
+    "slug": "the-deliveryplacesettleasktaker-function-mistakenly-uses-makerinfotokenaddress-to-update-the-tokenbalancetypepointtoken-in-the-usertokenbalancemap-mapping-leading-to-a-critical-error-codehawks-tadle-git",
+    "source_link": "",
+    "sponsor_link": "",
+    "sponsor_name": "Tadle",
+    "summary": "\nThis bug report discusses a critical error in the `DeliveryPlace::settleAskTaker()` function. The function mistakenly uses `makerInfo.tokenAddress` instead of `marketPlaceInfo.tokenAddress` to update the `TokenBalanceType.PointToken` in the `userTokenBalanceMap` mapping. This leads to an incorrect balance being recorded, which could result in serious errors during settlement. The report includes a PoC (Proof of Concept) and code snippets to demonstrate the issue. The impact and recommendations for fixing the bug are also provided. Manual review was used to identify the issue. The report recommends using `marketPlaceInfo.tokenAddress` when updating the `TokenBalanceType.PointToken` balance. ",
+    "title": "The `DeliveryPlace::settleAskTaker()` function mistakenly uses `makerInfo.tokenAddress` to update the `TokenBalanceType.PointToken` in the `userTokenBalanceMap` mapping, leading to a critical error."
+  },
+  "generated_at": "2026-02-27T19:30:20.143035+00:00"
+}

@@ -1,0 +1,160 @@
+{
+  "error": "Categorization LLM call failed: litellm.Timeout: Timeout Error: DeepseekException - litellm.Timeout: Connection timed out after 600.0 seconds.",
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\n\n* `token/wiTRY/crosschain/wiTryVaultComposer.sol` [# L267-L268](https://github.com/code-423n4/2025-11-brix-money/blob/main/src/token/wiTRY/crosschain/wiTryVaultComposer.sol# L267-L268)\n* `token/wiTRY/crosschain/wiTryVaultComposer.sol` [# L116-L117](https://github.com/code-423n4/2025-11-brix-money/blob/main/src/token/wiTRY/crosschain/wiTryVaultComposer.sol# L116-L117)\n\n### Finding description\n\nIn wiTryVaultComposer, both `_handleUnstake()` and `_fastRedeem()` set `minAmountLD` equal to `amountLD` when constructing the SendParam for cross-chain token transfers:\n\n`_handleUnstake` (lines 264-272):\n```\n\nSendParam memory _sendParam = SendParam({\n    dstEid: _origin.srcEid,\n    to: bytes32(uint256(uint160(user))),\n    amountLD: assets,\n    minAmountLD: assets,  // @audit problematic - not accounting for dust removal\n    extraOptions: options,\n    composeMsg: \"\",\n    oftCmd: \"\"\n});\n```\n\n`_fastRedeem` (lines 116-117):\n```\n\n_sendParam.amountLD = assets;\n_sendParam.minAmountLD = assets;  // @audit problematic - not accounting for dust removal\n```\n\nLayerZero OFT implements a dust removal mechanism in `_debitView()` to handle decimal precision differences between chains. For tokens with 18 local decimals and 6 shared decimals (the default in `OFTCore.sol`), the `decimalConversionRate` is `10^12`. The `_removeDust()` function truncates amounts:\n```\n\n// OFTCore.sol\nfunction _removeDust(uint256 _amountLD) internal view virtual returns (uint256 amountLD) {\n    return (_amountLD / decimalConversionRate) * decimalConversionRate;\n}\n```\n\nAfter dust removal, the OFT performs a slippage check in `_debitView()`:\n```\n\nfunction _debitView(uint256 _amountLD, uint256 _minAmountLD, uint32)\n    internal view virtual returns (uint256 amountSentLD, uint256 amountReceivedLD) {\n    amountSentLD = _removeDust(_amountLD);\n    amountReceivedLD = amountSentLD;\n\n    if (amountReceivedLD < _minAmountLD) {\n        revert SlippageExceeded(amountReceivedLD, _minAmountLD);\n    }\n}\n```\n\nWhen a user\u2019s asset amount is not perfectly divisible by `10^12` (which is the common case for arbitrary amounts), the dust-removed amount will be less than the original, causing the slippage check to fail.\n\nExample:\n\n* User unstakes 10000000000000000001 wei (10 ether + 1)\n* After `_removeDust()`: 10000000000000000000 (10 ether)\n* Slippage check: 10000000000000000000 `<` 10000000000000000001 \u2192 reverts with `SlippageExceeded`\n\n### Impact\n\nCross-chain unstaking and fast redemption functionality is broken for any asset amount containing dust (not divisible by `10^12`). This affects approximately 69% of real-world transaction amounts including:\n\n* ERC4626 share-to-asset conversions with yield\n* Fee calculations (fast redeem fee deductions)\n* Any division operations\n\nUsers who have completed their cooldown period and attempt to unstake cross-chain will have their transactions fail, leaving their funds inaccessible through normal protocol operations until owner intervention via `rescueToken()`.\n\n### Recommended mitigation steps\n\nSet `minAmountLD` to `0` or calculate the dust-removed amount to use as the minimum:\n\nOption 1: No slippage protection (recommended):\n```\n\n// Acceptable since amount is protocol-determined, not user-provided\n_sendParam.minAmountLD = 0;\n```\n\nOption 2: Account for dust removal:\n```\n\n_sendParam.minAmountLD = (assets / 1e12) * 1e12;\n```\n\nFor `_handleUnstake()`:\n```\n\nSendParam memory _sendParam = SendParam({\n    dstEid: _origin.srcEid,\n    to: bytes32(uint256(uint160(user))),\n    amountLD: assets,\n-   minAmountLD: assets,\n+   minAmountLD: 0,\n    extraOptions: options,\n    composeMsg: \"\",\n    oftCmd: \"\"\n});\n```\n\nFor `_fastRedeem(`)`:\n```\n\n_sendParam.amountLD = assets;\n- _sendParam.minAmountLD = assets;\n+ _sendParam.minAmountLD = 0;\n```\n\n### Proof of Concept\n\nAdd `DustRemovalRevert.t.sol` file to the test folder:\n\n[View detailed Proof of Concept](https://code4rena.com/audits/2025-11-brix-money/submissions/S-410)\n\nRun the PoC:\n```\n\nforge test --match-contract DustRemovalRevertPOC -vv\n```\n\nKey test results:\n\n* `test_POC_CoreIssue_DustRemovalCausesRevert` - Confirms vulnerability with amounts containing dust\n* `test_POC_ImpactScale_MostAmountsAffected` - Shows 69% of realistic amounts fail (25/36 scenarios)\n* `test_POC_ProofOfFix_MinAmountZero` - Validates both fixes work correctly\n* `test_POC_VulnerableCodePaths` - Documents vulnerable locations and fix\n\nThe PoC demonstrates that any amount not perfectly divisible by 1,000,000,000,000 (1e12) will cause cross-chain operations to revert, breaking core protocol functionality.\n\n---\n\n",
+    "contest_id": "539",
+    "contest_link": "https://code4rena.com/reports/2025-11-brix-money",
+    "contest_prize_txt": "23000",
+    "finders_count": 17,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 0,
+    "github_link": "https://code4rena.com/audits/2025-11-brix-money/submissions/F-250",
+    "id": "64923",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "newspacexyz"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Albert"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "tobi0x18"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "saraswati"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "jo13"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Smacaud"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "odeili"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "deeney"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "hecker\\_trieu\\_tien"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "slvDev"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "djshan\\_eden"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "lufP"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Wojack"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "hodlturk"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "jerry0422"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "web3snr"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Manosh19"
+        }
+      }
+    ],
+    "issues_issuetagscore": [],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "3584",
+    "protocol_name": "Brix Money",
+    "protocols_protocol": {
+      "name": "Brix Money",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Lending"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Leveraged Farming"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Derivatives"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Indexes"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 0,
+    "read": false,
+    "report_date": {},
+    "slug": "m-02-cross-chain-unstake-and-fast-redeem-operations-fail-due-to-minamountld-not-accounting-for-layerzero-dust-removal-code4rena-brix-money-brix-money-git",
+    "source_link": "https://code4rena.com/reports/2025-11-brix-money",
+    "sponsor_link": "",
+    "sponsor_name": "Brix Money",
+    "summary": "\nThe report highlights an issue in the code of wiTryVaultComposer, specifically in the `_handleUnstake()` and `_fastRedeem()` functions. The code sets the `minAmountLD` variable equal to the `amountLD` variable, which can cause problems with decimal precision differences between chains. This can result in the slippage check failing and causing transactions to revert. This affects approximately 69% of real-world transaction amounts, making cross-chain unstaking and fast redemption functionality broken. The report recommends setting `minAmountLD` to `0` or calculating the dust-removed amount to use as the minimum to mitigate the issue. A proof of concept has been provided to demonstrate the vulnerability and validate the recommended fixes. ",
+    "title": "[M-02] Cross-chain unstake and fast redeem operations fail due to `minAmountLD` not accounting for LayerZero dust removal"
+  },
+  "generated_at": "2026-02-27T03:49:38.080324+00:00"
+}

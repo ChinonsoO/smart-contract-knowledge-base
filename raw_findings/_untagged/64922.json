@@ -1,0 +1,105 @@
+{
+  "error": "Categorization LLM call failed: litellm.Timeout: Timeout Error: DeepseekException - litellm.Timeout: Connection timed out after 600.0 seconds.",
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\n\nBecause the cross-chain wiTry flow lacks restriction verification, a user who has been restricted on the staking vault can still effectively stake via the `composer` and receive `wiTRY` on another chain. This breaks the intended regulatory restriction.\n\n### Root Cause\n\nBy intended design, `SOFT_RESTRICTED_STAKER_ROLE` should prevent an address from staking:\n\n`token/wiTRY/StakediTry.so` [# L27-L28](https://github.com/code-423n4/2025-11-brix-money/blob/main/src/token/wiTRY/StakediTry.sol# L27-L28)\n```\n\n    /// @notice The role which prevents an address to stake\n    bytes32 private constant SOFT_RESTRICTED_STAKER_ROLE = keccak256(\"SOFT_RESTRICTED_STAKER_ROLE\");\n```\n\nHowever, due to the way `wiTryOFTAdapter` and `wiTryVaultComposer` are integrated, there is no effective check that propagates StakediTry\u2019s restriction roles into the cross-chain path.\n\nIn the cross-chain wiTry flow, the LayerZero endpoint callback into `wiTryVaultComposer`, the call path for cross-chain deposits is:\n`LayerZero Endpoint -> lzCompose() -> handleCompose() -> _depositAndSend()`\n\nWhen the message represents a cross-chain deposit, `handleCompose()` eventually triggers `_depositAndSend()`:\n\n* `token/wiTRY/crosschain/wiTryVaultComposer.sol` [# L61-L84](https://github.com/code-423n4/2025-11-brix-money/blob/main/src/token/wiTRY/crosschain/wiTryVaultComposer.sol# L61-L84)\n* `token/wiTRY/crosschain/libraries/VaultComposerSync.sol` [# L206-L220](https://github.com/code-423n4/2025-11-brix-money/blob/main/src/token/wiTRY/crosschain/libraries/VaultComposerSync.sol# L206-L220)\n```\n\n    function _depositAndSend(\n        bytes32 _depositor,\n        uint256 _assetAmount,\n        SendParam memory _sendParam,\n        address _refundAddress\n    ) internal virtual {\n@>      uint256 shareAmount = _deposit(_depositor, _assetAmount);\n        _assertSlippage(shareAmount, _sendParam.minAmountLD);\n\n        _sendParam.amountLD = shareAmount;\n        _sendParam.minAmountLD = 0;\n\n        _send(SHARE_OFT, _sendParam, _refundAddress);\n        emit Deposited(_depositor, _sendParam.to, _sendParam.dstEid, _assetAmount, shareAmount);\n    }\n```\n\nThe actual deposit into the staking vault is performed in `_deposit()`, where `wiTryVaultComposer` deposits into `StakediTryCrosschain` on behalf of itself:\n\n`token/wiTRY/crosschain/libraries/VaultComposerSync.sol` [# L228-L238](https://github.com/code-423n4/2025-11-brix-money/blob/main/src/token/wiTRY/crosschain/libraries/VaultComposerSync.sol# L228-L238)\n```\n\n    function _deposit(\n        bytes32,\n        /*_depositor*/\n        uint256 _assetAmount\n    )\n        internal\n        virtual\n        returns (uint256 shareAmount)\n    {\n@>      shareAmount = VAULT.deposit(_assetAmount, address(this));\n    }\n```\n\nHere, `VAULT` is the `StakediTryCrosschain` contract. The vault does not enforce restriction checks on the `composer` contract address (`address(this)`). It does not check whether the recipient encoded in the OFT message has `SOFT_RESTRICTED_STAKER_ROLE` (and it also does not check `FULL_RESTRICTED_STAKER_ROLE`).\n\nAs a result, a user who is restricted on `StakediTry` can still route their position through the wiTry OFT path. By calling `wiTryOFTAdapter.send()` and going through the LayerZero compose flow, they can deposit `iTRY` into the vault via `wiTryVaultComposer` and mint `wiTRY` on another chain, effectively bypassing the staking restriction that was applied to their address on the hub vault.\n\n### Impact\n\nAny user who has been restricted on the staking vault can still stake by going through the cross-chain wiTry flow. They can deposit `iTRY` via the OFT adapter and receive `wiTRY` on a spoke chain. This breaks the intended regulatory restriction.\n\n### Recommended mitigation steps\n\nIn `wiTryVaultComposer._depositAndSend()`, use the `_depositor` parameter and verify whether it has a restricted role before executing the `VAULT.deposit()` operation.\n\n### Proof of Concept\n\nScenario:\n\n1. On Sepolia (hub chain), a user effectively controls `100e18` `iTRY` that can be deposited into the vault.\n2. The admin assigns a restriction role to the user (via `addToBlacklist()` with `SOFT_RESTRICTED_STAKER_ROLE`) due to suspicious or illegal behavior, intending to block further staking.\n3. Despite this, the user calls `wiTryOFTAdapter.send()`, going through the OFT adapter and LayerZero compose route, to deposit their `iTRY` and send the equivalent `wiTRY` to another chain.\n4. On OP Sepolia (spoke chain), the restricted user receives the corresponding `wiTRY` and continues to hold a staked position, effectively bypassing the restriction on the hub vault.\n\nTo run the PoC, create `test/crosschainTests/crosschain/PoC.t.sol`, add the following code, and run:\n\n`forge test --mt test_RestrictedUserBypassViaComposer -vvvv`\n\n[View detailed Proof of Concept](https://code4rena.com/audits/2025-11-brix-money/submissions/S-669)\n\nOutput:\n```\n\n\t...\n    \u2502   \u2502   \u2502   \u2502   \u2514\u2500 \u2190 [Return] MessagingReceipt({ guid: 0x84f3b896af5e826af7e7a0fd94198a09ee7813bb473d89d412dfd050b3a12068, nonce: 1, fee: MessagingFee({ nativeFee: 10816191207305 [1.081e13], lzTokenFee: 0 }) })\n    \u2502   \u2502   \u2502   \u251c\u2500 emit OFTSent(guid: 0x84f3b896af5e826af7e7a0fd94198a09ee7813bb473d89d412dfd050b3a12068, dstEid: 40232 [4.023e4], fromAddress: wiTryVaultComposer: [0xC5231cb966A4F1DBB6be97EdaD19f5B27b14f9C7], amountSentLD: 100000000000000000000 [1e20], amountReceivedLD: 100000000000000000000 [1e20])\n    \u2502   \u2502   \u2502   \u2514\u2500 \u2190 [Return] MessagingReceipt({ guid: 0x84f3b896af5e826af7e7a0fd94198a09ee7813bb473d89d412dfd050b3a12068, nonce: 1, fee: MessagingFee({ nativeFee: 10816191207305 [1.081e13], lzTokenFee: 0 }) }), OFTReceipt({ amountSentLD: 100000000000000000000 [1e20], amountReceivedLD: 100000000000000000000 [1e20] })\n    \u2502   \u2502   \u251c\u2500 emit Deposited(sender: 0x000000000000000000000000f94ca99493a6ca52b3f25bc26a38ffa2643b7534, recipient: 0x000000000000000000000000f94ca99493a6ca52b3f25bc26a38ffa2643b7534, dstEid: 40232 [4.023e4], assetAmt: 100000000000000000000 [1e20], shareAmt: 100000000000000000000 [1e20])\n    \u2502   \u2502   \u2514\u2500 \u2190 [Stop]\n    \u2502   \u251c\u2500 emit Sent(guid: 0x939a39f977d7af96441985f1a8dc7e3c075eb3d5ff8625728c5e90e41d08a24a)\n    \u2502   \u2514\u2500 \u2190 [Stop]\n    \u2514\u2500 \u2190 [Stop]\n\nSuite result: ok. 1 passed; 0 failed; 0 skipped; finished in 29.92s (15.33s CPU time)\n```\n\nWe can see that `INITIAL_DEPOSIT` (`100e18`) `wiTRY` is successfully sent from Sepolia (hub chain) to OP Sepolia (spoke chain).\n\n---\n\n",
+    "contest_id": "539",
+    "contest_link": "https://code4rena.com/reports/2025-11-brix-money",
+    "contest_prize_txt": "23000",
+    "finders_count": 6,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 0,
+    "github_link": "https://code4rena.com/audits/2025-11-brix-money/submissions/F-134",
+    "id": "64922",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "harry"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "tobi0x18"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "curly"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Dest1ny\\_rs"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "botdidy"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "vangrim"
+        }
+      }
+    ],
+    "issues_issuetagscore": [],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "3584",
+    "protocol_name": "Brix Money",
+    "protocols_protocol": {
+      "name": "Brix Money",
+      "protocols_protocolcategoryscore": [
+        {
+          "protocols_protocolcategory": {
+            "title": "Lending"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Leveraged Farming"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Derivatives"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "CDP"
+          },
+          "score": 0.5
+        },
+        {
+          "protocols_protocolcategory": {
+            "title": "Indexes"
+          },
+          "score": 0.5
+        }
+      ]
+    },
+    "quality_score": 0,
+    "read": false,
+    "report_date": {},
+    "slug": "m-01-user-can-bypass-staking-restrictions-through-composer-and-deposit-on-another-chain-code4rena-brix-money-brix-money-git",
+    "source_link": "https://code4rena.com/reports/2025-11-brix-money",
+    "sponsor_link": "",
+    "sponsor_name": "Brix Money",
+    "summary": "\nThe bug report discusses a flaw in the cross-chain wiTry flow that allows a user who has been restricted on the staking vault to still effectively stake and receive wiTRY on another chain. This breaks the intended regulatory restriction. The root cause of this issue is the lack of restriction checks in the cross-chain path. The impact of this bug is that any user who has been restricted on the staking vault can still stake through the cross-chain wiTry flow. To mitigate this issue, the recommended steps include adding restriction checks in the `_depositAndSend()` function of the wiTryVaultComposer contract. The proof of concept provided in the report showcases how a restricted user can bypass the staking restriction by going through the LayerZero compose flow. ",
+    "title": "[M-01] User can bypass staking restrictions through composer and deposit on another chain"
+  },
+  "generated_at": "2026-02-27T03:49:39.530391+00:00"
+}

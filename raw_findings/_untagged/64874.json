@@ -1,0 +1,144 @@
+{
+  "error": "Categorization LLM call failed: litellm.Timeout: Timeout Error: DeepseekException - litellm.Timeout: Connection timed out after 600.0 seconds.",
+  "finding": {
+    "auditfirm_id": "2",
+    "auditfirms_auditfirm": {
+      "logo_square": "code4rena_square.png",
+      "name": "Code4rena"
+    },
+    "bookmarked": false,
+    "content": "\n\n* `clob/CLOB.sol` [# L600-L605](https://github.com/code-423n4/2025-07-gte-clob/blob/9f06332ebd4cfe2577d9eae81aeb58d3662ffccd/contracts/clob/CLOB.sol# L600-L605)\n* `clob/CLOB.sol` [# L633-L638](https://github.com/code-423n4/2025-07-gte-clob/blob/9f06332ebd4cfe2577d9eae81aeb58d3662ffccd/contracts/clob/CLOB.sol# L633-L638)\n\nWhen the tree size limit is reached, the CLOB only removes the least competitive order (tail order) from a limit, but does not remove the limit itself if it contains multiple orders. As a result, the tree size does not decrease, allowing the order book to bypass the intended size restriction and grow without bound.\n\n### Description\n\nWhen the tree size reaches the limit, CLOB will remove the most non-competitive order from the book:\n\n[File: contracts/clob/CLOB.sol](https://github.com/code-423n4/2025-07-gte-clob/blob/9f06332ebd4cfe2577d9eae81aeb58d3662ffccd/contracts/clob/CLOB.sol# L632-L638)\n```\n\n632:         // The book is full, pop the least competitive order (or revert if incoming is the least competitive)\n633:         if (ds.askTree.size() == maxNumLimitsPerSide) {\n634:             uint256 maxAskPrice = ds.getWorstAskPrice();\n635:             if (newOrder.price >= maxAskPrice) revert MaxOrdersInBookPostNotCompetitive();\n636:\n637:@>           _removeNonCompetitiveOrder(ds, ds.orders[ds.askLimits[maxAskPrice].tailOrder]);\n638:         }\n```\n\nThe problem is that it only removes `tailOrder` from the limit. If a limit contains multiple orders, the limit will not be removed from the tree:\n\n[File: contracts/clob/types/Book.sol](https://github.com/code-423n4/2025-07-gte-clob/blob/9f06332ebd4cfe2577d9eae81aeb58d3662ffccd/contracts/clob/types/Book.sol# L307-L317)\n```\n\n307:@>       if (limit.numOrders == 1) {\n308:             if (order.side == Side.BUY) {\n309:@>               delete self.bidLimits[price];\n310:                 self.bidTree.remove(price);\n311:             } else {\n312:@>               delete self.askLimits[price];\n313:                 self.askTree.remove(price);\n314:             }\n315:             return;\n316:         }\n```\n\nSince `RedBlackTree.size()` returns total number of nodes (i.e. limits), tree size will not be reduced even after removing the tail order.\n\nIndeed, in order to keep the tree size limit, the code should remove all orders from the given limit, not just the tail.\n\n### Impact\n\nIf the worst limit has multiple orders:\n\n* Tree will not shrink after removing non-competitive order\n\nSo if the new order has a new limit (i.e. there are no existing orders with the given price):\n\n* Tree size will actually increase by 1 after adding a new limit order\n\nThus, for subsequent order postings:\n\n* Since tree size check is using `==` (CLOB.sol:633), subsequent order posting will bypass tree limit checking\n\nAs a result, the tree and the order book will grow indefinitely.\n\n### Recommended Mitigation Steps\n\nConsider implementing `_removeNonCompetitiveLimit` instead of removing just the tail order.\n\n[View detailed Proof of Concept](https://code4rena.com/audits/2025-07-gte-spot-clob-and-router/submissions/F-19)\n\n---\n\n",
+    "contest_id": "514",
+    "contest_link": "https://code4rena.com/reports/2025-07-gte-spot-clob-and-router",
+    "contest_prize_txt": "63250",
+    "finders_count": 20,
+    "firm_logo_square": "code4rena_square.png",
+    "firm_name": "Code4rena",
+    "general_score": 0,
+    "github_link": "https://code4rena.com/audits/2025-07-gte-spot-clob-and-router/submissions/F-19",
+    "id": "64874",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "Merulez99"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0x1998"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xdice91"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "gesha17"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Gosho"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "BenRai"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xAura"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Neeloy"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xlookman"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ayden"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "montecristo"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "0xDetermination"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Ragnarok"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Ollam"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "dhank"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "anonymousjoe"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "dimulski"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "touristS"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Soosh"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "ahahaHard1k"
+        }
+      }
+    ],
+    "issues_issuetagscore": [],
+    "kind": "GIT",
+    "pdf_link": "",
+    "pdf_page_from": 0,
+    "protocol_id": "3313",
+    "protocol_name": "GTE",
+    "protocols_protocol": {
+      "name": "GTE",
+      "protocols_protocolcategoryscore": []
+    },
+    "quality_score": 0,
+    "read": false,
+    "report_date": {},
+    "slug": "m-03-removing-only-the-tail-order-from-a-limit-does-not-reduce-tree-size-allowing-order-book-to-grow-indefinitely-code4rena-gte-gte-git",
+    "source_link": "https://code4rena.com/reports/2025-07-gte-spot-clob-and-router",
+    "sponsor_link": "",
+    "sponsor_name": "GTE",
+    "summary": "\nThe bug report is about a problem with the CLOB contract, which is used for decentralized trading. When the number of orders reaches a certain limit, the contract is supposed to remove the least competitive order. However, it only removes the order and not the entire limit, which can lead to the order book growing without any restrictions. This can happen when a limit contains multiple orders and the contract only removes the last one. To fix this, the contract should remove all orders from the limit, not just the last one. This bug can cause the order book to grow indefinitely and should be fixed by implementing a different method for removing non-competitive limits.",
+    "title": "[M-03] Removing only the tail order from a limit does not reduce tree size, allowing order book to grow indefinitely"
+  },
+  "generated_at": "2026-02-27T03:50:20.566608+00:00"
+}

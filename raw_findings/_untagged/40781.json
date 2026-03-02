@@ -1,0 +1,54 @@
+{
+  "error": "Categorization LLM call failed: litellm.InternalServerError: InternalServerError: DeepseekException - peer closed connection without sending complete message body (incomplete chunked read)",
+  "finding": {
+    "auditfirm_id": "22",
+    "auditfirms_auditfirm": {
+      "logo_square": "cantina.png",
+      "name": "Cantina"
+    },
+    "bookmarked": false,
+    "content": "## CustomToken Transfer Acceptance Check\n\n## Context\n`CustomToken.sol#L246`\n\n## Description\nWhen safely transferring a registration to a contract, the underlying `CustomToken._doSafeTransferAcceptanceCheck(...)` method validates that the registration has been correctly received. \n\nAt first, the target contract's `onERC1155Received(...)` method is called. If it doesn't exist (external call fails), the `onERC721Received(...)` method is invoked in the catch block. This way, the protocol seamlessly covers safe transfers for ERC-1155 and ERC-721 receiver contracts.\n\n### Function\n```solidity\nfunction _doSafeTransferAcceptanceCheck(\n    address operator_,\n    address from_,\n    address to_,\n    uint256 id_,\n    uint256 amount_,\n    bytes memory data_\n) private {\n    if (to_.isContract()) {\n        try IERC1155Receiver(to_).onERC1155Received(operator_, from_, id_, amount_, data_) returns (bytes4 response) {\n            if (response != IERC1155Receiver(to_).onERC1155Received.selector) {\n                revert CustomToken_ERC1155ReceiverRejectedTokens();\n            }\n        } catch Error(string memory reason) {\n            revert(reason);\n        } catch {\n            try IERC721Receiver(to_).onERC721Received(operator_, from_, id_, data_) returns (bytes4 response) {\n                if (response != IERC721Receiver.onERC721Received.selector) {\n                    revert CustomToken_ERC721ReceiverRejectedTokens();\n                }\n            } catch Error(string memory reason) {\n                revert(reason);\n            } catch {\n                revert CustomToken_NotTokenReceiver();\n            }\n        }\n    }\n}\n```\n\n- Assume the following receiver contract which only supports ERC-721:\n    - Has no `onERC1155Received(...)` method.\n    - Has an `onERC721Received(...)` method.\n    - Has a `fallback()` method.\n\nNote that it\u2019s a legitimate assumption that a user contract which implements the `ERC721Receiver` interface also has its own logic, methods, and likely a `fallback()` method.\n\n### What Will Happen on a Safe Transfer\nThe `CustomToken._doSafeTransferAcceptanceCheck(...)` method tries to call `onERC1155Received(...)`, which doesn\u2019t exist. Therefore, the `fallback()` method is executed and returns nothing (return data has length 0) on success.\n\n*Note that the try-catch is not triggered in the case of a successful call, and the empty return data is going to be decoded to `bytes4`, see @audit comment in the above code, which leads to an uncaught `EvmError` (see the proof of concept).*\n\nIf the `fallback()` method reverts with an error message, it\u2019s simply forwarded. In both cases, the invocation of `onERC721Received(...)` will never be tried.\n\n### Impact\nAny safe registration transfer to a contract that only supports ERC-721 and happens to have a `fallback()` method will inevitably fail.\n\n## Proof of Concept\nAdd the following test file `CustomToken.t.sol` to the codebase and run the test case with `forge test -vv --match-test testTransferCallback`:\n\n```solidity\n// SPDX-License-Identifier: UNLICENSED\npragma solidity ~0.8.18;\n\nimport {DomainController} from \"src/regcontrol/modules/DomainController.sol\";\nimport {IERC721Receiver} from \"src/regcontrol/interfaces/tokens/IERC721.sol\";\nimport \"forge-std/Test.sol\";\n\ncontract TestCustomToken is Test, DomainController {\n    bool public received;\n\n    function onERC721Received(address, address, uint256, bytes calldata) external returns (bytes4) {\n        received = true;\n        return IERC721Receiver.onERC721Received.selector;\n    }\n\n    // gets called instead of 'onERC1155Received' and returns nothing\n    fallback() external {\n        // do something ... and return, or:\n        // revert(\"alternative PoC\");\n    }\n\n    function testTransferCallback() public {\n        _transfer__callback(address(this), address(this), 0, hex\"\");\n        // fails with 'EvmError' due to trying to decode empty return data from fallback to 'bytes4'\n        assertTrue(received);\n    }\n}\n```\n\n## Recommendation\nI recommend the following alternative implementation of `CustomToken._doSafeTransferAcceptanceCheck(...)` which keeps the intended functionality and error message forwarding, but resolves the present issue, no matter if the `fallback()` method returns or reverts.\n\nPlease review this code with respect to the inline comments in order to get the best understanding.\n\n### Updated Function\n```solidity\nfunction _doSafeTransferAcceptanceCheck(\n    address operator_,\n    address from_,\n    address to_,\n    uint256 id_,\n    uint256 amount_,\n    bytes memory data_\n) private {\n    if (to_.isContract()) {\n        /* ERC1155 handling */\n        (bool success1, bytes memory data1) = to_.call(abi.encodeCall(IERC1155Receiver.onERC1155Received, (operator_, from_, id_, amount_, data_)));\n\n        if (success1 && data1.length != 0) { // success AND has return data\n            if (abi.decode(data1, (bytes4)) != IERC1155Receiver.onERC1155Received.selector) {\n                revert CustomToken_ERC1155ReceiverRejectedTokens();\n            }\n        } else { // failure OR no return data: fallback OR low-level failure (without error message) OR high-level error message\n            /* ERC721 handling */\n            (bool success2, bytes memory data2) = to_.call(abi.encodeCall(IERC721Receiver.onERC721Received, (operator_, from_, id_, data_)));\n\n            if (data2.length != 0) { // has return data\n                if (success2) { // success -> check return data\n                    if (abi.decode(data2, (bytes4)) != IERC721Receiver.onERC721Received.selector) {\n                        revert CustomToken_ERC721ReceiverRejectedTokens();\n                    }\n                } else { // failure -> forward error message\n                    /// @solidity memory-safe-assembly\n                    assembly {\n                        revert(add(32, data2), mload(data2))\n                    }\n                }\n            } else { // no return data: failure without error message -> forward previous error message\n                if (data1.length != 0) {\n                    /// @solidity memory-safe-assembly\n                    assembly {\n                        revert(add(32, data1), mload(data1))\n                    }\n                } else {\n                    revert CustomToken_NotTokenReceiver();\n                }\n            }\n        }\n    }\n}\n```",
+    "contest_id": "",
+    "contest_link": "https://cantina.xyz/portfolio/fa944e34-21d5-40a7-bc05-d91c46bdb68c",
+    "contest_prize_txt": "",
+    "finders_count": 2,
+    "firm_logo_square": "cantina.png",
+    "firm_name": "Cantina",
+    "general_score": 0,
+    "github_link": "",
+    "id": "40781",
+    "impact": "MEDIUM",
+    "issues_issue_finders": [
+      {
+        "wardens_warden": {
+          "handle": "0xhuy0512"
+        }
+      },
+      {
+        "wardens_warden": {
+          "handle": "Mario Poneder"
+        }
+      }
+    ],
+    "issues_issuetagscore": [],
+    "kind": "PDF",
+    "pdf_link": "https://solodit-bucket.s3.amazonaws.com/storage/reports/cantina/cantina_competition_3dns_mar2024.pdf",
+    "pdf_page_from": 11,
+    "protocol_id": "1830",
+    "protocol_name": "3DNS Inc",
+    "protocols_protocol": {
+      "name": "3DNS Inc",
+      "protocols_protocolcategoryscore": []
+    },
+    "quality_score": 0,
+    "read": false,
+    "report_date": {},
+    "slug": "safe-transfers-of-registrations-to-erc-721-receiver-contracts-which-also-have-a-fallback-method-will-always-fail-cantina-none-3dns-inc-pdf",
+    "source_link": "https://cdn.cantina.xyz/reports/cantina_competition_3dns_mar2024.pdf",
+    "sponsor_link": "",
+    "sponsor_name": null,
+    "summary": "\nThis bug report discusses an issue with the CustomToken smart contract. The problem occurs when a registration is transferred to a contract and the contract does not have an onERC1155Received(...) method. In this case, the fallback() method is called instead, but if the method returns empty data, it will cause an uncaught EvmError. This can lead to a failed transfer and impact any safe registration transfer to a contract that only supports ERC-721 tokens and has a fallback() method. The report includes a proof of concept and a recommendation for an alternative implementation to resolve the issue. ",
+    "title": "Safe transfers of registrations to erc-721 receiver contracts which also have a fallback method will always fail "
+  },
+  "generated_at": "2026-02-28T10:53:22.687689+00:00"
+}
